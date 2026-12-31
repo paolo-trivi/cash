@@ -1,0 +1,63 @@
+# Sviluppo
+
+[← Torna al README](../README.md)
+
+## Avvio
+
+Serve Node.js 22 o successivo. Non serve un account Cloudflare.
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars   # scrivi l'email con cui vuoi entrare
+npm run dev                      # http://localhost:8787
+```
+
+`npm run dev` compila l'interfaccia, prepara il database locale e avvia il Worker. Per ricompilare l'interfaccia a ogni modifica, tieni aperto in un secondo terminale `npm run dev:ui`.
+
+Il database locale sta in `.wrangler/`, separato da quello pubblicato. Per ripartire da zero, elimina quella cartella.
+
+## Comandi
+
+| Comando                     | Cosa fa                                                    |
+| --------------------------- | ---------------------------------------------------------- |
+| `npm run dev`               | Avvia Cash sul computer                                    |
+| `npm run dev:ui`            | Ricompila l'interfaccia a ogni modifica                    |
+| `npm run check`             | Controlla formato, lint e tipi, poi compila ed esegue test |
+| `npm test`                  | Esegue solo i test, dopo una compilazione                  |
+| `npm run format`            | Sistema il formato dei file                                |
+| `npm run db:migrate:local`  | Applica le migrazioni al database locale                   |
+| `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato               |
+| `npm run deploy`            | Compila e pubblica                                         |
+
+Prima di aprire una pull request verso `main` esegui `npm run check`: è lo stesso controllo che fa GitHub.
+
+## Come è fatto
+
+```mermaid
+flowchart LR
+  P[Telefono o computer] --> A[Cloudflare Access]
+  A --> W[Worker]
+  W --> D[(Database D1)]
+  W --> S[Interfaccia React]
+  C[Ogni mattina] --> W
+  W --> B[Enable Banking]
+  W --> Q[Borsa Italiana]
+  E[Ricevute PayPal] --> W
+```
+
+| Cartella      | Contenuto                                                                  |
+| ------------- | -------------------------------------------------------------------------- |
+| `src/client/` | Interfaccia React: sezioni in `views/`, componenti in `components/`        |
+| `src/domain/` | Calcoli, formati delle banche e tipi, senza dipendenze dall'interfaccia    |
+| `worker/`     | API con Hono, verifica di Access, banche, ricevute e lavoro di ogni giorno |
+| `migrations/` | Schema del database e categorie iniziali                                   |
+| `tests/`      | Test su calcoli, API e accesso, con un database D1 locale                  |
+| `docs/`       | Guide e schermate                                                          |
+
+## Regole da conoscere
+
+- **Importi:** sono centesimi interi con segno. Le entrate sono positive, le uscite negative.
+- **Trasferimenti:** sono due movimenti con lo stesso `transfer_id` e non contano nei totali.
+- **Migrazioni:** si aggiunge un file nuovo. Quelle già pubblicate non si modificano.
+- **Accesso:** nessuna rotta può precedere la verifica in `worker/app.ts`.
+- **Dati di prova:** nei test e nelle schermate solo nomi e importi inventati.
