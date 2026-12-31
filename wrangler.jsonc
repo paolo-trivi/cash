@@ -27,7 +27,8 @@
   ],
   // Ogni mattina: movimenti delle banche e quotazioni.
   "triggers": { "crons": ["15 5 * * *"] },
-  "observability": { "enabled": true },
+  // Senza la parte dopo «?»: al ritorno dalla banca contiene un codice.
+  "observability": { "enabled": true, "redact_query_string": true },
   // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`,
   // come EB_APP_ID, EB_PRIVATE_KEY e PAYPAL_INBOX per gli aggiornamenti automatici.
 }

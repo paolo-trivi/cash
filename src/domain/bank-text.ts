@@ -42,7 +42,7 @@ export function readableDescription(text: string): string {
   for (const [pattern, name] of FORMS) {
     const found = pattern.exec(source)?.[1];
     if (!found) continue;
-    // La banca ripete la città: «CAMPOBASSO CAMPOBASSO».
+    // La banca ripete la città: «ROMA ROMA».
     const party = found.replace(/\b(\p{L}{3,})(?: \1)+$/iu, '$1');
     return /^paypal\b/i.test(party) ? name('PayPal') : name(party);
   }
