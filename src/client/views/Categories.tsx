@@ -24,7 +24,7 @@ import {
 import { toast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { movements } from '@/lib/format';
-import { CATEGORY_ICONS, CategoryIcon } from '@/lib/icons';
+import { CATEGORY_ICONS, CategoryTile } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 
 function CategoryDialog({
@@ -193,7 +193,7 @@ export function Categories() {
           <Card key={parent.id} size="sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <CategoryIcon categories={categories} id={parent.id} />
+                <CategoryTile categories={categories} id={parent.id} />
                 <span className="min-w-0 truncate">{parent.name}</span>
                 {parent.excluded ? (
                   <Badge variant="secondary">Esclusa</Badge>

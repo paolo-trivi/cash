@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { dateIt, FREQUENCY_LABELS } from '@/lib/format';
-import { CategoryIcon } from '@/lib/icons';
+import { CategoryIcon, CategoryTag } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 
 function RecurringDialog({
@@ -434,12 +434,19 @@ export function RecurringView() {
         sorted.map(([label, items]) => (
           <Card key={label} className="gap-0 pb-0">
             <CardHeader className="border-b">
-              <CardTitle className="flex items-center gap-2">
-                <CategoryIcon
+              <CardTitle className="min-w-0">
+                <CategoryTag
                   categories={categories}
                   id={items[0]!.active ? items[0]!.categoryId : null}
-                />
-                {label}
+                  className="max-w-full px-2.5 py-1 text-sm"
+                >
+                  <CategoryIcon
+                    categories={categories}
+                    id={items[0]!.active ? items[0]!.categoryId : null}
+                    className="size-4 shrink-0"
+                  />
+                  <span className="truncate">{label}</span>
+                </CategoryTag>
               </CardTitle>
               {items[0]!.active ? (
                 <CardAction className="text-sm text-muted-foreground tabular-nums">

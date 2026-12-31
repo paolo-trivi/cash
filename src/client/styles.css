@@ -259,6 +259,46 @@
 }
 
 @layer components {
+  /* Etichette delle categorie: stessa luminosità, cambia solo la tinta. */
+  [data-tone] {
+    --tone-hue: 80;
+    --tone-chroma: 0.025;
+    background-color: oklch(0.92 var(--tone-chroma) var(--tone-hue));
+    color: oklch(0.4 calc(var(--tone-chroma) * 1.6) var(--tone-hue));
+  }
+  .dark [data-tone] {
+    background-color: oklch(0.31 var(--tone-chroma) var(--tone-hue));
+    color: oklch(0.87 var(--tone-chroma) var(--tone-hue));
+  }
+  [data-tone='clay'] {
+    --tone-hue: 50;
+    --tone-chroma: 0.045;
+  }
+  [data-tone='ochre'] {
+    --tone-hue: 85;
+    --tone-chroma: 0.055;
+  }
+  [data-tone='sage'] {
+    --tone-hue: 120;
+    --tone-chroma: 0.032;
+  }
+  [data-tone='sea'] {
+    --tone-hue: 185;
+    --tone-chroma: 0.022;
+  }
+  [data-tone='sky'] {
+    --tone-hue: 245;
+    --tone-chroma: 0.02;
+  }
+  [data-tone='plum'] {
+    --tone-hue: 345;
+    --tone-chroma: 0.024;
+  }
+  [data-tone='rose'] {
+    --tone-hue: 20;
+    --tone-chroma: 0.035;
+  }
+
   .section-enter {
     animation: section-enter 200ms ease-out;
   }

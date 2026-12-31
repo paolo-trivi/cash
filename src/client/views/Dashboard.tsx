@@ -36,7 +36,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { dateIt, monthIt } from '@/lib/format';
-import { CategoryIcon } from '@/lib/icons';
+import { CategoryTile } from '@/lib/icons';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
@@ -163,7 +163,7 @@ export function Dashboard() {
                       }
                     >
                       <span className="flex items-center gap-2">
-                        <CategoryIcon categories={categories} id={slice.id} />
+                        <CategoryTile categories={categories} id={slice.id} />
                         <span className="min-w-0 flex-1 truncate">
                           {slice.name}
                         </span>
