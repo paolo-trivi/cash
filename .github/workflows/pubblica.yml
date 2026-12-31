@@ -1,0 +1,98 @@
+name: Pubblica
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controlli:
+    name: Controlli
+    uses: ./.github/workflows/ci.yml
+
+  # Interruttore generale: senza la variabile DEPLOY_ENABLED non si pubblica.
+  piano:
+    name: Cosa cambia
+    needs: controlli
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proceed: ${{ steps.piano.outputs.proceed }}
+      approval: ${{ steps.piano.outputs.approval }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - id: piano
+        run: node scripts/deploy.ts plan
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCESS_CLIENT_ID: ${{ secrets.ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}
+      # GitHub crea da solo un ambiente che manca, senza approvazione.
+      - name: L'approvazione del database è attiva
+        if: steps.piano.outputs.approval == 'true'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/database" \
+            --jq '.protection_rules[].type' | grep -qx required_reviewers || {
+            echo '❌ L’ambiente «database» non ha un revisore obbligatorio.'
+            exit 1
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  approvazione:
+    name: Approva il database
+    needs: piano
+    if: needs.piano.outputs.approval == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: database
+    permissions: {}
+    steps:
+      - run: echo 'Modifiche al database approvate.'
+
+  pubblica:
+    name: Pubblica
+    needs: [piano, approvazione]
+    if: >-
+      !cancelled() && needs.piano.result == 'success' &&
+      needs.piano.outputs.proceed == 'true' &&
+      (needs.approvazione.result == 'success' || needs.approvazione.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://cash.trivisonno.dev
+    # Una alla volta, e mai interrotta a metà.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node scripts/deploy.ts deploy
+        env:
+          DATABASE_APPROVED: ${{ needs.approvazione.result == 'success' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCESS_CLIENT_ID: ${{ secrets.ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}

@@ -1,25 +1,92 @@
 name: CI
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Gli stessi controlli precedono ogni pubblicazione (pubblica.yml).
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  WRANGLER_SEND_METRICS: 'false'
 jobs:
-  check:
+  codice:
+    name: Codice e test
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm run db:migrate:local
+
+  avvio:
+    name: App nel browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run smoke
+
+  database:
+    name: Migrazioni
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Quelle pubblicate non cambiano, quelle nuove sono in ordine
+        run: |
+          BASE="${BASE:-$(git rev-parse HEAD^1)}"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          node scripts/check-repo.ts "$BASE"
+      # Tra la migrazione e la pubblicazione, e dopo un ritorno indietro, il
+      # codice di prima lavora con lo schema nuovo: deve continuare a funzionare.
+      - name: Il codice di prima funziona con lo schema nuovo
+        run: |
+          if git diff --quiet "$BASE" HEAD -- migrations; then
+            echo 'Nessuna migrazione nuova.'
+            exit 0
+          fi
+          before="$RUNNER_TEMP/prima"
+          git worktree add --detach "$before" "$BASE"
+          rm -r "$before/migrations"
+          cp -r migrations "$before/migrations"
+          cd "$before"
+          npm ci --ignore-scripts
+          npx vitest run --exclude tests/access.test.ts
+
+  # Il solo controllo da rendere obbligatorio su main.
+  esito:
+    name: Tutto a posto
+    if: always()
+    needs: [codice, avvio, database]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          OK: ${{ needs.codice.result == 'success' && needs.avvio.result == 'success' && needs.database.result == 'success' }}
+        run: test "$OK" = true

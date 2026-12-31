@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { api } from './api';
+import { isVerifiedService } from './access';
+import { api, readState } from './api';
 import type { Env } from './env';
 
 export type Identify = (
@@ -38,7 +39,19 @@ export function createApp(identify: Identify) {
       c.res.headers.set(name, value);
   });
 
-  // Prima di tutto il resto: nessuna rotta, statica o API, precede la verifica.
+  // Per la pubblicazione automatica: accetta solo un token di servizio di
+  // Access e dice se questa versione legge database e pagina, senza dati.
+  app.get('/api/health', async (c, next) => {
+    if (!(await isVerifiedService(c.req.raw, c.env))) return next();
+    await readState(c.env);
+    const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
+    if (!page.ok) throw new Error(`Pagina iniziale: ${page.status}`);
+    return c.json({ version: c.env.CF_VERSION_METADATA?.id ?? null }, 200, {
+      'Cache-Control': 'no-store',
+    });
+  });
+
+  // Prima di tutto il resto: nessun'altra rotta, statica o API, precede la verifica.
   app.use(async (c, next) => {
     const email = await identify(c.req.raw, c.env);
     if (!email)

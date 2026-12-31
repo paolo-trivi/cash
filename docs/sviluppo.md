@@ -24,12 +24,13 @@ Il database locale sta in `.wrangler/`, separato da quello pubblicato. Per ripar
 | `npm run dev:ui`            | Ricompila l'interfaccia a ogni modifica                    |
 | `npm run check`             | Controlla formato, lint e tipi, poi compila ed esegue test |
 | `npm test`                  | Esegue solo i test, dopo una compilazione                  |
+| `npm run smoke`             | Apre in Chrome l'app compilata e visita ogni sezione       |
 | `npm run format`            | Sistema il formato dei file                                |
 | `npm run db:migrate:local`  | Applica le migrazioni al database locale                   |
 | `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato               |
 | `npm run deploy`            | Compila e pubblica                                         |
 
-Prima di aprire una pull request verso `main` esegui `npm run check`: è lo stesso controllo che fa GitHub.
+Prima di aprire una pull request verso `main` esegui `npm run check`. GitHub fa gli stessi controlli, apre l'app in un browser e prova le migrazioni; dopo l'unione, [pubblica da solo](pubblicazione.md).
 
 ## Come è fatto
 
@@ -52,12 +53,13 @@ flowchart LR
 | `worker/`     | API con Hono, verifica di Access, banche, ricevute e lavoro di ogni giorno |
 | `migrations/` | Schema del database e categorie iniziali                                   |
 | `tests/`      | Test su calcoli, API e accesso, con un database D1 locale                  |
+| `scripts/`    | Controlli del repository, prova nel browser e pubblicazione                |
 | `docs/`       | Guide e schermate                                                          |
 
 ## Regole da conoscere
 
 - **Importi:** sono centesimi interi con segno. Le entrate sono positive, le uscite negative.
 - **Trasferimenti:** sono due movimenti con lo stesso `transfer_id` e non contano nei totali.
-- **Migrazioni:** si aggiunge un file nuovo. Quelle già pubblicate non si modificano.
+- **Migrazioni:** si aggiunge un file nuovo. Quelle già pubblicate non si modificano, e il codice di prima deve funzionare anche con lo schema nuovo ([perché](pubblicazione.md#modificare-il-database)).
 - **Accesso:** nessuna rotta può precedere la verifica in `worker/app.ts`.
 - **Dati di prova:** nei test e nelle schermate solo nomi e importi inventati.
