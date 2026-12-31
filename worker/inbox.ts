@@ -1,7 +1,8 @@
 import PostalMime from 'postal-mime';
 import { parsePaypalReceipt } from '../src/domain/paypal';
-import { matchReceipts } from './automation';
+import { matchReceipts, romeDate } from './automation';
 import type { Env } from './env';
+import { updateRecurring } from './recurring';
 
 const MAX_SIZE = 2_000_000;
 const GMAIL = 'forwarding-noreply@google.com';
@@ -71,5 +72,6 @@ export async function receive(
       ),
     );
   await env.DB.batch(statements);
-  if (receipt) await matchReceipts(env.DB);
+  if (receipt && (await matchReceipts(env.DB)))
+    await updateRecurring(env.DB, romeDate());
 }

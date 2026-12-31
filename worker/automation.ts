@@ -13,6 +13,7 @@ import {
   type EnableBanking,
 } from './enable-banking';
 import type { Env } from './env';
+import { updateRecurring } from './recurring';
 
 const SOURCE = 'Open banking';
 /** Oltre i 90 giorni molte banche chiedono una nuova conferma. */
@@ -393,6 +394,7 @@ export async function syncBanks(env: Env): Promise<{
       .run();
   }
   await matchReceipts(db);
+  await updateRecurring(db, today);
   return { added, errors };
 }
 

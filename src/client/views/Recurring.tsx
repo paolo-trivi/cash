@@ -1,8 +1,17 @@
 import { useState } from 'react';
-import { CalendarClock, Pencil, Plus, Trash2 } from 'lucide-react';
-import { localDate, type Frequency } from '@domain/dates';
-import type { Recurring, RecurringInput } from '@domain/model';
+import {
+  CalendarClock,
+  CalendarDays,
+  Pencil,
+  Plus,
+  Repeat,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
+import { localDate, shiftDays, type Frequency } from '@domain/dates';
+import type { Recurring, RecurringInput, Suggestion } from '@domain/model';
 import { plainEuro } from '@domain/money';
+import { isLate, yearlyAmount } from '@domain/recurring';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { RecurringActions } from '@/components/RecurringActions';
@@ -17,9 +26,16 @@ import {
   useAccountOptions,
   useMemberOptions,
 } from '@/components/shared';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import { CheckField, requireCents } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { dateIt, FREQUENCY_LABELS } from '@/lib/format';
 import { CategoryIcon } from '@/lib/icons';
@@ -52,6 +68,9 @@ function RecurringDialog({
   );
   const [nextDate, setNextDate] = useState(item?.nextDate ?? localDate());
   const [active, setActive] = useState(item?.active ?? true);
+  const [matchText, setMatchText] = useState(item?.matchText ?? '');
+  const [variable, setVariable] = useState(item?.variable ?? false);
+  const [lastDate, setLastDate] = useState(item?.lastDate ?? '');
   const [deleting, setDeleting] = useState(false);
 
   if (deleting && item)
@@ -85,6 +104,9 @@ function RecurringDialog({
           nextDate,
           active,
           notes: item?.notes ?? '',
+          matchText: matchText.trim() || null,
+          variable,
+          lastDate: lastDate || null,
         };
         if (item) await api('PUT', `/recurring/${item.id}`, input);
         else await api('POST', '/recurring', input);
@@ -163,29 +185,212 @@ function RecurringDialog({
           value={paidBy}
           onChange={setPaidBy}
         />
+        <TextField
+          label="Ultima scadenza (facoltativa)"
+          type="date"
+          value={lastDate}
+          onChange={setLastDate}
+        />
       </div>
+      <TextField
+        label="Nome nei movimenti (facoltativo)"
+        description="Quando arriva un addebito con questo nome, Cash lo abbina da solo. Per più nomi usa la virgola."
+        value={matchText}
+        onChange={setMatchText}
+        maxLength={200}
+        placeholder="palestra demo"
+      />
+      <CheckField
+        label="Importo variabile, come una bolletta"
+        checked={variable}
+        onChange={setVariable}
+      />
       <CheckField label="Attiva" checked={active} onChange={setActive} />
     </FormDialog>
   );
 }
 
-/** Quante volte l'anno cade ogni frequenza, per la media mensile. */
-const PER_YEAR: Record<Frequency, number> = {
-  weekly: 52,
-  monthly: 12,
-  bimonthly: 6,
-  quarterly: 4,
-  semiannual: 2,
-  yearly: 1,
-};
+/** Un aumento resta segnalato per tre mesi. */
+const NEWS_DAYS = 90;
+
+function Suggestions({ items }: { items: Suggestion[] }) {
+  const { act, categories } = useStore();
+  if (!items.length) return null;
+  return (
+    <Card className="gap-0 pb-0">
+      <CardHeader className="border-b">
+        <CardTitle>Trovate nei movimenti</CardTitle>
+        <CardDescription>
+          Pagamenti che si ripetono. Se ne scarti uno, Cash non lo ripropone.
+        </CardDescription>
+      </CardHeader>
+      <ul className="divide-y">
+        {items.map((item) => {
+          const path = `/suggestions/${encodeURIComponent(item.merchant)}`;
+          return (
+            <li
+              key={item.merchant}
+              className="flex flex-wrap items-center gap-3 px-4 py-3"
+            >
+              <span className="min-w-40 flex-1">
+                <span className="block font-medium">{item.description}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {[
+                    FREQUENCY_LABELS[item.frequency],
+                    `${item.payments} pagamenti`,
+                    categoryLabel(categories, item.categoryId),
+                  ].join(' · ')}
+                </span>
+              </span>
+              <span className="font-medium tabular-nums">
+                {item.variable ? 'circa ' : ''}
+                <Amount cents={item.amount} />
+              </span>
+              <span className="flex gap-2">
+                <Button
+                  size="sm"
+                  aria-label={`Aggiungi ${item.description}`}
+                  onClick={() =>
+                    void act(
+                      () => api('POST', `${path}/accept`, {}),
+                      'Scadenza aggiunta',
+                    )
+                  }
+                >
+                  Aggiungi
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Scarta ${item.description}`}
+                  onClick={() =>
+                    void act(() => api('DELETE', path), 'Proposta scartata')
+                  }
+                >
+                  Scarta
+                </Button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function RecurringRow({
+  item,
+  today,
+  onEdit,
+}: {
+  item: Recurring;
+  today: string;
+  onEdit: () => void;
+}) {
+  const { accounts } = useStore();
+  const late = isLate(item, today);
+  const change =
+    item.previousAmount !== null &&
+    item.changedDate !== null &&
+    item.changedDate >= shiftDays(today, -NEWS_DAYS)
+      ? { from: item.previousAmount, date: item.changedDate }
+      : undefined;
+  return (
+    <li className="flex flex-wrap items-center gap-3 px-4 py-3">
+      <span className="min-w-32 flex-1">
+        <span className="block font-medium">{item.description}</span>
+        <span className="block text-xs text-muted-foreground">
+          {[
+            FREQUENCY_LABELS[item.frequency],
+            accounts.find((entry) => entry.id === item.accountId)?.name,
+            item.lastDate ? `fino al ${dateIt(item.lastDate)}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        {change ? (
+          <span className="block text-xs font-medium">
+            {item.amount < change.from ? 'Aumentato' : 'Diminuito'} dal{' '}
+            {dateIt(change.date)}: prima era{' '}
+            <Amount cents={Math.abs(change.from)} />
+          </span>
+        ) : null}
+        {item.notes ? (
+          <span className="block text-xs text-muted-foreground">
+            {item.notes}
+          </span>
+        ) : null}
+      </span>
+      <span className="text-right">
+        <span className="block font-medium tabular-nums">
+          {item.variable ? 'circa ' : ''}
+          <Amount cents={item.amount} plus />
+        </span>
+        <span
+          className={
+            late
+              ? 'block text-xs font-medium text-destructive'
+              : 'block text-xs text-muted-foreground'
+          }
+        >
+          {!item.active
+            ? 'Sospesa'
+            : late
+              ? `${item.matchText ? 'In ritardo, atteso il' : 'Scaduta il'} ${dateIt(item.nextDate)}`
+              : dateIt(item.nextDate)}
+        </span>
+      </span>
+      {item.active && (late || !item.matchText) ? (
+        <RecurringActions item={item} />
+      ) : null}
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Modifica ${item.description}`}
+        onClick={onEdit}
+      >
+        <Pencil aria-hidden="true" />
+      </Button>
+    </li>
+  );
+}
+
+const yearly = (items: Recurring[]) =>
+  items.reduce((sum, item) => sum + yearlyAmount(item), 0);
 
 export function RecurringView() {
-  const { accounts, categories, recurring } = useStore();
+  const { categories, recurring, suggestions } = useStore();
   const [dialog, setDialog] = useState<{ item?: Recurring }>();
   const today = localDate();
-  const monthly = recurring
-    .filter((item) => item.active && item.amount < 0)
-    .reduce((sum, item) => sum - item.amount * PER_YEAR[item.frequency], 0);
+  const expenses = recurring.filter((item) => item.active && item.amount < 0);
+  const soon = expenses.filter((item) => item.nextDate <= shiftDays(today, 30));
+  const increase = expenses.reduce(
+    (sum, item) =>
+      item.previousAmount !== null &&
+      item.changedDate !== null &&
+      item.changedDate >= shiftDays(today, -365) &&
+      item.amount < item.previousAmount
+        ? sum +
+          yearlyAmount({
+            amount: item.previousAmount - item.amount,
+            frequency: item.frequency,
+          })
+        : sum,
+    0,
+  );
+
+  const groups = new Map<string, Recurring[]>();
+  for (const item of recurring) {
+    const label = !item.active
+      ? 'Sospese'
+      : categoryLabel(categories, item.categoryId);
+    groups.set(label, [...(groups.get(label) ?? []), item]);
+  }
+  const sorted = [...groups].sort(
+    ([, a], [, b]) =>
+      Number(b[0]!.active) - Number(a[0]!.active) || yearly(a) - yearly(b),
+  );
+
   return (
     <>
       <PageHeader title="Scadenze">
@@ -195,66 +400,71 @@ export function RecurringView() {
         </Button>
       </PageHeader>
       {recurring.length ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            Spese ricorrenti: in media{' '}
-            <Amount cents={Math.round(monthly / 12)} /> al mese.
-          </p>
-          <Card className="gap-0 py-0">
+        <StatGroup label="Spese fisse">
+          <StatCard
+            title="In media al mese"
+            icon={Repeat}
+            value={<Amount cents={Math.round(-yearly(expenses) / 12)} />}
+          />
+          <StatCard
+            title="All’anno"
+            icon={CalendarClock}
+            value={<Amount cents={-yearly(expenses)} />}
+          />
+          <StatCard
+            title="Prossimi 30 giorni"
+            icon={CalendarDays}
+            value={
+              <Amount
+                cents={-soon.reduce((sum, item) => sum + item.amount, 0)}
+              />
+            }
+          />
+          <StatCard
+            title="Rincari"
+            icon={TrendingUp}
+            value={<Amount cents={increase} />}
+          >
+            in più all’anno
+          </StatCard>
+        </StatGroup>
+      ) : null}
+      <Suggestions items={suggestions} />
+      {recurring.length ? (
+        sorted.map(([label, items]) => (
+          <Card key={label} className="gap-0 pb-0">
+            <CardHeader className="border-b">
+              <CardTitle className="flex items-center gap-2">
+                <CategoryIcon
+                  categories={categories}
+                  id={items[0]!.active ? items[0]!.categoryId : null}
+                />
+                {label}
+              </CardTitle>
+              {items[0]!.active ? (
+                <CardAction className="text-sm text-muted-foreground tabular-nums">
+                  <Amount cents={Math.round(Math.abs(yearly(items)) / 12)} /> al
+                  mese
+                </CardAction>
+              ) : null}
+            </CardHeader>
             <ul className="divide-y">
-              {recurring.map((item) => (
-                <li
+              {items.map((item) => (
+                <RecurringRow
                   key={item.id}
-                  className="flex flex-wrap items-center gap-3 px-4 py-3"
-                >
-                  <span className="grid size-8 place-items-center rounded-lg bg-muted">
-                    <CategoryIcon
-                      categories={categories}
-                      id={item.categoryId}
-                    />
-                  </span>
-                  <span className="min-w-40 flex-1">
-                    <span className="block font-medium">
-                      {item.description}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {[
-                        FREQUENCY_LABELS[item.frequency],
-                        categoryLabel(categories, item.categoryId),
-                        accounts.find((entry) => entry.id === item.accountId)
-                          ?.name,
-                      ].join(' · ')}
-                    </span>
-                  </span>
-                  <span className="text-right">
-                    <span className="block font-medium tabular-nums">
-                      <Amount cents={item.amount} plus />
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {!item.active
-                        ? 'Sospesa'
-                        : `${item.nextDate < today ? 'Scaduta il ' : ''}${dateIt(item.nextDate)}`}
-                    </span>
-                  </span>
-                  {item.active ? <RecurringActions item={item} /> : null}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Modifica ${item.description}`}
-                    onClick={() => setDialog({ item })}
-                  >
-                    <Pencil aria-hidden="true" />
-                  </Button>
-                </li>
+                  item={item}
+                  today={today}
+                  onEdit={() => setDialog({ item })}
+                />
               ))}
             </ul>
           </Card>
-        </>
-      ) : (
+        ))
+      ) : suggestions.length ? null : (
         <EmptyState
           icon={CalendarClock}
           title="Nessuna scadenza"
-          description="Aggiungi le spese fisse, come affitto, rate e abbonamenti: Cash ti ricorda quando cadono e le registra con un tocco."
+          description="Aggiungi le spese fisse, come affitto, rate e abbonamenti. Cash propone da solo quelle che si ripetono nei movimenti."
         />
       )}
       {dialog ? (

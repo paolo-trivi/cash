@@ -316,6 +316,9 @@ describe('scadenze ricorrenti', () => {
       nextDate: '2026-01-31',
       active: true,
       notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
     });
     const confirm = (dueDate: string) =>
       call('POST', `/recurring/${id}/confirm`, {

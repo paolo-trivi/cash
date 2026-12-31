@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FREQUENCIES, isIsoDate } from './dates';
+import { FREQUENCIES, type Frequency, isIsoDate } from './dates';
 import { MAX_CENTS } from './money';
 
 export const ACCOUNT_KINDS = [
@@ -117,6 +117,21 @@ export const recurringInput = z.strictObject({
   nextDate: date,
   active: z.boolean(),
   notes,
+  /** Nomi da cercare nei movimenti, separati da virgole. */
+  matchText: z
+    .string()
+    .trim()
+    .max(200)
+    .refine(
+      (value) =>
+        value
+          .split(',')
+          .every((name) => (name.match(/\p{L}/gu) ?? []).length > 2),
+      'Ogni nome da cercare deve avere almeno tre lettere.',
+    )
+    .nullable(),
+  variable: z.boolean(),
+  lastDate: date.nullable(),
 });
 /** `dueDate` è la scadenza che l'utente vedeva: evita doppie conferme. */
 export const recurringConfirmInput = z.strictObject({
@@ -198,6 +213,23 @@ export interface Transaction extends TransactionInput {
 }
 export interface Recurring extends RecurringInput {
   id: string;
+  /** Ultimo pagamento abbinato. */
+  paidDate: string | null;
+  /** L'importo prima dell'ultimo cambio di prezzo, e da quando è cambiato. */
+  previousAmount: number | null;
+  changedDate: string | null;
+}
+/** Una spesa che si ripete, da confermare o scartare. */
+export interface Suggestion {
+  merchant: string;
+  description: string;
+  amount: number;
+  accountId: string;
+  categoryId: string | null;
+  frequency: Frequency;
+  nextDate: string;
+  variable: boolean;
+  payments: number;
 }
 /** Vale da `month` in poi, finché un'altra riga della categoria la sostituisce. */
 export type Budget = BudgetInput;
@@ -247,6 +279,7 @@ export interface Bootstrap {
   categories: Category[];
   rules: Rule[];
   recurring: Recurring[];
+  suggestions: Suggestion[];
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];
