@@ -1,0 +1,23 @@
+import { createRoot } from 'react-dom/client';
+import { Toaster } from '@/components/ui/toast';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { App } from './App';
+import { StoreProvider } from './lib/store';
+import './styles.css';
+
+// Chiaro o scuro come il dispositivo, anche quando cambia a pagina aperta.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const applyTheme = () =>
+  document.documentElement.classList.toggle('dark', dark.matches);
+applyTheme();
+dark.addEventListener('change', applyTheme);
+
+createRoot(document.getElementById('app')!).render(
+  <TooltipProvider>
+    <Toaster>
+      <StoreProvider>
+        <App />
+      </StoreProvider>
+    </Toaster>
+  </TooltipProvider>,
+);

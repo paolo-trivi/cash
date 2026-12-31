@@ -1,0 +1,60 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { getPlatformProxy } from 'wrangler';
+import type { Env } from '../worker/env';
+
+export const ORIGIN = 'https://cash.example.com';
+export const AUD = 'aud-di-prova';
+
+/** D1 locale in memoria con le stesse migrazioni della produzione. */
+export async function testEnv(teamDomain?: string) {
+  const proxy = await getPlatformProxy<Env>({
+    persist: false,
+    remoteBindings: false,
+    envFiles: [],
+  });
+  for (const file of readdirSync('migrations').sort()) {
+    const statements = readFileSync(`migrations/${file}`, 'utf8')
+      .replace(/^\s*--.*$/gm, '')
+      .split(';')
+      .filter((text) => text.trim());
+    await proxy.env.DB.batch(
+      statements.map((sql) => proxy.env.DB.prepare(sql)),
+    );
+  }
+  const env: Env = {
+    DB: proxy.env.DB,
+    ASSETS: {
+      fetch: async () => new Response('<!doctype html>app'),
+    } as unknown as Fetcher,
+    ...(teamDomain
+      ? { CF_ACCESS_TEAM_DOMAIN: teamDomain, CF_ACCESS_AUD: AUD }
+      : {}),
+  };
+  return { env, dispose: () => proxy.dispose() };
+}
+
+export async function signer(kid: string) {
+  const { privateKey, publicKey } = await generateKeyPair('RS256', {
+    extractable: true,
+  });
+  return {
+    jwk: { ...(await exportJWK(publicKey)), kid, alg: 'RS256', use: 'sig' },
+    sign: (
+      claims: Record<string, unknown>,
+      {
+        iss,
+        aud = AUD,
+        exp = '5m',
+      }: { iss: string; aud?: string; exp?: string | number | null },
+    ) => {
+      const token = new SignJWT(claims)
+        .setProtectedHeader({ alg: 'RS256', kid })
+        .setIssuer(iss)
+        .setAudience(aud)
+        .setIssuedAt();
+      if (exp !== null) token.setExpirationTime(exp);
+      return token.sign(privateKey);
+    },
+  };
+}

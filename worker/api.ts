@@ -1,0 +1,754 @@
+import { Hono, type Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import * as z from 'zod';
+import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
+import { withImportKeys } from '../src/domain/import-keys';
+import {
+  accountInput,
+  budgetInput,
+  bulkInput,
+  categoryInput,
+  importInput,
+  memberInput,
+  recurringConfirmInput,
+  recurringInput,
+  recurringSkipInput,
+  ruleInput,
+  transactionInput,
+  transferFromInput,
+  transferInput,
+  transferLinkInput,
+  type Account,
+  type AccountImport,
+  type Bootstrap,
+  type Budget,
+  type Category,
+  type ImportResult,
+  type Member,
+  type Recurring,
+  type Rule,
+  type Transaction,
+} from '../src/domain/model';
+import { matchRule } from '../src/domain/rules';
+import type { Env } from './env';
+
+z.config(z.locales.it());
+
+type ApiEnv = { Bindings: Env; Variables: { email: string; me: Member } };
+type C = Context<ApiEnv>;
+
+const fail = (status: 400 | 403 | 404 | 409 | 415, message: string): never => {
+  throw new HTTPException(status, { message });
+};
+const missing = (): never =>
+  fail(404, 'Elemento non trovato. Ricarica la pagina.');
+
+async function input<T extends z.ZodType>(c: C, schema: T) {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0]!;
+  const row = issue.path[0] === 'rows' && typeof issue.path[1] === 'number';
+  return fail(
+    400,
+    row
+      ? `Movimento ${Number(issue.path[1]) + 1}: ${issue.message}`
+      : issue.message,
+  );
+}
+
+const run = async (statement: D1PreparedStatement) => {
+  const { meta } = await statement.run();
+  if (!meta.changes) missing();
+};
+const flags = <T extends object, K extends keyof T>(
+  row: T,
+  ...keys: K[]
+): T => {
+  const copy = { ...row };
+  for (const key of keys) copy[key] = Boolean(copy[key]) as T[K];
+  return copy;
+};
+
+const TRANSACTION_COLUMNS = `id, date, time, description, amount,
+  account_id AS accountId, category_id AS categoryId, notes, excluded,
+  created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
+  import_key IS NOT NULL AS imported`;
+
+async function transaction(db: D1Database, id: string): Promise<Transaction> {
+  const row = await db
+    .prepare(`SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE id = ?`)
+    .bind(id)
+    .first<Transaction>();
+  return row ? flags(row, 'excluded', 'imported') : missing();
+}
+
+/** Il primo accesso di un'email ammessa da Access crea il membro. */
+async function memberFor(db: D1Database, email: string): Promise<Member> {
+  const find = db
+    .prepare('SELECT id, email, name FROM members WHERE email = ?')
+    .bind(email);
+  const existing = await find.first<Member>();
+  if (existing) return existing;
+  const local = email.split('@')[0]!.split(/[._+-]/)[0] || email;
+  await db
+    .prepare(
+      'INSERT INTO members (id, email, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+    )
+    .bind(
+      crypto.randomUUID(),
+      email,
+      local.charAt(0).toUpperCase() + local.slice(1),
+    )
+    .run();
+  return (await find.first<Member>())!;
+}
+
+export const api = new Hono<ApiEnv>();
+
+api.use(async (c, next) => {
+  if (c.req.method !== 'GET') {
+    // Il cookie di Access viaggia da solo: si accettano solo richieste
+    // partite da questa stessa app.
+    if (c.req.header('Origin') !== new URL(c.req.url).origin)
+      fail(403, 'Richiesta proveniente da un altro sito.');
+    if (
+      c.req.method !== 'DELETE' &&
+      c.req.header('Content-Type')?.split(';')[0] !== 'application/json'
+    )
+      fail(415, 'Il contenuto deve essere JSON.');
+  }
+  c.set('me', await memberFor(c.env.DB, c.get('email')));
+  await next();
+  c.header('Cache-Control', 'no-store');
+});
+
+api.get('/bootstrap', async (c) => {
+  const db = c.env.DB;
+  const [
+    members,
+    accounts,
+    categories,
+    rules,
+    recurring,
+    budgets,
+    imports,
+    years,
+  ] = (await db.batch([
+    db.prepare('SELECT id, email, name FROM members ORDER BY name'),
+    db.prepare(`SELECT a.id, a.name, a.kind, a.bank, a.owner_id AS ownerId,
+        a.opening_balance AS openingBalance, a.archived,
+        a.opening_balance + ifnull(sum(t.amount), 0) AS balance,
+        count(t.id) AS count
+      FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
+      GROUP BY a.id ORDER BY a.archived, a.name`),
+    db.prepare(`SELECT id, name, parent_id AS parentId, icon, excluded
+      FROM categories ORDER BY name`),
+    db.prepare(`SELECT id, match_text AS matchText, category_id AS categoryId
+      FROM category_rules ORDER BY match_text`),
+    db.prepare(`SELECT id, description, amount, account_id AS accountId,
+        category_id AS categoryId, paid_by AS paidBy, frequency,
+        next_date AS nextDate, active, notes
+      FROM recurring ORDER BY active DESC, next_date`),
+    db.prepare(`SELECT category_id AS categoryId, month, amount
+      FROM budgets ORDER BY month`),
+    db.prepare(`SELECT account_id AS accountId, date_from AS "from",
+        date_to AS "to", file_name AS fileName, added, created_at AS createdAt
+      FROM account_imports ORDER BY created_at DESC`),
+    db.prepare(`SELECT DISTINCT CAST(substr(date, 1, 4) AS INTEGER) AS year
+      FROM transactions ORDER BY year DESC`),
+  ])) as unknown as [
+    D1Result<Member>,
+    D1Result<Account>,
+    D1Result<Category>,
+    D1Result<Rule>,
+    D1Result<Recurring>,
+    D1Result<Budget>,
+    D1Result<AccountImport>,
+    D1Result<{ year: number }>,
+  ];
+  return c.json({
+    me: c.get('me'),
+    members: members.results,
+    accounts: accounts.results.map((row) => flags(row, 'archived')),
+    categories: categories.results.map((row) => flags(row, 'excluded')),
+    rules: rules.results,
+    recurring: recurring.results.map((row) => flags(row, 'active')),
+    budgets: budgets.results,
+    imports: imports.results,
+    years: years.results.map((row) => row.year),
+  } satisfies Bootstrap);
+});
+
+// Ognuno può cambiare solo il proprio nome; l'email arriva da Access.
+api.put('/me', async (c) => {
+  const { name } = await input(c, memberInput);
+  await run(
+    c.env.DB.prepare('UPDATE members SET name = ? WHERE id = ?').bind(
+      name,
+      c.get('me').id,
+    ),
+  );
+  return c.body(null, 204);
+});
+
+api.post('/accounts', async (c) => {
+  const value = await input(c, accountInput);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO accounts
+      (id, name, kind, bank, owner_id, opening_balance, archived)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      value.name,
+      value.kind,
+      value.bank,
+      value.ownerId,
+      value.openingBalance,
+      Number(value.archived),
+    )
+    .run();
+  return c.json({ id }, 201);
+});
+api.put('/accounts/:id', async (c) => {
+  const value = await input(c, accountInput);
+  await run(
+    c.env.DB.prepare(
+      `UPDATE accounts SET name = ?, kind = ?, bank = ?, owner_id = ?,
+        opening_balance = ?, archived = ? WHERE id = ?`,
+    ).bind(
+      value.name,
+      value.kind,
+      value.bank,
+      value.ownerId,
+      value.openingBalance,
+      Number(value.archived),
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+api.delete('/accounts/:id', async (c) => {
+  await run(
+    c.env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+
+/** Le categorie hanno due livelli: principale e sottocategoria. */
+async function checkParent(db: D1Database, parentId: string, id?: string) {
+  const parent = await db
+    .prepare(
+      `SELECT parent_id AS parentId,
+        EXISTS (SELECT 1 FROM categories WHERE parent_id = ?2) AS hasChildren
+        FROM categories WHERE id = ?1`,
+    )
+    .bind(parentId, id ?? '')
+    .first<{ parentId: string | null; hasChildren: number }>();
+  if (!parent) missing();
+  if (parent!.parentId || parentId === id || parent!.hasChildren)
+    fail(409, 'Le categorie possono avere un solo livello di sottocategorie.');
+}
+api.post('/categories', async (c) => {
+  const value = await input(c, categoryInput);
+  if (value.parentId) await checkParent(c.env.DB, value.parentId);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO categories (id, name, parent_id, icon, excluded)
+      VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(id, value.name, value.parentId, value.icon, Number(value.excluded))
+    .run();
+  return c.json({ id }, 201);
+});
+api.put('/categories/:id', async (c) => {
+  const value = await input(c, categoryInput);
+  const id = c.req.param('id');
+  if (value.parentId) await checkParent(c.env.DB, value.parentId, id);
+  await run(
+    c.env.DB.prepare(
+      `UPDATE categories SET name = ?, parent_id = ?, icon = ?, excluded = ?
+        WHERE id = ?`,
+    ).bind(value.name, value.parentId, value.icon, Number(value.excluded), id),
+  );
+  return c.body(null, 204);
+});
+api.delete('/categories/:id', async (c) => {
+  await run(
+    c.env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+
+/** Una regola nuova vale anche per i movimenti ancora senza categoria. */
+api.post('/rules', async (c) => {
+  const value = await input(c, ruleInput);
+  const db = c.env.DB;
+  const { results } = await db
+    .prepare(
+      `SELECT id, description FROM transactions
+        WHERE category_id IS NULL AND transfer_id IS NULL`,
+    )
+    .all<{ id: string; description: string }>();
+  const matching = results
+    .filter((item) => matchRule(item.description, [value]))
+    .map((item) => item.id);
+  const id = crypto.randomUUID();
+  await db.batch([
+    db
+      .prepare(
+        'INSERT INTO category_rules (id, match_text, category_id) VALUES (?, ?, ?)',
+      )
+      .bind(id, value.matchText, value.categoryId),
+    db
+      .prepare(
+        `UPDATE transactions SET category_id = ?1, updated_at = datetime('now')
+          WHERE category_id IS NULL
+            AND id IN (SELECT value FROM json_each(?2))`,
+      )
+      .bind(value.categoryId, JSON.stringify(matching)),
+  ]);
+  return c.json({ id, applied: matching.length }, 201);
+});
+api.delete('/rules/:id', async (c) => {
+  await run(
+    c.env.DB.prepare('DELETE FROM category_rules WHERE id = ?').bind(
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+
+api.get('/transactions', async (c) => {
+  const from = c.req.query('from') ?? '';
+  const to = c.req.query('to') ?? '';
+  if (!isIsoDate(from) || !isIsoDate(to)) fail(400, 'Periodo non valido.');
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${TRANSACTION_COLUMNS} FROM transactions
+      WHERE date BETWEEN ? AND ?
+      ORDER BY date DESC, time DESC, created_at DESC, id`,
+  )
+    .bind(from, to)
+    .all<Transaction>();
+  return c.json(results.map((row) => flags(row, 'excluded', 'imported')));
+});
+api.post('/transactions', async (c) => {
+  const value = await input(c, transactionInput);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO transactions (id, date, description, amount, account_id,
+        category_id, paid_by, notes, excluded, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      value.date,
+      value.description,
+      value.amount,
+      value.accountId,
+      value.categoryId,
+      value.paidBy,
+      value.notes,
+      Number(value.excluded),
+      c.get('me').id,
+    )
+    .run();
+  return c.json({ id }, 201);
+});
+api.put('/transactions/:id', async (c) => {
+  const value = await input(c, transactionInput);
+  const { meta } = await c.env.DB.prepare(
+    // I due lati di un trasferimento restano opposti: importo e conto si
+    // cambiano solo dopo averlo scollegato.
+    `UPDATE transactions SET date = ?1, description = ?2, amount = ?3,
+        account_id = ?4, category_id = ?5, paid_by = ?6, notes = ?7,
+        excluded = ?8, updated_at = datetime('now')
+      WHERE id = ?9
+        AND (transfer_id IS NULL OR (amount = ?3 AND account_id = ?4))`,
+  )
+    .bind(
+      value.date,
+      value.description,
+      value.amount,
+      value.accountId,
+      value.categoryId,
+      value.paidBy,
+      value.notes,
+      Number(value.excluded),
+      c.req.param('id'),
+    )
+    .run();
+  if (!meta.changes) {
+    await transaction(c.env.DB, c.req.param('id'));
+    fail(409, 'Scollega il trasferimento prima di cambiare importo o conto.');
+  }
+  return c.body(null, 204);
+});
+
+/**
+ * Elimina i movimenti. L'altro lato di un trasferimento va eliminato con loro
+ * se è stato inserito a mano; se viene da un estratto conto resta, scollegato.
+ */
+const deletion = (db: D1Database, ids: string) => {
+  const linked = `SELECT transfer_id FROM transactions
+    WHERE transfer_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1))`;
+  return [
+    db
+      .prepare(
+        `UPDATE transactions SET transfer_id = NULL, updated_at = datetime('now')
+          WHERE import_key IS NOT NULL AND transfer_id IN (${linked})
+            AND id NOT IN (SELECT value FROM json_each(?1))`,
+      )
+      .bind(ids),
+    db
+      .prepare(`DELETE FROM transactions WHERE transfer_id IN (${linked})`)
+      .bind(ids),
+    db
+      .prepare(
+        'DELETE FROM transactions WHERE id IN (SELECT value FROM json_each(?1))',
+      )
+      .bind(ids),
+  ];
+};
+api.post('/transactions/bulk', async (c) => {
+  const value = await input(c, bulkInput);
+  const db = c.env.DB;
+  const ids = JSON.stringify(value.ids);
+  if (value.action === 'delete') await db.batch(deletion(db, ids));
+  else {
+    const [column, next] =
+      value.action === 'category'
+        ? ['category_id', value.categoryId]
+        : value.action === 'paidBy'
+          ? ['paid_by', value.paidBy]
+          : ['excluded', Number(value.excluded)];
+    await db
+      .prepare(
+        `UPDATE transactions SET ${column} = ?1, updated_at = datetime('now')
+          WHERE id IN (SELECT value FROM json_each(?2))`,
+      )
+      .bind(next, ids)
+      .run();
+  }
+  return c.body(null, 204);
+});
+
+const insertSide = (
+  db: D1Database,
+  side: {
+    date: string;
+    description: string;
+    amount: number;
+    accountId: string;
+    notes: string;
+    paidBy: string | null;
+    transferId: string;
+    createdBy: string;
+  },
+) =>
+  db
+    .prepare(
+      `INSERT INTO transactions (id, date, description, amount, account_id,
+          notes, paid_by, transfer_id, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      side.date,
+      side.description,
+      side.amount,
+      side.accountId,
+      side.notes,
+      side.paidBy,
+      side.transferId,
+      side.createdBy,
+    );
+
+api.post('/transfers', async (c) => {
+  const value = await input(c, transferInput);
+  const db = c.env.DB;
+  const me = c.get('me').id;
+  const shared = {
+    date: value.date,
+    description: value.description,
+    notes: value.notes,
+    paidBy: me,
+    createdBy: me,
+    transferId: crypto.randomUUID(),
+  };
+  await db.batch([
+    insertSide(db, {
+      ...shared,
+      amount: -value.amount,
+      accountId: value.fromAccountId,
+    }),
+    insertSide(db, {
+      ...shared,
+      amount: value.amount,
+      accountId: value.toAccountId,
+    }),
+  ]);
+  return c.json({ id: shared.transferId }, 201);
+});
+/** Collega due movimenti esistenti, per esempio importati da due banche. */
+api.post('/transfers/link', async (c) => {
+  const { firstId, secondId } = await input(c, transferLinkInput);
+  const db = c.env.DB;
+  const id = crypto.randomUUID();
+  const { meta } = await db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?1, updated_at = datetime('now')
+        WHERE id IN (?2, ?3) AND EXISTS (
+          SELECT 1 FROM transactions a JOIN transactions b
+          WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
+            AND a.account_id <> b.account_id
+            AND a.transfer_id IS NULL AND b.transfer_id IS NULL)`,
+    )
+    .bind(id, firstId, secondId)
+    .run();
+  if (meta.changes !== 2)
+    fail(
+      409,
+      'Servono due movimenti non ancora collegati, con importi opposti e su conti diversi.',
+    );
+  return c.json({ id }, 201);
+});
+/** Crea sull'altro conto il lato mancante, per esempio un prelievo. */
+api.post('/transfers/from-transaction', async (c) => {
+  const { transactionId, accountId } = await input(c, transferFromInput);
+  const db = c.env.DB;
+  const source = await transaction(db, transactionId);
+  if (source.transferId) fail(409, 'Il movimento è già un trasferimento.');
+  if (source.accountId === accountId) fail(409, 'Scegli un conto diverso.');
+  const transferId = crypto.randomUUID();
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE transactions SET transfer_id = ?, updated_at = datetime('now')
+          WHERE id = ?`,
+      )
+      .bind(transferId, source.id),
+    insertSide(db, {
+      date: source.date,
+      description: source.description,
+      amount: -source.amount,
+      accountId,
+      notes: '',
+      paidBy: source.paidBy,
+      transferId,
+      createdBy: c.get('me').id,
+    }),
+  ]);
+  return c.json({ id: transferId }, 201);
+});
+api.delete('/transfers/:id', async (c) => {
+  await run(
+    c.env.DB.prepare(
+      `UPDATE transactions SET transfer_id = NULL, updated_at = datetime('now')
+        WHERE transfer_id = ?`,
+    ).bind(c.req.param('id')),
+  );
+  return c.body(null, 204);
+});
+
+api.post('/recurring', async (c) => {
+  const value = await input(c, recurringInput);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO recurring (id, description, amount, account_id, category_id,
+        paid_by, frequency, next_date, anchor_day, active, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      value.description,
+      value.amount,
+      value.accountId,
+      value.categoryId,
+      value.paidBy,
+      value.frequency,
+      value.nextDate,
+      Number(value.nextDate.slice(8)),
+      Number(value.active),
+      value.notes,
+    )
+    .run();
+  return c.json({ id }, 201);
+});
+api.put('/recurring/:id', async (c) => {
+  const value = await input(c, recurringInput);
+  await run(
+    c.env.DB.prepare(
+      `UPDATE recurring SET description = ?1, amount = ?2, account_id = ?3,
+          category_id = ?4, paid_by = ?5, frequency = ?6,
+          anchor_day = CASE WHEN next_date = ?7 THEN anchor_day ELSE ?8 END,
+          next_date = ?7, active = ?9, notes = ?10
+        WHERE id = ?11`,
+    ).bind(
+      value.description,
+      value.amount,
+      value.accountId,
+      value.categoryId,
+      value.paidBy,
+      value.frequency,
+      value.nextDate,
+      Number(value.nextDate.slice(8)),
+      Number(value.active),
+      value.notes,
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+api.delete('/recurring/:id', async (c) => {
+  await run(
+    c.env.DB.prepare('DELETE FROM recurring WHERE id = ?').bind(
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+
+/** Sposta la scadenza in avanti, ma solo se nessuno l'ha già fatto. */
+async function advance(db: D1Database, id: string, dueDate: string) {
+  const row = await db
+    .prepare(
+      'SELECT frequency, anchor_day AS anchorDay FROM recurring WHERE id = ?',
+    )
+    .bind(id)
+    .first<{ frequency: Frequency; anchorDay: number }>();
+  if (!row) return missing();
+  return db
+    .prepare(
+      'UPDATE recurring SET next_date = ? WHERE id = ? AND next_date = ?',
+    )
+    .bind(nextOccurrence(dueDate, row.frequency, row.anchorDay), id, dueDate);
+}
+const ALREADY_DONE = 'Questa scadenza è già stata registrata da qualcuno.';
+
+api.post('/recurring/:id/confirm', async (c) => {
+  const value = await input(c, recurringConfirmInput);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const [created] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO transactions (id, date, description, amount, account_id,
+            category_id, paid_by, notes, created_by)
+          SELECT ?1, ?2, description, ?3, account_id, category_id, paid_by,
+            notes, ?4
+          FROM recurring WHERE id = ?5 AND next_date = ?6`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        value.date,
+        value.amount,
+        c.get('me').id,
+        id,
+        value.dueDate,
+      ),
+    await advance(db, id, value.dueDate),
+  ]);
+  if (!created!.meta.changes) fail(409, ALREADY_DONE);
+  return c.body(null, 204);
+});
+/** La spesa è già fra i movimenti, o questa volta non c'è. */
+api.post('/recurring/:id/skip', async (c) => {
+  const { dueDate } = await input(c, recurringSkipInput);
+  const { meta } = await (
+    await advance(c.env.DB, c.req.param('id'), dueDate)
+  ).run();
+  if (!meta.changes) fail(409, ALREADY_DONE);
+  return c.body(null, 204);
+});
+
+api.put('/budgets', async (c) => {
+  const value = await input(c, budgetInput);
+  await c.env.DB.prepare(
+    `INSERT INTO budgets (category_id, month, amount) VALUES (?, ?, ?)
+      ON CONFLICT DO UPDATE SET amount = excluded.amount`,
+  )
+    .bind(value.categoryId, value.month, value.amount)
+    .run();
+  return c.body(null, 204);
+});
+
+// Un parametro D1 arriva a 2 MB: 500 righe stanno sempre sotto.
+const IMPORT_CHUNK = 500;
+
+api.post('/imports', async (c) => {
+  const value = await input(c, importInput);
+  const db = c.env.DB;
+  const me = c.get('me').id;
+  const rows = withImportKeys(value.rows).map((row) => ({
+    ...row,
+    id: row.id ?? crypto.randomUUID(),
+  }));
+  const chunks = Array.from(
+    { length: Math.ceil(rows.length / IMPORT_CHUNK) },
+    (_, index) =>
+      JSON.stringify(
+        rows.slice(index * IMPORT_CHUNK, (index + 1) * IMPORT_CHUNK),
+      ),
+  );
+  const importId = crypto.randomUUID();
+  const inserts = chunks.map((chunk) =>
+    db
+      .prepare(
+        `INSERT INTO transactions (id, date, time, description, amount,
+            account_id, category_id, paid_by, notes, excluded, transfer_id,
+            import_key, created_by)
+          SELECT value ->> 'id', value ->> 'date', value ->> 'time',
+            value ->> 'description', value ->> 'amount',
+            value ->> 'accountId', value ->> 'categoryId', value ->> 'paidBy',
+            value ->> 'notes', value ->> 'excluded', value ->> 'transferId',
+            value ->> 'importKey', ?2
+          FROM json_each(?1) WHERE true
+          ON CONFLICT DO NOTHING`,
+      )
+      .bind(chunk, me),
+  );
+  // Un CSV può contenere un solo lato di un trasferimento: da solo non lo è.
+  const repairs = rows.some((row) => row.transferId)
+    ? [
+        db.prepare(
+          `UPDATE transactions SET transfer_id = NULL WHERE transfer_id IN (
+            SELECT transfer_id FROM transactions WHERE transfer_id IS NOT NULL
+            GROUP BY transfer_id
+            HAVING count(*) <> 2 OR sum(amount) <> 0
+              OR count(DISTINCT account_id) <> 2)`,
+        ),
+      ]
+    : [];
+  const results = await db.batch([...inserts, ...repairs]);
+  const added = results
+    .slice(0, inserts.length)
+    .reduce((sum, result) => sum + result.meta.changes, 0);
+  if (value.coverage)
+    await db
+      .prepare(
+        `INSERT INTO account_imports
+          (id, account_id, date_from, date_to, file_name, added, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        importId,
+        value.coverage.accountId,
+        value.coverage.from,
+        value.coverage.to,
+        value.fileName,
+        added,
+        me,
+      )
+      .run();
+  return c.json({
+    added,
+    present: rows.length - added,
+  } satisfies ImportResult);
+});

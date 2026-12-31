@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cash",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Un solo indirizzo pubblico, quello protetto da Cloudflare Access.
+  "routes": [{ "pattern": "cash.trivisonno.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Anche i file statici passano dalla verifica del token di Access.
+    "run_worker_first": true,
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cash",
+      // Database di produzione. In un altro account va sostituito con quello creato da `wrangler d1 create`.
+      "database_id": "8dffc49e-0a36-4e6e-a18d-62895a179623",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "observability": { "enabled": true },
+  // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`.
+}
