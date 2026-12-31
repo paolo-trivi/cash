@@ -1,9 +1,9 @@
 import { useState } from 'react';
+import { cn } from 'cn';
 import {
   CalendarClock,
   CalendarDays,
-  Pencil,
-  Plus,
+  CalendarPlus,
   Repeat,
   Trash2,
   TrendingUp,
@@ -22,23 +22,29 @@ import {
   EmptyState,
   FormDialog,
   PageHeader,
+  Segmented,
   TextField,
   useAccountOptions,
   useMemberOptions,
 } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
-import { CheckField, requireCents } from '@/components/TransactionDialog';
+import {
+  BIG_AMOUNT,
+  CheckField,
+  DirectionField,
+  requireCents,
+} from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
 import {
   Card,
-  CardAction,
   CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { dateIt, FREQUENCY_LABELS } from '@/lib/format';
-import { CategoryIcon, CategoryTag } from '@/lib/icons';
+import { dateIt, dueIt, FREQUENCY_LABELS, monthIt } from '@/lib/format';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { CategoryIcon, CategoryTag, CategoryTile } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 
 function RecurringDialog({
@@ -51,7 +57,7 @@ function RecurringDialog({
   const { act, reload } = useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accounts = useAccountOptions(item?.accountId);
-  const [direction, setDirection] = useState(
+  const [direction, setDirection] = useState<'income' | 'expense'>(
     item && item.amount > 0 ? 'income' : 'expense',
   );
   const [amount, setAmount] = useState(
@@ -118,7 +124,7 @@ function RecurringDialog({
           <Button
             type="button"
             variant="destructive"
-            className="sm:mr-auto"
+            className="md:mr-auto"
             onClick={() => setDeleting(true)}
           >
             <Trash2 aria-hidden="true" />
@@ -139,15 +145,7 @@ function RecurringDialog({
         required
       />
       <div className="grid gap-4 sm:grid-cols-2">
-        <ChoiceField
-          label="Tipo"
-          options={[
-            { value: 'expense', label: 'Uscita' },
-            { value: 'income', label: 'Entrata' },
-          ]}
-          value={direction}
-          onChange={setDirection}
-        />
+        <DirectionField value={direction} onChange={setDirection} />
         <TextField
           label="Importo (€)"
           value={amount}
@@ -155,6 +153,7 @@ function RecurringDialog({
           inputMode="decimal"
           placeholder="0,00"
           required
+          className={BIG_AMOUNT}
         />
         <ChoiceField
           label="Frequenza"
@@ -246,7 +245,7 @@ function Suggestions({ items }: { items: Suggestion[] }) {
                 {item.variable ? 'circa ' : ''}
                 <Amount cents={item.amount} />
               </span>
-              <span className="flex gap-2">
+              <span className="flex gap-2 max-md:w-full max-md:*:flex-1">
                 <Button
                   size="sm"
                   aria-label={`Aggiungi ${item.description}`}
@@ -281,13 +280,15 @@ function Suggestions({ items }: { items: Suggestion[] }) {
 function RecurringRow({
   item,
   today,
+  showCategory,
   onEdit,
 }: {
   item: Recurring;
   today: string;
+  showCategory?: boolean;
   onEdit: () => void;
 }) {
-  const { accounts } = useStore();
+  const { accounts, categories } = useStore();
   const late = isLate(item, today);
   const change =
     item.previousAmount !== null &&
@@ -295,72 +296,110 @@ function RecurringRow({
     item.changedDate >= shiftDays(today, -NEWS_DAYS)
       ? { from: item.previousAmount, date: item.changedDate }
       : undefined;
+  const details = [
+    FREQUENCY_LABELS[item.frequency],
+    accounts.find((entry) => entry.id === item.accountId)?.name,
+    item.lastDate ? `fino al ${dateIt(item.lastDate)}` : '',
+  ];
   return (
-    <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <span className="min-w-32 flex-1">
-        <span className="block font-medium">{item.description}</span>
-        <span className="block text-xs text-muted-foreground">
-          {[
-            FREQUENCY_LABELS[item.frequency],
-            accounts.find((entry) => entry.id === item.accountId)?.name,
-            item.lastDate ? `fino al ${dateIt(item.lastDate)}` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        {change ? (
-          <span className="block text-xs font-medium">
-            {item.amount < change.from ? 'Aumentato' : 'Diminuito'} dal{' '}
-            {dateIt(change.date)}: prima era{' '}
-            <Amount cents={Math.abs(change.from)} />
-          </span>
-        ) : null}
-        {item.notes ? (
-          <span className="block text-xs text-muted-foreground">
-            {item.notes}
-          </span>
-        ) : null}
-      </span>
-      <span className="text-right">
-        <span className="block font-medium tabular-nums">
-          {item.variable ? 'circa ' : ''}
-          <Amount cents={item.amount} plus />
-        </span>
-        <span
-          className={
-            late
-              ? 'block text-xs font-medium text-destructive'
-              : 'block text-xs text-muted-foreground'
-          }
-        >
-          {!item.active
-            ? 'Sospesa'
-            : late
-              ? `${item.matchText ? 'In ritardo, atteso il' : 'Scaduta il'} ${dateIt(item.nextDate)}`
-              : dateIt(item.nextDate)}
-        </span>
-      </span>
-      {item.active && (late || !item.matchText) ? (
-        <RecurringActions item={item} />
-      ) : null}
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`Modifica ${item.description}`}
+    <li className="flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onEdit}
       >
-        <Pencil aria-hidden="true" />
-      </Button>
+        {showCategory ? (
+          <CategoryTile
+            categories={categories}
+            id={item.categoryId}
+            className="size-9"
+          />
+        ) : null}
+        <span className="min-w-0 flex-1">
+          <span className="sr-only">Modifica </span>
+          <span className="block font-medium max-md:text-[0.9375rem]">
+            {item.description}
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            {details.filter(Boolean).join(' · ')}
+          </span>
+          {change ? (
+            <span className="block text-xs font-medium">
+              {item.amount < change.from ? 'Aumentato' : 'Diminuito'} dal{' '}
+              {dateIt(change.date)}: prima era{' '}
+              <Amount cents={Math.abs(change.from)} />
+            </span>
+          ) : null}
+          {item.notes ? (
+            <span className="block text-xs text-muted-foreground">
+              {item.notes}
+            </span>
+          ) : null}
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="block font-medium whitespace-nowrap tabular-nums">
+            {item.variable ? 'circa ' : ''}
+            <Amount cents={item.amount} plus />
+          </span>
+          <span
+            className={cn(
+              'block text-xs text-muted-foreground',
+              late && 'font-medium text-destructive',
+            )}
+          >
+            {!item.active
+              ? 'Sospesa'
+              : late
+                ? `${item.matchText ? 'Attesa' : 'Scaduta'} ${dueIt(item.nextDate, today)}`
+                : dueIt(item.nextDate, today)}
+          </span>
+        </span>
+      </button>
+      {item.active && (late || !item.matchText) ? (
+        <span
+          className={cn(
+            'max-md:w-full max-md:pb-3',
+            showCategory && 'max-md:pl-12',
+          )}
+        >
+          <RecurringActions item={item} />
+        </span>
+      ) : null}
     </li>
   );
+}
+
+type Order = 'date' | 'category';
+
+/** Per data: prima quelle in ritardo, poi mese per mese, in fondo le sospese. */
+function byDate(items: Recurring[], today: string): [string, Recurring[]][] {
+  const groups = new Map<string, Recurring[]>();
+  const sorted = [...items].sort(
+    (a, b) =>
+      Number(b.active) - Number(a.active) ||
+      a.nextDate.localeCompare(b.nextDate),
+  );
+  for (const item of sorted) {
+    const label = !item.active
+      ? 'Sospese'
+      : isLate(item, today)
+        ? 'In ritardo'
+        : monthIt(item.nextDate.slice(0, 7));
+    groups.set(label, [...(groups.get(label) ?? []), item]);
+  }
+  return [...groups];
 }
 
 const yearly = (items: Recurring[]) =>
   items.reduce((sum, item) => sum + yearlyAmount(item), 0);
 
 export function RecurringView() {
+  const isMobile = useIsMobile();
   const { categories, recurring, suggestions } = useStore();
   const [dialog, setDialog] = useState<{ item?: Recurring }>();
+  const [order, setOrder] = useState<Order>(() =>
+    isMobile ? 'date' : 'category',
+  );
   const today = localDate();
   const expenses = recurring.filter((item) => item.active && item.amount < 0);
   const soon = expenses.filter((item) => item.nextDate <= shiftDays(today, 30));
@@ -393,12 +432,16 @@ export function RecurringView() {
 
   return (
     <>
-      <PageHeader title="Scadenze">
-        <Button variant="outline" onClick={() => setDialog({})}>
-          <Plus aria-hidden="true" />
-          Nuova scadenza
-        </Button>
-      </PageHeader>
+      <PageHeader
+        title="Scadenze"
+        actions={[
+          {
+            label: 'Nuova scadenza',
+            icon: CalendarPlus,
+            onClick: () => setDialog({}),
+          },
+        ]}
+      />
       {recurring.length ? (
         <StatGroup label="Spese fisse">
           <StatCard
@@ -412,7 +455,7 @@ export function RecurringView() {
             value={<Amount cents={-yearly(expenses)} />}
           />
           <StatCard
-            title="Prossimi 30 giorni"
+            title="Entro 30 giorni"
             icon={CalendarDays}
             value={
               <Amount
@@ -431,42 +474,95 @@ export function RecurringView() {
       ) : null}
       <Suggestions items={suggestions} />
       {recurring.length ? (
-        sorted.map(([label, items]) => (
-          <Card key={label} className="gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardTitle className="min-w-0">
-                <CategoryTag
-                  categories={categories}
-                  id={items[0]!.active ? items[0]!.categoryId : null}
-                  className="max-w-full px-2.5 py-1 text-sm"
-                >
-                  <CategoryIcon
-                    categories={categories}
-                    id={items[0]!.active ? items[0]!.categoryId : null}
-                    className="size-4 shrink-0"
-                  />
-                  <span className="truncate">{label}</span>
-                </CategoryTag>
-              </CardTitle>
-              {items[0]!.active ? (
-                <CardAction className="text-sm text-muted-foreground tabular-nums">
-                  <Amount cents={Math.round(Math.abs(yearly(items)) / 12)} /> al
-                  mese
-                </CardAction>
-              ) : null}
-            </CardHeader>
-            <ul className="divide-y">
-              {items.map((item) => (
-                <RecurringRow
-                  key={item.id}
-                  item={item}
-                  today={today}
-                  onEdit={() => setDialog({ item })}
-                />
-              ))}
-            </ul>
-          </Card>
-        ))
+        <>
+          <div className="md:w-80">
+            <Segmented
+              label="Ordine delle scadenze"
+              hideLabel
+              options={[
+                { value: 'date', label: 'Per data' },
+                { value: 'category', label: 'Per categoria' },
+              ]}
+              value={order}
+              onChange={setOrder}
+            />
+          </div>
+          {order === 'date'
+            ? byDate(recurring, today).map(([label, items]) => (
+                <Card key={label} className="gap-0 py-0">
+                  <h2 className="flex items-baseline justify-between gap-3 border-b px-4 py-3">
+                    <span
+                      className={cn(
+                        'text-base font-semibold',
+                        label === 'In ritardo' && 'text-destructive',
+                      )}
+                    >
+                      {label}
+                    </span>
+                    {items[0]!.active ? (
+                      <span className="text-sm text-muted-foreground tabular-nums">
+                        <Amount
+                          cents={items.reduce(
+                            (sum, item) => sum + item.amount,
+                            0,
+                          )}
+                        />
+                      </span>
+                    ) : null}
+                  </h2>
+                  <ul className="divide-y">
+                    {items.map((item) => (
+                      <RecurringRow
+                        key={item.id}
+                        item={item}
+                        today={today}
+                        showCategory
+                        onEdit={() => setDialog({ item })}
+                      />
+                    ))}
+                  </ul>
+                </Card>
+              ))
+            : sorted.map(([label, items]) => {
+                const id = items[0]!.active ? items[0]!.categoryId : null;
+                return (
+                  <Card key={label} className="gap-0 py-0">
+                    <h2 className="flex items-center justify-between gap-3 border-b px-4 py-3">
+                      <CategoryTag
+                        categories={categories}
+                        id={id}
+                        className="px-2.5 py-1 text-sm"
+                      >
+                        <CategoryIcon
+                          categories={categories}
+                          id={id}
+                          className="size-4 shrink-0"
+                        />
+                        <span className="truncate">{label}</span>
+                      </CategoryTag>
+                      {items[0]!.active ? (
+                        <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+                          <Amount
+                            cents={Math.round(Math.abs(yearly(items)) / 12)}
+                          />{' '}
+                          al mese
+                        </span>
+                      ) : null}
+                    </h2>
+                    <ul className="divide-y">
+                      {items.map((item) => (
+                        <RecurringRow
+                          key={item.id}
+                          item={item}
+                          today={today}
+                          onEdit={() => setDialog({ item })}
+                        />
+                      ))}
+                    </ul>
+                  </Card>
+                );
+              })}
+        </>
       ) : suggestions.length ? null : (
         <EmptyState
           icon={CalendarClock}

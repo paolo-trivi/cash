@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { ArrowLeftRight, EyeOff } from 'lucide-react';
 import { cn } from 'cn';
+import { localDate } from '@domain/dates';
 import type { Transaction } from '@domain/model';
 import { Amount } from '@/components/Amount';
-import { dateIt } from '@/lib/format';
+import { dateShort } from '@/lib/format';
 import { CategoryTag, CategoryTile } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 
@@ -22,32 +23,32 @@ export function TransactionRow({
   const { transferId, excluded, categoryId } = transaction;
   const category = categories.find((item) => item.id === categoryId);
   const details = [
-    showDate ? dateIt(transaction.date) : null,
+    showDate ? dateShort(transaction.date, localDate()) : null,
     transferId ? 'Trasferimento' : null,
     accounts.find((item) => item.id === transaction.accountId)?.name,
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);
   return (
-    <li className="flex items-center gap-3 px-4 hover:bg-muted/40">
+    <li className="flex items-center gap-3 px-4 hover:bg-muted/40 active:bg-muted/60">
       {leading}
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-2.5 text-left max-md:py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {transferId ? (
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+          <span className="grid size-8 shrink-0 max-md:size-9 place-items-center rounded-lg bg-muted">
             <ArrowLeftRight aria-hidden="true" className="size-4" />
           </span>
         ) : (
           <CategoryTile
             categories={categories}
             id={categoryId}
-            className="size-8"
+            className="size-8 max-md:size-9"
           />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">
+          <span className="block truncate font-medium max-md:text-[0.9375rem]">
             {transaction.description}
           </span>
           <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">

@@ -44,15 +44,16 @@ export function Family() {
   const [editing, setEditing] = useState(false);
   return (
     <>
-      <PageHeader title="Famiglia">
-        <Button
-          variant="outline"
-          onClick={() => location.assign('/cdn-cgi/access/logout')}
-        >
-          <LogOut aria-hidden="true" />
-          Esci
-        </Button>
-      </PageHeader>
+      <PageHeader
+        title="Famiglia"
+        actions={[
+          {
+            label: 'Esci',
+            icon: LogOut,
+            onClick: () => location.assign('/cdn-cgi/access/logout'),
+          },
+        ]}
+      />
       <Card>
         <CardHeader>
           <CardTitle>Persone</CardTitle>

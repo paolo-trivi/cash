@@ -252,13 +252,42 @@
   #app {
     min-height: 100%;
   }
+  html {
+    /* Barra delle sezioni e intestazione del telefono, con i margini di iOS. */
+    --tab-bar: calc(3.75rem + env(safe-area-inset-bottom));
+    --top-bar: calc(3.25rem + env(safe-area-inset-top));
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   body {
     @apply bg-background font-sans text-foreground antialiased;
+    /* Telefono in orizzontale: niente sotto la fotocamera. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    -webkit-tap-highlight-color: transparent;
     letter-spacing: var(--tracking-normal);
   }
 }
 
 @layer components {
+  button,
+  a,
+  label,
+  select {
+    touch-action: manipulation;
+  }
+  [data-slot='sidebar-container'] {
+    margin-left: env(safe-area-inset-left);
+  }
+  /* Safari centra le date e le fa più larghe del campo. */
+  input[type='date'] {
+    appearance: none;
+    text-align: left;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+
   /* Etichette delle categorie: stessa luminosità, cambia solo la tinta. */
   [data-tone] {
     --tone-hue: 80;
@@ -374,6 +403,8 @@
   [data-slot='dialog-content'],
   [data-slot='alert-dialog-content'],
   [data-slot='dialog-overlay'],
+  [data-slot='sheet-content'],
+  [data-slot='sheet-overlay'],
   [data-slot='alert-dialog-overlay'],
   [data-slot='dropdown-menu-content'],
   [data-slot='dropdown-menu-sub-content'],

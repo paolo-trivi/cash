@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Gauge, Pencil, Plus } from 'lucide-react';
+import { Gauge, Plus } from 'lucide-react';
 import type { BudgetInput } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
 import { budgetProgress } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { ShareBar } from '@/components/charts';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import {
   CategoryField,
@@ -13,7 +14,6 @@ import {
   PageHeader,
   TextField,
 } from '@/components/shared';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { monthIt } from '@/lib/format';
@@ -86,36 +86,52 @@ export function Budgets() {
     top.reduce((sum, item) => sum + item[key], 0);
   return (
     <>
-      <PageHeader title="Budget">
+      <PageHeader
+        title="Budget"
+        actions={[
+          { label: 'Nuovo budget', icon: Plus, onClick: () => setDialog({}) },
+        ]}
+      >
         <MonthPicker />
-        <Button variant="outline" onClick={() => setDialog({})}>
-          <Plus aria-hidden="true" />
-          Nuovo budget
-        </Button>
       </PageHeader>
       {progress.length ? (
-        <Card>
-          <CardContent className="grid gap-6">
-            <p className="text-muted-foreground">
-              Spesi in tutto <Amount cents={total('spent')} /> di{' '}
-              <Amount cents={total('budget')} />.
+        <Card className="gap-0 pb-1">
+          <CardContent className="grid gap-2 border-b pb-4">
+            <p className="flex items-baseline justify-between gap-3">
+              <span className="text-muted-foreground">Spesi in tutto</span>
+              <span className="tabular-nums">
+                <span className="text-xl font-semibold tracking-tight">
+                  <Amount cents={total('spent')} />
+                </span>{' '}
+                <span className="text-muted-foreground">
+                  di <Amount cents={total('budget')} />
+                </span>
+              </span>
             </p>
+            <ShareBar
+              value={total('spent')}
+              max={total('budget')}
+              className={
+                total('spent') > total('budget')
+                  ? 'bg-destructive'
+                  : 'bg-primary'
+              }
+            />
+          </CardContent>
+          <ul className="divide-y">
             {progress.map((item) => (
-              <div key={item.categoryId} className="flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <BudgetMeter item={item} />
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Modifica il budget di ${item.name}`}
+              <li key={item.categoryId}>
+                <button
+                  type="button"
+                  className="block w-full px-4 py-3 text-left outline-none hover:bg-muted/40 focus-visible:bg-muted/60 active:bg-muted/60"
                   onClick={() => setDialog({ current: item })}
                 >
-                  <Pencil aria-hidden="true" />
-                </Button>
-              </div>
+                  <span className="sr-only">Modifica il budget: </span>
+                  <BudgetMeter item={item} />
+                </button>
+              </li>
             ))}
-          </CardContent>
+          </ul>
         </Card>
       ) : (
         <EmptyState

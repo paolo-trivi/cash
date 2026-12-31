@@ -1,7 +1,23 @@
-import { useId, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
+import {
+  createContext,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  type LucideIcon,
+} from 'lucide-react';
+import { cn } from 'cn';
 import { shiftMonth } from '@domain/dates';
 import { categoryTree } from '@domain/summary';
+import { ActionSheet, type Action } from '@/components/BottomSheet';
+import { CategorySelect } from '@/components/CategorySelect';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -30,7 +46,8 @@ import {
 } from '@/components/ui/empty';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { SearchableSelect, SelectField } from '@/components/ui/selection-field';
+import { SelectField } from '@/components/ui/selection-field';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { monthIt } from '@/lib/format';
 import { useStore } from '@/lib/store';
 
@@ -55,6 +72,8 @@ export function FormDialog({
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const isMobile = useIsMobile();
+  const popup = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const submit = async () => {
@@ -70,32 +89,61 @@ export function FormDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        ref={popup}
+        // Sul telefono la tastiera si apre solo dove serve subito.
+        initialFocus={
+          isMobile
+            ? () =>
+                popup.current?.querySelector<HTMLElement>('[data-autofocus]') ??
+                popup.current
+            : undefined
+        }
+        className="gap-0 p-0 sm:max-w-lg"
+      >
+        {/* Titolo e pulsanti restano fermi: scorre solo il contenuto. */}
         <form
-          className="grid min-w-0 gap-4"
+          className="flex max-h-[calc(100dvh-2rem-var(--keyboard,0px))] min-w-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
+          <DialogHeader className="shrink-0 p-4 pr-14">
+            <DialogTitle className="max-md:text-lg max-md:leading-snug max-md:font-semibold">
+              {title}
+            </DialogTitle>
             {description ? (
               <DialogDescription>{description}</DialogDescription>
             ) : null}
           </DialogHeader>
-          {children}
+          {/* Un punto di margine lascia visibile il contorno dei campi. */}
+          <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-4">
+            {children}
+          </div>
           {error ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              role="alert"
+              className="shrink-0 px-4 pb-3 text-sm text-destructive"
+            >
               {error}
             </p>
           ) : null}
-          <DialogFooter>
+          <DialogFooter className="m-0 shrink-0 flex-row max-md:rounded-none max-md:bg-popover max-md:pb-[max(1rem,calc(env(safe-area-inset-bottom)-var(--keyboard,0px)))]">
             {footer}
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              className="max-md:hidden"
+              onClick={onClose}
+            >
               Annulla
             </Button>
-            <Button type="submit" disabled={pending || disabled}>
+            <Button
+              type="submit"
+              className="max-md:min-w-0 max-md:flex-1"
+              disabled={pending || disabled}
+            >
               {submitLabel}
             </Button>
           </DialogFooter>
@@ -185,6 +233,8 @@ export function TextField({
   placeholder?: string;
   inputMode?: 'decimal';
   autoFocus?: boolean;
+  /** Classi del campo, non del riquadro. */
+  className?: string;
 }) {
   const id = useId();
   return (
@@ -193,6 +243,7 @@ export function TextField({
       <Input
         id={id}
         autoComplete="off"
+        data-autofocus={input.autoFocus || undefined}
         {...input}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -223,6 +274,53 @@ export function ChoiceField({
         value={value}
         onValueChange={onChange}
       />
+    </Field>
+  );
+}
+
+/** Poche alternative sempre in vista: un tocco invece di un menu. */
+export function Segmented<T extends string>({
+  label,
+  hideLabel,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  hideLabel?: boolean;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <Field role="radiogroup" aria-labelledby={id}>
+      <span
+        id={id}
+        className={cn(
+          'text-sm leading-snug font-medium',
+          hideLabel && 'sr-only',
+        )}
+      >
+        {label}
+      </span>
+      <div className="grid auto-cols-fr grid-flow-col gap-1 rounded-lg bg-muted p-1 md:h-8 md:p-0.5">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className="grid cursor-pointer place-items-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.5rem] dark:has-checked:bg-secondary"
+          >
+            <input
+              type="radio"
+              name={id}
+              className="sr-only"
+              checked={option.value === value}
+              onChange={() => onChange(option.value)}
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
     </Field>
   );
 }
@@ -271,7 +369,7 @@ export function CategoryField({
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <SearchableSelect
+      <CategorySelect
         id={id}
         options={useCategoryOptions(none)}
         value={value}
@@ -284,7 +382,7 @@ export function CategoryField({
 export function MonthPicker() {
   const { month, setMonth } = useStore();
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:rounded-xl max-md:bg-muted/60">
       <Button
         variant="ghost"
         size="icon"
@@ -294,7 +392,7 @@ export function MonthPicker() {
         <ChevronLeft aria-hidden="true" />
       </Button>
       <span
-        className="min-w-32 text-center text-sm font-medium"
+        className="min-w-32 text-center text-sm font-medium max-md:text-base"
         aria-live="polite"
       >
         {monthIt(month)}
@@ -320,7 +418,7 @@ export function YearPicker() {
   return (
     <SelectField
       aria-label="Anno"
-      className="w-full"
+      className="w-full min-w-24"
       options={options}
       value={year}
       onValueChange={(value) => setMonth(`${value}${month.slice(4)}`)}
@@ -328,15 +426,69 @@ export function YearPicker() {
   );
 }
 
-export const PageHeader = ({
+/** Lo spazio delle azioni nell'intestazione del telefono. */
+export const HeaderSlot = createContext<HTMLElement | null>(null);
+
+/**
+ * Titolo, filtri e azioni della sezione. Sul telefono il titolo sta
+ * nell'intestazione fissa, con le azioni come icona o menu.
+ */
+export function PageHeader({
   title,
+  actions = [],
   children,
 }: {
   title: string;
+  actions?: Action[];
   children?: ReactNode;
-}) => (
-  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-    <div className="flex flex-wrap items-center gap-2">{children}</div>
-  </div>
-);
+}) {
+  const isMobile = useIsMobile();
+  const slot = useContext(HeaderSlot);
+  const [menu, setMenu] = useState(false);
+  if (!isMobile)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          {children}
+          {actions.map(({ label, icon: Icon, ...action }) => (
+            <Button key={label} variant="outline" {...action}>
+              <Icon aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    );
+  const [only] = actions;
+  const Icon = only && actions.length === 1 ? only.icon : Ellipsis;
+  return (
+    <>
+      {children}
+      {only && slot
+        ? createPortal(
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={actions.length === 1 ? only.label : 'Altre azioni'}
+              aria-haspopup={actions.length === 1 ? undefined : 'dialog'}
+              disabled={actions.length === 1 && only.disabled}
+              onClick={
+                actions.length === 1 ? only.onClick : () => setMenu(true)
+              }
+            >
+              <Icon aria-hidden="true" className="size-5" />
+            </Button>,
+            slot,
+          )
+        : null}
+      {menu ? (
+        <ActionSheet
+          title={title}
+          actions={actions}
+          onClose={() => setMenu(false)}
+        />
+      ) : null}
+    </>
+  );
+}

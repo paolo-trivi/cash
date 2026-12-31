@@ -190,7 +190,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // I dati già letti restano visibili: si avvisa soltanto.
         <div
           role="alert"
-          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-popover p-3 text-sm shadow-lg"
+          className="fixed inset-x-4 bottom-4 z-40 max-md:bottom-[calc(var(--tab-bar)+0.75rem)] mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-popover p-3 text-sm shadow-lg"
         >
           <p className="min-w-0 flex-1">{error.message}</p>
           {retry}

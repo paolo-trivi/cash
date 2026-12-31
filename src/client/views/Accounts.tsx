@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowLeftRight,
   Banknote,
+  ChevronRight,
   CreditCard,
   House,
   Landmark,
@@ -35,6 +36,7 @@ import {
   TextField,
   useMemberOptions,
 } from '@/components/shared';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import { CheckField } from '@/components/TransactionDialog';
 import { TransferDialog } from '@/components/TransferDialog';
 import { Badge } from '@/components/ui/badge';
@@ -47,6 +49,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { api } from '@/lib/api';
 import { ACCOUNT_KIND_LABELS, dateIt, movements } from '@/lib/format';
 import { navigate } from '@/lib/router';
@@ -140,7 +143,7 @@ function AccountDialog({
           <Button
             type="button"
             variant="destructive"
-            className="sm:mr-auto"
+            className="md:mr-auto"
             onClick={() => setDeleting(true)}
           >
             <Trash2 aria-hidden="true" />
@@ -243,29 +246,49 @@ function Coverage({ accountId }: { accountId: string }) {
 }
 
 export function Accounts() {
+  const isMobile = useIsMobile();
   const { accounts, members } = useStore();
   const { available, net } = balances(accounts);
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
   return (
     <>
-      <PageHeader title="Conti">
-        <Button
-          variant="outline"
-          disabled={accounts.length < 2}
-          onClick={() => setTransferring(true)}
-        >
-          <ArrowLeftRight aria-hidden="true" />
-          Trasferimento
-        </Button>
-        <Button variant="outline" onClick={() => setDialog({})}>
-          <Plus aria-hidden="true" />
-          Nuovo conto
-        </Button>
-      </PageHeader>
+      <PageHeader
+        title="Conti"
+        actions={[
+          {
+            label: 'Nuovo conto',
+            icon: Plus,
+            onClick: () => setDialog({}),
+          },
+          {
+            label: 'Trasferimento',
+            icon: ArrowLeftRight,
+            disabled: accounts.length < 2,
+            onClick: () => setTransferring(true),
+          },
+        ]}
+      />
       {accounts.length ? (
         <>
-          <p className="text-sm text-muted-foreground">
+          <div className="md:hidden">
+            <StatGroup label="Saldi">
+              <StatCard
+                wide
+                hero
+                title="Disponibile"
+                icon={WalletCards}
+                value={<Amount cents={available} />}
+              >
+                {net === available ? null : (
+                  <>
+                    Patrimonio con investimenti e debiti: <Amount cents={net} />
+                  </>
+                )}
+              </StatCard>
+            </StatGroup>
+          </div>
+          <p className="text-sm text-muted-foreground max-md:hidden">
             Disponibile <Amount cents={available} />
             {net === available ? null : (
               <>
@@ -274,15 +297,15 @@ export function Accounts() {
               </>
             )}
           </p>
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {accounts.map((account) => {
               const Icon = KIND_ICONS[account.kind];
               const logo = account.bank ? BANK_LOGOS[account.bank] : undefined;
               const owner = members.find((item) => item.id === account.ownerId);
               return (
-                <Card key={account.id}>
+                <Card key={account.id} className="max-md:gap-2 max-md:pb-2">
                   <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
+                    <CardTitle className="flex min-w-0 items-center gap-2">
                       {logo ? (
                         <img src={logo} alt="" className="size-5 rounded-sm" />
                       ) : (
@@ -305,19 +328,24 @@ export function Accounts() {
                       </Button>
                     </CardAction>
                   </CardHeader>
-                  <CardContent className="grid gap-2">
-                    <p className="text-2xl font-semibold tracking-tight">
+                  <CardContent className="grid gap-2 max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between max-md:gap-x-2 max-md:gap-y-0 max-md:*:[p]:not-first:w-full max-md:*:[p]:not-first:pb-2">
+                    <p className="text-2xl font-semibold tracking-tight tabular-nums">
                       <Amount cents={account.balance} />
                     </p>
                     <div className="flex items-center gap-2">
                       <Button
-                        variant="outline"
+                        variant={isMobile ? 'ghost' : 'outline'}
                         size="sm"
+                        className="max-md:-mr-3 max-md:text-muted-foreground"
                         onClick={() =>
                           navigate(`/movimenti?conto=${account.id}`)
                         }
                       >
                         {movements(account.count)}
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="md:hidden"
+                        />
                       </Button>
                       {account.archived ? (
                         <Badge variant="secondary">Archiviato</Badge>
