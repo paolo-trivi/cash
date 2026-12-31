@@ -3,6 +3,15 @@
 @source "./**/*.{ts,tsx}";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Il carattere dei disegni di Cash (licenza OFL, accanto al file). */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-mono-regular.ttf') format('truetype');
+}
+
 /* Varianti di stato dei componenti shadcn/ui (licenza MIT). */
 @custom-variant data-open {
   &:where([data-state='open']),
@@ -157,7 +166,7 @@
   --sidebar-border: oklch(0.9401 0 0);
   --sidebar-ring: oklch(0.783 0.0384 132.737);
   --font-sans: 'Segoe UI', system-ui, sans-serif;
-  --font-mono: ui-monospace, monospace;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   --shadow-color: #000000;
   --shadow-opacity: 0.16;
   --shadow-blur: 3px;
@@ -215,7 +224,7 @@
   --sidebar-border: oklch(0.2513 0 0);
   --sidebar-ring: oklch(0.783 0.0384 132.737);
   --font-sans: 'Segoe UI', system-ui, sans-serif;
-  --font-mono: ui-monospace, monospace;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   --shadow-color: #000000;
   --shadow-opacity: 0.35;
   --shadow-blur: 12px;
@@ -252,13 +261,42 @@
   #app {
     min-height: 100%;
   }
+  html {
+    /* Barra delle sezioni e intestazione del telefono, con i margini di iOS. */
+    --tab-bar: calc(3.75rem + env(safe-area-inset-bottom));
+    --top-bar: calc(3.25rem + env(safe-area-inset-top));
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   body {
     @apply bg-background font-sans text-foreground antialiased;
+    /* Telefono in orizzontale: niente sotto la fotocamera. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    -webkit-tap-highlight-color: transparent;
     letter-spacing: var(--tracking-normal);
   }
 }
 
 @layer components {
+  button,
+  a,
+  label,
+  select {
+    touch-action: manipulation;
+  }
+  [data-slot='sidebar-container'] {
+    margin-left: env(safe-area-inset-left);
+  }
+  /* Safari centra le date e le fa più larghe del campo. */
+  input[type='date'] {
+    appearance: none;
+    text-align: left;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+
   /* Etichette delle categorie: stessa luminosità, cambia solo la tinta. */
   [data-tone] {
     --tone-hue: 80;
@@ -301,6 +339,65 @@
 
   .section-enter {
     animation: section-enter 200ms ease-out;
+  }
+
+  /* Un bagliore sotto il campo di caratteri, centrato sul logo. */
+  .ascii-hero {
+    --hero-glow: 22%;
+    --hero-glyphs: color-mix(in oklab, var(--primary) 55%, var(--foreground));
+    background: radial-gradient(
+      ellipse 75% 40% at 50% 12%,
+      color-mix(in oklab, var(--accent) var(--hero-glow), transparent),
+      transparent 100%
+    );
+  }
+  .dark .ascii-hero {
+    --hero-glow: 45%;
+    --hero-glyphs: var(--primary);
+  }
+
+  .cash-brand,
+  .ascii-hero-logo {
+    view-transition-name: cash-logo;
+  }
+
+  /* Il nome dev'essere unico: prima è dell'apertura, poi del logo grande
+     della Panoramica, altrimenti di quello dell'intestazione. */
+  :root:has(.ascii-hero-logo) .cash-brand,
+  :root:has(.cash-intro) :is(.cash-brand, .ascii-hero-logo) {
+    view-transition-name: none;
+  }
+
+  .cash-intro {
+    position: fixed;
+    z-index: 100;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  .cash-intro::before {
+    content: '';
+    position: absolute;
+    inset: -25%;
+    background: radial-gradient(
+      circle at 50% 50%,
+      color-mix(in oklab, var(--accent) 45%, transparent),
+      transparent 55%
+    );
+    animation:
+      intro-fade 450ms ease-out both,
+      intro-drift 2.4s ease-in-out infinite alternate;
+  }
+
+  .cash-intro-logo {
+    position: relative;
+    width: 9rem;
+    height: 9rem;
+    view-transition-name: cash-logo;
+    animation: intro-logo 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
 
   [data-slot='table-row'][tabindex],
@@ -358,6 +455,50 @@
   }
 }
 
+/* Fuori dai livelli per vincere sul colore del riquadro: nella Panoramica si
+   intravede il campo. Sul telefono niente sfocatura, che costa batteria. */
+.dashboard-glass [data-slot='card'] {
+  background: color-mix(in oklab, var(--card) 82%, transparent);
+}
+@media (min-width: 768px) {
+  .dashboard-glass [data-slot='card'] {
+    background: color-mix(in oklab, var(--card) 60%, transparent);
+    backdrop-filter: blur(5px);
+  }
+}
+
+::view-transition-group(cash-logo) {
+  animation-duration: 600ms;
+  animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 500ms;
+}
+
+@keyframes intro-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes intro-logo {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes intro-drift {
+  from {
+    transform: translate3d(-3%, -2%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(3%, 2%, 0) scale(1.06);
+  }
+}
+
 @keyframes section-enter {
   from {
     opacity: 0;
@@ -370,10 +511,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(cash-logo) {
+    animation: none;
+  }
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 150ms;
+  }
+
+  .cash-intro::before,
+  .cash-intro-logo,
   .section-enter,
   [data-slot='dialog-content'],
   [data-slot='alert-dialog-content'],
   [data-slot='dialog-overlay'],
+  [data-slot='sheet-content'],
+  [data-slot='sheet-overlay'],
   [data-slot='alert-dialog-overlay'],
   [data-slot='dropdown-menu-content'],
   [data-slot='dropdown-menu-sub-content'],

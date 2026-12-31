@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { cn } from 'cn';
 import {
   ArrowLeftRight,
   Banknote,
+  ChevronRight,
   CreditCard,
   House,
   Landmark,
@@ -35,18 +37,10 @@ import {
   TextField,
   useMemberOptions,
 } from '@/components/shared';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import { CheckField } from '@/components/TransactionDialog';
 import { TransferDialog } from '@/components/TransferDialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { ACCOUNT_KIND_LABELS, dateIt, movements } from '@/lib/format';
 import { navigate } from '@/lib/router';
@@ -65,9 +59,24 @@ const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
     'Scrivi il valore di mercato. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
   loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
 };
-const BANK_LOGOS: Partial<Record<Bank, string>> = {
-  Fineco: finecoLogo,
-  Revolut: revolutLogo,
+/** I colori delle carte originali per le banche note, toni caldi per il resto. */
+const BANK_BRANDS: Partial<
+  Record<Bank, { logo: string; card: string; logoClass: string }>
+> = {
+  Fineco: { logo: finecoLogo, card: 'bg-[#00549f]', logoClass: 'h-8' },
+  Revolut: {
+    logo: revolutLogo,
+    card: 'from-neutral-700 to-neutral-950',
+    logoClass: 'h-4 invert',
+  },
+};
+const KIND_CARDS: Record<AccountInput['kind'], string> = {
+  bank: 'from-[#4d6143] to-[#1f2b1b]',
+  card: 'from-[#3a3936] to-[#121211]',
+  cash: 'from-[#7a5138] to-[#3a2419]',
+  savings: 'from-[#6e5c2a] to-[#352b12]',
+  investment: 'from-[#315a5c] to-[#152b2d]',
+  loan: 'from-[#604452] to-[#2c1d25]',
 };
 
 function AccountDialog({
@@ -140,7 +149,7 @@ function AccountDialog({
           <Button
             type="button"
             variant="destructive"
-            className="sm:mr-auto"
+            className="md:mr-auto"
             onClick={() => setDeleting(true)}
           >
             <Trash2 aria-hidden="true" />
@@ -230,7 +239,7 @@ function Coverage({ accountId }: { accountId: string }) {
   if (!ranges.length) return null;
   const gaps = rangeGaps(ranges);
   return (
-    <p className="text-xs text-muted-foreground">
+    <p className="text-xs opacity-75">
       Estratti importati dal {dateIt(ranges[0]!.from)} al{' '}
       {dateIt(ranges.at(-1)!.to)}.
       {gaps.length
@@ -242,6 +251,99 @@ function Coverage({ accountId }: { accountId: string }) {
   );
 }
 
+/** Il microchip delle carte originali. */
+function CardChip() {
+  return (
+    <svg viewBox="0 0 44 34" aria-hidden="true" className="h-6 w-8 shrink-0">
+      <rect width="44" height="34" rx="5" fill="#C9963A" />
+      <rect x="14" width="16" height="34" fill="#B8852A" />
+      <rect y="11" width="44" height="12" fill="#B8852A" />
+      <rect x="14" y="11" width="16" height="12" fill="#E0B060" />
+    </svg>
+  );
+}
+
+/** Un conto come carta di pagamento; toccandola si aprono i suoi movimenti. */
+function AccountCard({
+  account,
+  owner,
+  onEdit,
+}: {
+  account: Account;
+  owner: string;
+  onEdit: () => void;
+}) {
+  const Icon = KIND_ICONS[account.kind];
+  const brand = account.bank ? BANK_BRANDS[account.bank] : undefined;
+  return (
+    <div
+      className={cn(
+        'relative isolate flex min-h-36 min-w-0 md:min-h-40 flex-col justify-between gap-3 overflow-hidden rounded-2xl bg-linear-to-br p-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
+        brand?.card ?? KIND_CARDS[account.kind],
+        account.archived && 'opacity-60',
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-16 -right-16 -z-10 size-52 rounded-full bg-white/10 blur-xl"
+      />
+      <div className="flex items-start gap-3">
+        {account.kind === 'bank' || account.kind === 'card' ? (
+          <CardChip />
+        ) : (
+          <Icon aria-hidden="true" className="size-6 shrink-0 opacity-80" />
+        )}
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate leading-6 font-semibold">{account.name}</h2>
+          <p className="truncate text-xs opacity-75">
+            {ACCOUNT_KIND_LABELS[account.kind]} · {owner}
+            {account.archived ? ' · Archiviato' : ''}
+          </p>
+        </div>
+        {brand ? (
+          <img
+            src={brand.logo}
+            alt=""
+            className={cn('mt-0.5 w-auto', brand.logoClass)}
+          />
+        ) : null}
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Modifica ${account.name}`}
+          className="relative z-10 -mt-2 -mr-2 text-current hover:bg-white/10 hover:text-current"
+          onClick={onEdit}
+        >
+          <Pencil aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="grid gap-1">
+        <div className="flex flex-wrap items-end justify-between gap-x-3">
+          <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums">
+            <Amount cents={account.balance} living />
+          </p>
+          <button
+            type="button"
+            data-open-account=""
+            aria-label={`${account.name}: ${movements(account.count)}`}
+            className="flex items-center text-sm opacity-75 outline-none after:absolute after:inset-0 after:cursor-pointer"
+            onClick={() => navigate(`/movimenti?conto=${account.id}`)}
+          >
+            {movements(account.count)}
+            <ChevronRight aria-hidden="true" className="-mr-1 size-4" />
+          </button>
+        </div>
+        <Coverage accountId={account.id} />
+        {account.quotedAt ? (
+          <p className="text-xs opacity-75">
+            Quotazione letta il {dateIt(account.quotedAt.slice(0, 10))}.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function Accounts() {
   const { accounts, members } = useStore();
   const { available, net } = balances(accounts);
@@ -249,23 +351,42 @@ export function Accounts() {
   const [transferring, setTransferring] = useState(false);
   return (
     <>
-      <PageHeader title="Conti">
-        <Button
-          variant="outline"
-          disabled={accounts.length < 2}
-          onClick={() => setTransferring(true)}
-        >
-          <ArrowLeftRight aria-hidden="true" />
-          Trasferimento
-        </Button>
-        <Button variant="outline" onClick={() => setDialog({})}>
-          <Plus aria-hidden="true" />
-          Nuovo conto
-        </Button>
-      </PageHeader>
+      <PageHeader
+        title="Conti"
+        actions={[
+          {
+            label: 'Nuovo conto',
+            icon: Plus,
+            onClick: () => setDialog({}),
+          },
+          {
+            label: 'Trasferimento',
+            icon: ArrowLeftRight,
+            disabled: accounts.length < 2,
+            onClick: () => setTransferring(true),
+          },
+        ]}
+      />
       {accounts.length ? (
         <>
-          <p className="text-sm text-muted-foreground">
+          <div className="md:hidden">
+            <StatGroup label="Saldi">
+              <StatCard
+                wide
+                hero
+                title="Disponibile"
+                icon={WalletCards}
+                value={<Amount cents={available} living />}
+              >
+                {net === available ? null : (
+                  <>
+                    Patrimonio con investimenti e debiti: <Amount cents={net} />
+                  </>
+                )}
+              </StatCard>
+            </StatGroup>
+          </div>
+          <p className="text-sm text-muted-foreground max-md:hidden">
             Disponibile <Amount cents={available} />
             {net === available ? null : (
               <>
@@ -274,64 +395,16 @@ export function Accounts() {
               </>
             )}
           </p>
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {accounts.map((account) => {
-              const Icon = KIND_ICONS[account.kind];
-              const logo = account.bank ? BANK_LOGOS[account.bank] : undefined;
               const owner = members.find((item) => item.id === account.ownerId);
               return (
-                <Card key={account.id}>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      {logo ? (
-                        <img src={logo} alt="" className="size-5 rounded-sm" />
-                      ) : (
-                        <Icon aria-hidden="true" className="size-5" />
-                      )}
-                      <span className="min-w-0 truncate">{account.name}</span>
-                    </CardTitle>
-                    <CardDescription>
-                      {ACCOUNT_KIND_LABELS[account.kind]} ·{' '}
-                      {owner?.name ?? 'Famiglia'}
-                    </CardDescription>
-                    <CardAction>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Modifica ${account.name}`}
-                        onClick={() => setDialog({ account })}
-                      >
-                        <Pencil aria-hidden="true" />
-                      </Button>
-                    </CardAction>
-                  </CardHeader>
-                  <CardContent className="grid gap-2">
-                    <p className="text-2xl font-semibold tracking-tight">
-                      <Amount cents={account.balance} />
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          navigate(`/movimenti?conto=${account.id}`)
-                        }
-                      >
-                        {movements(account.count)}
-                      </Button>
-                      {account.archived ? (
-                        <Badge variant="secondary">Archiviato</Badge>
-                      ) : null}
-                    </div>
-                    <Coverage accountId={account.id} />
-                    {account.quotedAt ? (
-                      <p className="text-xs text-muted-foreground">
-                        Quotazione letta il{' '}
-                        {dateIt(account.quotedAt.slice(0, 10))}.
-                      </p>
-                    ) : null}
-                  </CardContent>
-                </Card>
+                <AccountCard
+                  key={account.id}
+                  account={account}
+                  owner={owner?.name ?? 'Famiglia'}
+                  onEdit={() => setDialog({ account })}
+                />
               );
             })}
           </div>

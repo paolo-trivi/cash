@@ -79,7 +79,7 @@ function CategoryDialog({
           <Button
             type="button"
             variant="destructive"
-            className="sm:mr-auto"
+            className="md:mr-auto"
             onClick={() => setDeleting(true)}
           >
             <Trash2 aria-hidden="true" />
@@ -179,20 +179,25 @@ export function Categories() {
   const [dialog, setDialog] = useState<Dialog>();
   return (
     <>
-      <PageHeader title="Categorie">
-        <Button
-          variant="outline"
-          onClick={() => setDialog({ kind: 'category' })}
-        >
-          <Plus aria-hidden="true" />
-          Nuova categoria
-        </Button>
-      </PageHeader>
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <PageHeader
+        title="Categorie"
+        actions={[
+          {
+            label: 'Nuova categoria',
+            icon: Plus,
+            onClick: () => setDialog({ kind: 'category' }),
+          },
+        ]}
+      />
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
         {categoryTree(categories).map((parent) => (
-          <Card key={parent.id} size="sm">
+          <Card
+            key={parent.id}
+            size="sm"
+            className="max-md:gap-1 max-md:py-1.5"
+          >
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+              <CardTitle className="flex min-w-0 items-center gap-2 max-md:min-h-[2.75rem] max-md:text-base">
                 <CategoryTile categories={categories} id={parent.id} />
                 <span className="min-w-0 truncate">{parent.name}</span>
                 {parent.excluded ? (
@@ -223,7 +228,7 @@ export function Categories() {
               </CardAction>
             </CardHeader>
             {parent.children.length ? (
-              <CardContent className="flex flex-wrap gap-1.5">
+              <CardContent className="flex flex-wrap gap-1.5 max-md:gap-2 max-md:pb-1.5">
                 {parent.children.map((child) => (
                   <Button
                     key={child.id}
@@ -264,11 +269,11 @@ export function Categories() {
             <ul className="divide-y">
               {rules.map((rule) => (
                 <li key={rule.id} className="flex items-center gap-3 py-2">
-                  <span className="min-w-0 flex-1 truncate">
-                    «{rule.matchText}»
-                  </span>
-                  <span className="text-muted-foreground">
-                    {categoryLabel(categories, rule.categoryId)}
+                  <span className="flex min-w-0 flex-1 flex-col md:flex-row md:justify-between md:gap-3">
+                    <span className="truncate">«{rule.matchText}»</span>
+                    <span className="truncate text-muted-foreground max-md:text-xs">
+                      {categoryLabel(categories, rule.categoryId)}
+                    </span>
                   </span>
                   <Button
                     variant="ghost"

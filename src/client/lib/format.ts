@@ -9,6 +9,18 @@ const part = (options: Intl.DateTimeFormatOptions) => {
 export const dateIt = part({ day: 'numeric', month: 'short', year: 'numeric' });
 /** «martedì 10 marzo» */
 export const dayIt = part({ weekday: 'long', day: 'numeric', month: 'long' });
+const dayMonth = part({ day: 'numeric', month: 'short' });
+/** «10 mar», con l'anno solo se non è quello di `today`. */
+export const dateShort = (date: string, today: string): string =>
+  date.slice(0, 4) === today.slice(0, 4) ? dayMonth(date) : dateIt(date);
+const weekday = part({ weekday: 'short', day: 'numeric', month: 'short' });
+/** «Oggi», «Domani», «ven 2 gen» */
+export function dueIt(date: string, today: string): string {
+  const days = Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+  if (days === 0) return 'Oggi';
+  if (days === 1) return 'Domani';
+  return Math.abs(days) < 60 ? weekday(date) : dateIt(date);
+}
 const month = part({ month: 'long', year: 'numeric' });
 /** «Marzo 2026» da «2026-03» */
 export const monthIt = (value: string): string => {
@@ -16,6 +28,9 @@ export const monthIt = (value: string): string => {
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
 const short = part({ month: 'short' });
+/** «G» per i grafici stretti. */
+export const monthLetter = (value: string): string =>
+  short(`${value}-01`).charAt(0).toUpperCase();
 export const monthShort = (value: string): string => short(`${value}-01`);
 
 const compact = new Intl.NumberFormat('it-IT', {

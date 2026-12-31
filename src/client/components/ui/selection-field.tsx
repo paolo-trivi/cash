@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
-import { Pencil } from 'lucide-react';
+import { ChevronDown, Pencil } from 'lucide-react';
 import { cn } from 'cn';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { Button } from './button';
 import {
   Select,
@@ -61,6 +62,42 @@ export function SelectField({
   onValueChange,
   ...triggerProps
 }: SelectionProps) {
+  // Sul telefono si usa il menu del sistema, più comodo e già accessibile.
+  if (useIsMobile()) {
+    const { className, size, ...rest } = triggerProps;
+    return (
+      <span className={cn('relative inline-flex min-w-0', className)}>
+        <select
+          {...rest}
+          name={name}
+          required={required}
+          disabled={disabled || readOnly}
+          value={value === undefined ? undefined : String(value)}
+          defaultValue={defaultValue}
+          onChange={(event) => onValueChange?.(event.target.value)}
+          className={cn(
+            'h-[2.75rem] w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent pr-9 pl-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30',
+            size === 'sm' && 'text-sm',
+          )}
+        >
+          {options.map((option) => (
+            <option
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+              className="bg-popover text-popover-foreground"
+            >
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
+        />
+      </span>
+    );
+  }
   return (
     <Select
       items={options}
@@ -95,7 +132,7 @@ export function SelectField({
   );
 }
 
-function matchesSelection(option: SelectionOption, query: string) {
+export function matchesSelection(option: SelectionOption, query: string) {
   const normalize = (text: string) =>
     text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('it');
   const label = normalize(`${option.label} ${option.searchText ?? ''}`);

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { cn } from 'cn';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -8,15 +9,17 @@ import {
 } from 'lucide-react';
 import { localDate, shiftDays, shiftMonth } from '@domain/dates';
 import { isLate } from '@domain/recurring';
-import type { Transaction } from '@domain/model';
+import type { Recurring, Transaction } from '@domain/model';
 import {
   balances,
   budgetProgress,
+  dailyProgress,
   expensesByCategory,
   monthlyTotals,
   totals,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { AsciiHero } from '@/components/AsciiHero';
 import { AutomationAlert } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
@@ -35,7 +38,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { dateIt, monthIt } from '@/lib/format';
+import { dueIt, monthIt } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
@@ -44,6 +47,44 @@ export const FLOW_SERIES = [
   { key: 'income', label: 'Entrate', color: 'var(--income)' },
   { key: 'expense', label: 'Uscite', color: 'var(--expense)' },
 ];
+
+/** Quante scadenze stanno nella panoramica; le altre sono nella sezione. */
+const DUE_SHOWN = 6;
+
+function DueRow({ item, today }: { item: Recurring; today: string }) {
+  const { categories } = useStore();
+  const late = isLate(item, today);
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <CategoryTile
+        categories={categories}
+        id={item.categoryId}
+        className="size-8"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{item.description}</span>
+        <span
+          className={cn(
+            'block text-xs text-muted-foreground',
+            late && 'font-medium text-destructive',
+          )}
+        >
+          {late ? (item.matchText ? 'In ritardo, atteso ' : 'Scaduta ') : ''}
+          {dueIt(item.nextDate, today)}
+        </span>
+      </span>
+      <span className="shrink-0 font-medium tabular-nums">
+        <Amount cents={item.amount} plus />
+      </span>
+      {late || !item.matchText ? (
+        // Sul telefono il pulsante va a capo: l'importo resta sempre intero.
+        <span className="max-md:w-full max-md:pl-11">
+          <RecurringActions item={item} />
+        </span>
+      ) : null}
+    </li>
+  );
+}
 
 export function Dashboard() {
   const {
@@ -85,33 +126,51 @@ export function Dashboard() {
   const compare = (now: number, before: number | undefined) =>
     before === undefined ? null : (
       <>
-        <Amount cents={now - before} plus /> rispetto a{' '}
+        <Amount cents={now - before} plus /> su{' '}
         {monthIt(previousMonth).split(' ')[0]!.toLowerCase()}
       </>
     );
   const slices = expensesByCategory(inMonth(month), categories);
   const progress = budgetProgress(budgets, counted, categories, month);
   const today = localDate();
+  // Il mese in corso si ferma a oggi: il resto sembrerebbe una pausa.
+  const monthEnd = shiftDays(`${shiftMonth(month, 1)}-01`, -1);
+  const progressByDay = dailyProgress(
+    inMonth(month),
+    today.startsWith(month) ? today : monthEnd,
+  );
   const due = recurring.filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
+  );
+  const dueTotal = -due.reduce(
+    (sum, item) => sum + Math.min(0, item.amount),
+    0,
   );
   const latest = transactions.filter((item) => item.date.startsWith(month));
 
   return (
-    <>
-      <PageHeader title="Panoramica">
+    <div className="dashboard-glass relative isolate flex min-w-0 flex-col gap-4 md:gap-5">
+      <AsciiHero />
+      <PageHeader
+        title="Panoramica"
+        actions={[
+          {
+            label: 'Importa movimenti',
+            icon: Upload,
+            onClick: () => setImporting(true),
+          },
+        ]}
+      >
         <MonthPicker />
-        <Button variant="outline" onClick={() => setImporting(true)}>
-          <Upload aria-hidden="true" />
-          Importa
-        </Button>
       </PageHeader>
       <AutomationAlert />
       <StatGroup label="Riepilogo">
         <StatCard
+          wide
+          hero
           title="Saldo di oggi"
           icon={Wallet}
-          value={<Amount cents={available} />}
+          value={<Amount cents={available} living />}
         >
           {net === available ? (
             'Tutti i conti'
@@ -122,40 +181,87 @@ export function Dashboard() {
           )}
         </StatCard>
         <StatCard
-          title="Entrate del mese"
+          title="Entrate"
           icon={ArrowDownLeft}
-          value={<Amount cents={current.income} />}
+          value={<Amount cents={current.income} living />}
+          trend={progressByDay.income}
         >
           {compare(current.income, previous?.income)}
         </StatCard>
         <StatCard
-          title="Uscite del mese"
+          title="Uscite"
           icon={ArrowUpRight}
-          value={<Amount cents={current.expense} />}
+          value={<Amount cents={current.expense} living />}
+          trend={progressByDay.expense}
         >
           {compare(current.expense, previous?.expense)}
         </StatCard>
         <StatCard
+          wide
           title="Risparmio del mese"
           icon={Scale}
-          value={<Amount cents={current.net} />}
+          value={<Amount cents={current.net} living />}
         >
           {year}: <Amount cents={yearly.net} />
         </StatCard>
       </StatGroup>
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle>Prossime scadenze</CardTitle>
+            {due.length ? (
+              <CardDescription>
+                <Amount cents={dueTotal} /> entro 30 giorni
+              </CardDescription>
+            ) : null}
+            <CardAction>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
+                onClick={() => navigate('/scadenze')}
+              >
+                {due.length > DUE_SHOWN ? `Tutte (${due.length})` : 'Gestisci'}
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {due.length ? (
+              <ul className="grid grid-cols-1 gap-3 max-md:gap-4">
+                {due.slice(0, DUE_SHOWN).map((item) => (
+                  <DueRow key={item.id} item={item} today={today} />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">
+                Nessuna scadenza nei prossimi 30 giorni.
+              </p>
+            )}
+            {suggestions.length ? (
+              <Button
+                variant="secondary"
+                className="mt-4 w-full"
+                onClick={() => navigate('/scadenze')}
+              >
+                {suggestions.length === 1
+                  ? '1 nuova proposta da confermare'
+                  : `${suggestions.length} nuove proposte da confermare`}
+              </Button>
+            ) : null}
+          </CardContent>
+        </Card>
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Dove vanno i soldi</CardTitle>
           </CardHeader>
           <CardContent>
             {slices.length ? (
-              <ul className="grid gap-3">
+              <ul className="grid grid-cols-1 gap-3 max-md:gap-1">
                 {slices.slice(0, 7).map((slice) => (
                   <li key={slice.id}>
                     <button
                       type="button"
-                      className="grid w-full gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="grid w-full gap-1.5 rounded-sm text-left outline-none active:opacity-70 max-md:py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() =>
                         navigate(
                           `/movimenti?categoria=${slice.id}&mese=${month}`,
@@ -211,13 +317,14 @@ export function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
+                className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
                 onClick={() => navigate('/budget')}
               >
-                Gestisci
+                {progress.length ? 'Gestisci' : 'Imposta'}
               </Button>
             </CardAction>
           </CardHeader>
-          <CardContent className="grid gap-4">
+          <CardContent className="grid grid-cols-1 gap-4">
             {progress.length ? (
               progress
                 .slice(0, 5)
@@ -231,60 +338,6 @@ export function Dashboard() {
             )}
           </CardContent>
         </Card>
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Prossime scadenze</CardTitle>
-            {suggestions.length ? (
-              <CardDescription>
-                {suggestions.length === 1
-                  ? '1 nuova proposta da confermare'
-                  : `${suggestions.length} nuove proposte da confermare`}
-              </CardDescription>
-            ) : null}
-            <CardAction>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate('/scadenze')}
-              >
-                Gestisci
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            {due.length ? (
-              <ul className="grid gap-3">
-                {due.map((item) => (
-                  <li key={item.id} className="flex items-center gap-3">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">
-                        {item.description}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {isLate(item, today)
-                          ? item.matchText
-                            ? 'In ritardo, atteso il '
-                            : 'Scaduta il '
-                          : ''}
-                        {dateIt(item.nextDate)}
-                      </span>
-                    </span>
-                    <span className="tabular-nums">
-                      <Amount cents={item.amount} plus />
-                    </span>
-                    {isLate(item, today) || !item.matchText ? (
-                      <RecurringActions item={item} />
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-muted-foreground">
-                Nessuna scadenza nei prossimi 30 giorni.
-              </p>
-            )}
-          </CardContent>
-        </Card>
       </div>
       <Card className="gap-2 pb-2">
         <CardHeader>
@@ -293,6 +346,7 @@ export function Dashboard() {
             <Button
               variant="ghost"
               size="sm"
+              className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
               onClick={() => navigate(`/movimenti?mese=${month}`)}
             >
               Vedi tutti
@@ -323,6 +377,6 @@ export function Dashboard() {
         />
       ) : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
-    </>
+    </div>
   );
 }

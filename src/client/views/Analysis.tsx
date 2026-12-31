@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
+import { cn } from 'cn';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   CalendarDays,
   ChartColumn,
+  ChevronDown,
   Scale,
 } from 'lucide-react';
 import {
@@ -13,6 +15,7 @@ import {
   monthlyTotals,
   totals,
   UNCATEGORIZED,
+  type Slice,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { MonthlyBars, ShareBar } from '@/components/charts';
@@ -36,11 +39,74 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { CategoryTile } from '@/lib/icons';
 import { monthShort } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { FLOW_SERIES } from './Dashboard';
 
+/** Ferma mentre i mesi scorrono, così si sa sempre di quale riga si parla. */
+const FIRST_COLUMN =
+  'max-md:sticky max-md:left-0 max-md:z-[1] max-md:max-w-32 max-md:truncate max-md:bg-card max-md:pl-0';
+
+/** Il flusso delle uscite in verticale: un tocco apre le sottocategorie. */
+function SliceList({ slices, total }: { slices: Slice[]; total: number }) {
+  const { categories } = useStore();
+  return (
+    <ul className="grid grid-cols-1 gap-1">
+      {slices.map((slice) => {
+        const row = (
+          <span className="grid gap-1.5 py-1.5">
+            <span className="flex items-center gap-2">
+              <CategoryTile categories={categories} id={slice.id} />
+              <span className="min-w-0 flex-1 truncate">{slice.name}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {Math.round((slice.amount / total) * 100)}%
+              </span>
+              <span className="font-medium tabular-nums">
+                <Amount cents={slice.amount} />
+              </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-4 text-muted-foreground transition-transform group-open:rotate-180',
+                  !slice.children.length && 'invisible',
+                )}
+              />
+            </span>
+            <ShareBar value={slice.amount} max={slices[0]!.amount} />
+          </span>
+        );
+        return (
+          <li key={slice.id}>
+            {slice.children.length ? (
+              <details className="group">
+                <summary className="cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                  {row}
+                </summary>
+                <ul className="grid grid-cols-1 gap-2 py-2 pr-6 pl-9 text-muted-foreground">
+                  {slice.children.map((child) => (
+                    <li key={child.id} className="flex justify-between gap-3">
+                      <span className="min-w-0 truncate">{child.name}</span>
+                      <span className="tabular-nums">
+                        <Amount cents={child.amount} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : (
+              row
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function Analysis() {
+  const isMobile = useIsMobile();
   const { categories, counted, members, year } = useStore();
   const [chosen, setChosen] = useState('');
   const data = useMemo(() => {
@@ -115,15 +181,15 @@ export function Analysis() {
           value={<Amount cents={sum.net} />}
         />
         <StatCard
-          title="Uscite medie al mese"
+          title="Media al mese"
           icon={CalendarDays}
           value={<Amount cents={Math.round(sum.expense / activeMonths)} />}
         >
-          Su {activeMonths === 1 ? '1 mese' : `${activeMonths} mesi`} con
-          movimenti
+          Uscite, su {activeMonths === 1 ? '1 mese' : `${activeMonths} mesi`}{' '}
+          con movimenti
         </StatCard>
       </StatGroup>
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Entrate e uscite</CardTitle>
@@ -180,13 +246,19 @@ export function Analysis() {
         <>
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle>Flusso delle uscite</CardTitle>
+              <CardTitle>
+                {isMobile ? 'Dove vanno i soldi' : 'Flusso delle uscite'}
+              </CardTitle>
             </CardHeader>
             <CardContent>
-              <MoneyFlowChart
-                flow={expenseFlow(slices)}
-                label={`Uscite del ${year} divise per categoria e sottocategoria; i valori per categoria sono nella tabella che segue`}
-              />
+              {isMobile ? (
+                <SliceList slices={slices} total={sum.expense} />
+              ) : (
+                <MoneyFlowChart
+                  flow={expenseFlow(slices)}
+                  label={`Uscite del ${year} divise per categoria e sottocategoria; i valori per categoria sono nella tabella che segue`}
+                />
+              )}
             </CardContent>
           </Card>
           <Card className="min-w-0">
@@ -197,7 +269,7 @@ export function Analysis() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Categoria</TableHead>
+                    <TableHead className={FIRST_COLUMN}>Categoria</TableHead>
                     {months.map(({ month }) => (
                       <TableHead key={month} className="text-right">
                         {monthShort(month)}
@@ -209,7 +281,7 @@ export function Analysis() {
                 <TableBody>
                   {slices.map((slice) => (
                     <TableRow key={slice.id}>
-                      <TableCell className="font-medium">
+                      <TableCell className={cn(FIRST_COLUMN, 'font-medium')}>
                         {slice.id === UNCATEGORIZED
                           ? slice.name
                           : categoryLabel(categories, slice.id)}
@@ -241,7 +313,7 @@ export function Analysis() {
                     ] as const
                   ).map(([label, key]) => (
                     <TableRow key={key}>
-                      <TableCell>{label}</TableCell>
+                      <TableCell className={FIRST_COLUMN}>{label}</TableCell>
                       {months.map((item) => (
                         <TableCell
                           key={item.month}
@@ -264,7 +336,7 @@ export function Analysis() {
               <CardTitle>Chi ha pagato</CardTitle>
             </CardHeader>
             <CardContent>
-              <ul className="grid gap-3">
+              <ul className="grid grid-cols-1 gap-3">
                 {people.map((person) => (
                   <li key={person.id} className="grid gap-1.5">
                     <span className="flex justify-between gap-3">

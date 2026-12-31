@@ -12,8 +12,8 @@ import { RotateCw } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import type { Bootstrap, Transaction } from '@domain/model';
 import { countedTransactions } from '@domain/summary';
+import { LaunchIntro, LogoImages } from '@/components/Brand';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { api, newVersion, SessionExpired } from './api';
 
@@ -167,35 +167,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       {expired ? 'Entra di nuovo' : 'Riprova'}
     </Button>
   );
-  if (error && !value)
-    return (
-      <div
-        role="alert"
-        className="mx-auto flex min-h-dvh max-w-sm flex-col items-center justify-center gap-4 p-6 text-center"
-      >
-        <p>{error.message}</p>
-        {retry}
-      </div>
-    );
-  if (!value)
-    return (
-      <div className="grid min-h-dvh place-items-center">
-        <Spinner aria-label="Caricamento" className="size-6" />
-      </div>
-    );
   return (
-    <StoreContext value={value}>
-      {children}
-      {error ? (
+    <>
+      <LaunchIntro ready={Boolean(value ?? error)} />
+      {value ? (
+        <StoreContext value={value}>{children}</StoreContext>
+      ) : error ? (
+        <div
+          role="alert"
+          className="mx-auto flex min-h-dvh max-w-sm flex-col items-center justify-center gap-4 p-6 text-center"
+        >
+          <span aria-hidden="true" className="mb-2 size-20">
+            <LogoImages />
+          </span>
+          <p>{error.message}</p>
+          {retry}
+        </div>
+      ) : null}
+      {error && value ? (
         // I dati già letti restano visibili: si avvisa soltanto.
         <div
           role="alert"
-          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-popover p-3 text-sm shadow-lg"
+          className="fixed inset-x-4 bottom-4 z-40 max-md:bottom-[calc(var(--tab-bar)+0.75rem)] mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-popover p-3 text-sm shadow-lg"
         >
           <p className="min-w-0 flex-1">{error.message}</p>
           {retry}
         </div>
       ) : null}
-    </StoreContext>
+    </>
   );
 }

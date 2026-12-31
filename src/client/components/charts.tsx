@@ -9,7 +9,8 @@ import {
 } from 'recharts';
 import { cn } from 'cn';
 import { eur } from '@domain/money';
-import { axisEuro, monthIt, monthShort } from '@/lib/format';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { axisEuro, monthIt, monthLetter, monthShort } from '@/lib/format';
 
 export interface Series {
   key: string;
@@ -27,6 +28,7 @@ export function MonthlyBars({
   series: Series[];
   label: string;
 }) {
+  const isMobile = useIsMobile();
   return (
     <figure aria-label={label} className="min-w-0">
       {series.length > 1 ? (
@@ -43,7 +45,7 @@ export function MonthlyBars({
           ))}
         </figcaption>
       ) : null}
-      <div className="h-60 w-full text-xs">
+      <div className="h-60 w-full text-xs max-md:h-52">
         <ResponsiveContainer initialDimension={{ width: 320, height: 240 }}>
           <BarChart
             data={data}
@@ -53,7 +55,8 @@ export function MonthlyBars({
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="month"
-              tickFormatter={monthShort}
+              tickFormatter={isMobile ? monthLetter : monthShort}
+              interval={isMobile ? 0 : undefined}
               tickLine={false}
               axisLine={{ stroke: 'var(--border)' }}
               tick={{ fill: 'var(--color-muted-foreground)' }}
@@ -62,7 +65,7 @@ export function MonthlyBars({
               tickFormatter={axisEuro}
               tickLine={false}
               axisLine={false}
-              width={64}
+              width={isMobile ? 58 : 64}
               tick={{ fill: 'var(--color-muted-foreground)' }}
             />
             <Tooltip

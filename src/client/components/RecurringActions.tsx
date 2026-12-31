@@ -48,7 +48,7 @@ export function RecurringActions({ item }: { item: Recurring }) {
             <Button
               type="button"
               variant="ghost"
-              className="sm:mr-auto"
+              className="md:mr-auto"
               onClick={() =>
                 void act(
                   () =>

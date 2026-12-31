@@ -9,12 +9,14 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import { CategoryIcon, CategoryTag } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 import {
   CategoryField,
   ChoiceField,
   ConfirmDialog,
   FormDialog,
+  Segmented,
   TextField,
   useAccountOptions,
   useMemberOptions,
@@ -40,6 +42,77 @@ export function CheckField({
   );
 }
 
+type Direction = 'expense' | 'income';
+
+export function DirectionField({
+  value,
+  onChange,
+}: {
+  value: Direction;
+  onChange: (value: Direction) => void;
+}) {
+  return (
+    <Segmented
+      label="Tipo"
+      options={[
+        { value: 'expense', label: 'Uscita' },
+        { value: 'income', label: 'Entrata' },
+      ]}
+      value={value}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Sul telefono l'importo è la prima cosa che si scrive e si controlla. */
+export const BIG_AMOUNT =
+  'tabular-nums max-md:h-16 max-md:rounded-xl max-md:text-center max-md:text-3xl max-md:font-semibold';
+
+/** Sul telefono le categorie più usate si scelgono con un tocco. */
+function FrequentCategories({
+  direction,
+  onChoose,
+}: {
+  direction: Direction;
+  onChoose: (id: string) => void;
+}) {
+  const { categories, counted } = useStore();
+  const uses = new Map<string, number>();
+  for (const { amount, categoryId } of counted)
+    if (categoryId && amount > 0 === (direction === 'income'))
+      uses.set(categoryId, (uses.get(categoryId) ?? 0) + 1);
+  const top = [...uses]
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 6)
+    .flatMap(([id]) => categories.find((item) => item.id === id) ?? []);
+  if (!top.length) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Categorie più usate"
+      className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 md:hidden"
+    >
+      {top.map((category) => (
+        <button
+          key={category.id}
+          type="button"
+          className="shrink-0 rounded-full py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:opacity-70"
+          onClick={() => onChoose(category.id)}
+        >
+          <CategoryTag
+            categories={categories}
+            id={category.id}
+            className="h-9 px-3 text-sm"
+          >
+            <CategoryIcon categories={categories} id={category.id} />
+            {category.name}
+          </CategoryTag>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export const requireCents = (text: string): number => {
   const cents = parseEuro(text);
   if (!cents || cents < 0)
@@ -58,7 +131,11 @@ export function TransactionDialog({
   const { me, rules, accounts, act } = useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accountOptions = useAccountOptions(transaction?.accountId);
-  const [direction, setDirection] = useState(
+  const spendable = accounts.filter(
+    (item) =>
+      !item.archived && item.kind !== 'investment' && item.kind !== 'loan',
+  );
+  const [direction, setDirection] = useState<Direction>(
     transaction && transaction.amount > 0 ? 'income' : 'expense',
   );
   const [amount, setAmount] = useState(
@@ -70,8 +147,10 @@ export function TransactionDialog({
   );
   const [accountId, setAccountId] = useState(
     transaction?.accountId ??
-      // Il proprio conto, altrimenti quello della famiglia.
-      accounts.find((item) => !item.archived && item.ownerId === me.id)?.id ??
+      // Il proprio conto, altrimenti quello della famiglia; mai un mutuo o un
+      // investimento, da cui non si paga la spesa.
+      spendable.find((item) => item.ownerId === me.id)?.id ??
+      spendable[0]?.id ??
       accountOptions[0]?.value ??
       '',
   );
@@ -159,7 +238,7 @@ export function TransactionDialog({
           <Button
             type="button"
             variant="destructive"
-            className="sm:mr-auto"
+            className="md:mr-auto"
             onClick={() => setDeleting(true)}
           >
             <Trash2 aria-hidden="true" />
@@ -171,26 +250,23 @@ export function TransactionDialog({
       {accountOptions.length ? null : (
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <ChoiceField
-          label="Tipo"
-          options={[
-            { value: 'expense', label: 'Uscita' },
-            { value: 'income', label: 'Entrata' },
-          ]}
-          value={direction}
-          onChange={setDirection}
-        />
-        <TextField
-          label="Importo (€)"
-          value={amount}
-          onChange={setAmount}
-          inputMode="decimal"
-          placeholder="0,00"
-          required
-          autoFocus={!transaction}
-        />
-        <div className="sm:col-span-2">
+      <div className="grid grid-cols-2 gap-4">
+        <div className="max-md:col-span-2">
+          <DirectionField value={direction} onChange={setDirection} />
+        </div>
+        <div className="max-md:col-span-2">
+          <TextField
+            label="Importo (€)"
+            value={amount}
+            onChange={setAmount}
+            inputMode="decimal"
+            placeholder="0,00"
+            required
+            autoFocus={!transaction}
+            className={BIG_AMOUNT}
+          />
+        </div>
+        <div className="col-span-2">
           <TextField
             label="Descrizione"
             value={description}
@@ -198,6 +274,15 @@ export function TransactionDialog({
             maxLength={500}
             required
           />
+        </div>
+        <div className="grid min-w-0 content-start gap-2 max-md:col-span-2 md:order-last">
+          <CategoryField value={categoryId} onChange={setChosenCategory} />
+          {transaction || categoryId ? null : (
+            <FrequentCategories
+              direction={direction}
+              onChoose={setChosenCategory}
+            />
+          )}
         </div>
         <TextField
           label="Data"
@@ -212,13 +297,14 @@ export function TransactionDialog({
           value={accountId}
           onChange={setAccountId}
         />
-        <CategoryField value={categoryId} onChange={setChosenCategory} />
-        <ChoiceField
-          label="Pagato da"
-          options={memberOptions}
-          value={paidBy}
-          onChange={setPaidBy}
-        />
+        <div className="max-md:col-span-2 md:order-last">
+          <ChoiceField
+            label="Pagato da"
+            options={memberOptions}
+            value={paidBy}
+            onChange={setPaidBy}
+          />
+        </div>
       </div>
       {canRemember ? (
         <div className="grid gap-2">

@@ -74,6 +74,24 @@ export function totals(transactions: Pick<Transaction, 'amount'>[]): Totals {
   return { income, expense, net: income - expense };
 }
 
+/** Entrate e uscite accumulate giorno per giorno, dal primo del mese a `last`. */
+export function dailyProgress(
+  transactions: Pick<Transaction, 'amount' | 'date'>[],
+  last: string,
+): { income: number[]; expense: number[] } {
+  const income: number[] = [];
+  const expense: number[] = [];
+  for (let day = 1; day <= Number(last.slice(8)); day++) {
+    const date = `${last.slice(0, 8)}${String(day).padStart(2, '0')}`;
+    const { income: gained, expense: spent } = totals(
+      transactions.filter((item) => item.date === date),
+    );
+    income.push((income.at(-1) ?? 0) + gained);
+    expense.push((expense.at(-1) ?? 0) + spent);
+  }
+  return { income, expense };
+}
+
 export const monthlyTotals = (
   transactions: Pick<Transaction, 'amount' | 'date'>[],
   year: number,
