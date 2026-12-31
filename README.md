@@ -1,117 +1,106 @@
-# Cash
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/client/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="src/client/assets/logo-light.svg">
+    <img src="src/client/assets/logo-light.svg" alt="Logo Cash" width="88">
+  </picture>
+</p>
 
-Le spese della famiglia in un posto solo: conti, movimenti, trasferimenti, budget e scadenze. Gira su Cloudflare (un Worker, un database D1) ed è accessibile solo alle persone ammesse da Cloudflare Access.
+<h1 align="center">Cash</h1>
 
-- **Panoramica**: saldo, entrate e uscite del mese, categorie, budget, prossime scadenze.
-- **Movimenti**: ricerca, filtri, modifiche multiple, trasferimenti fra conti, import ed export.
-- **Analisi**: andamento dell'anno, per categoria, per persona, flusso delle uscite.
-- **Budget** mensili.
-- **Scadenze**: spese fisse per categoria, con costo al mese e all'anno. Cash le abbina da solo agli addebiti veri, segnala rincari e ritardi e propone quelle nuove che trova nei movimenti. Non crea movimenti: quelli arrivano dalla banca.
-- **Conti** condivisi da tutta la famiglia, compresi investimenti e mutui, che contano nel patrimonio ma non nel saldo disponibile; **Categorie** personalizzabili e regole automatiche.
+<p align="center">
+  <strong>Dove vanno i soldi di casa?</strong><br>
+  Conti, spese e scadenze della famiglia in un'app privata, pensata per il telefono.
+</p>
 
-Di ogni movimento Cash ricorda chi l'ha inserito (dall'identità di Access) e chi l'ha pagato.
+<p align="center">
+  <a href="docs/installazione.md">Installazione</a> ·
+  <a href="docs/aggiornamenti-automatici.md">Aggiornamenti automatici</a> ·
+  <a href="docs/sicurezza.md">Sicurezza</a> ·
+  <a href="docs/sviluppo.md">Sviluppo</a>
+</p>
 
-## Messa in produzione
+![Panoramica di Cash sul computer: saldo, entrate, uscite, risparmio del mese, prossime scadenze e spese per categoria](docs/images/panoramica.webp)
 
-Servono Node.js 22 o successivo e un account Cloudflare che gestisca il dominio usato in `wrangler.jsonc` (`routes`, ora `cash.trivisonno.dev`).
+> Persone, conti e importi delle schermate sono inventati.
 
-**1. Database**
+## Perché esiste
+
+In una famiglia i soldi passano da molte parti: il conto comune, quelli personali, la carta, i contanti, il mutuo. Ogni banca mostra solo il suo pezzo, e nessuna risponde alle domande di tutti i giorni: **quanto abbiamo speso questo mese, per cosa, e quanto deve ancora uscire?**
+
+Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene d'occhio le spese fisse, così a fine mese è più facile capire dove si può risparmiare. Una volta collegata la banca, i movimenti arrivano da soli.
+
+È un'app **per una sola famiglia**: ognuno installa la propria sul suo account Cloudflare, con il suo database, e decide chi può entrare. Non c'è un servizio a cui iscriversi.
+
+## Cosa fa
+
+- **Panoramica:** saldo di oggi, entrate, uscite e risparmio del mese, prossime scadenze, budget e ultimi movimenti.
+- **Movimenti:** ricerca, filtri, modifiche a più movimenti insieme e trasferimenti fra conti, che non contano come spese. Di ognuno si sa chi l'ha inserito e chi ha pagato.
+- **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
+- **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite.
+- **Budget:** un limite mensile per categoria, con quanto resta da spendere.
+- **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
+- **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.
+- **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
+- **Aggiornamenti automatici:** ogni mattina i movimenti delle banche collegate e il valore dei BTP; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
+
+### Sul telefono
+
+![Quattro schermate sul telefono: Panoramica, Movimenti, Scadenze e Conti](docs/images/telefono.webp)
+
+Cash si aggiunge alla schermata Home e si apre come le altre app. Le sezioni più usate stanno nella barra in basso, con il pulsante **+** per segnare subito una spesa. L'icona a forma di occhio nasconde gli importi quando c'è qualcuno vicino. Segue il tema chiaro o scuro del dispositivo.
+
+### Le spese fisse, senza segnarle a mano
+
+![Scadenze: costo medio al mese e all'anno, rincari, una nuova spesa trovata nei movimenti e l'elenco per categoria](docs/images/scadenze.webp)
+
+Cash cerca nei movimenti i pagamenti che si ripetono e li propone: basta confermare o scartare. Da quel momento abbina ogni addebito alla sua scadenza, calcola la data successiva e avvisa se l'importo aumenta o il pagamento non arriva.
+
+### Un anno a colpo d'occhio
+
+![Analisi dell'anno: entrate e uscite per mese, andamento di una categoria e flusso delle uscite](docs/images/analisi.webp)
+
+L'analisi confronta i mesi e mostra quali categorie pesano di più. Da qui si capisce se una spesa è stata un caso o un'abitudine.
+
+## Come si utilizza
+
+1. **Crea i conti** con il saldo di oggi: quello comune, quelli personali, la carta, i contanti.
+2. **Importa un estratto conto** oppure [collega la banca](docs/aggiornamenti-automatici.md#banche).
+3. **Sistema le categorie** e crea una regola per le descrizioni che tornano spesso.
+4. **Conferma le spese fisse** che Cash trova nei movimenti.
+5. **Imposta i budget** sulle categorie da tenere sotto controllo.
+
+La guida [Importare ed esportare](docs/importare-ed-esportare.md) spiega quali file accetta ogni banca.
+
+## Installazione
+
+Servono **un account Cloudflare con un dominio, Git, Node.js 22 o successivo e npm**. La [guida all'installazione](docs/installazione.md) accompagna passo per passo: database, persone ammesse, pubblicazione e icona sul telefono.
+
+Per provare Cash sul computer, senza account Cloudflare:
 
 ```sh
+git clone https://github.com/paolo-trivi/cash.git
+cd cash
 npm ci
-npx wrangler login
-npx wrangler d1 create cash
+cp .dev.vars.example .dev.vars
+npm run dev
 ```
 
-Copia il `database_id` restituito in `wrangler.jsonc` (al posto di quello di produzione già presente), poi applica le migrazioni:
+L'app si apre su `http://localhost:8787` con un database locale vuoto.
 
-```sh
-npm run db:migrate:remote
-```
+## Le guide
 
-**2. Applicazione in Zero Trust**
+| Guida                                                        | Contenuto                                                       |
+| ------------------------------------------------------------ | --------------------------------------------------------------- |
+| [Installazione](docs/installazione.md)                       | Pubblicazione, persone ammesse, telefono, aggiornamenti e copie |
+| [Importare ed esportare](docs/importare-ed-esportare.md)     | File accettati, doppioni, formato CSV                           |
+| [Aggiornamenti automatici](docs/aggiornamenti-automatici.md) | Banche, ricevute PayPal, BTP, mutuo e carta di credito          |
+| [Sicurezza](docs/sicurezza.md)                               | Chi può entrare, dove stanno i dati, cosa resta fuori dal repo  |
+| [Sviluppo](docs/sviluppo.md)                                 | Ambiente locale, struttura del codice e controlli               |
 
-1. Nella dashboard Cloudflare apri **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private**.
-2. Con **Add public hostname** indica il dominio dell'app, senza percorso: `cash.trivisonno.dev`.
-3. In **Access policies** crea una policy con azione **Allow** e regola **Include → Emails**, elencando gli indirizzi dei familiari. Chi non è in elenco non entra.
-4. Scegli come si accede (per esempio codice via email) e la durata della sessione, poi salva.
-5. Dall'applicazione copia l'**Application Audience (AUD) Tag**. Il team domain, `<nome>.cloudflareaccess.com`, è nelle impostazioni di Zero Trust.
+## Note sul progetto
 
-**3. Pubblicazione e segreti**
-
-```sh
-npm run deploy                                # build + wrangler deploy
-npx wrangler secret put CF_ACCESS_TEAM_DOMAIN # es. nome.cloudflareaccess.com
-npx wrangler secret put CF_ACCESS_AUD         # l'AUD copiato sopra
-```
-
-Finché i due segreti mancano, Cash risponde `401` a tutti. Per gli aggiornamenti successivi bastano `npm run db:migrate:remote` (se ci sono migrazioni nuove) e `npm run deploy`.
-
-**Aggiungere o togliere una persona**: modifica gli indirizzi nella policy di Access. La persona compare in Cash al primo accesso; i suoi movimenti restano anche se la togli.
-
-## Sviluppo locale
-
-```sh
-npm ci
-cp .dev.vars.example .dev.vars   # scrivi l'email con cui vuoi entrare
-npm run dev                      # http://localhost:8787
-```
-
-`npm run dev` compila l'interfaccia, applica le migrazioni al database locale e avvia il Worker. Per ricompilare l'interfaccia a ogni modifica, tieni aperto anche `npm run dev:ui`.
-
-```sh
-npm run check   # formato, lint, tipi, build e test
-```
-
-## Come funziona l'accesso
-
-Ogni richiesta, file statici compresi, passa da `worker/access.ts`: il token `Cf-Access-Jwt-Assertion` (o il cookie `CF_Authorization` se l'intestazione manca) viene verificato con le chiavi pubbliche del team, controllando firma, emittente, `aud` e scadenza. Se qualcosa non torna la risposta è `401`. L'email si legge solo dal token verificato.
-
-`DEV_BYPASS_ACCESS_EMAIL` è letto soltanto da `worker/dev.ts`, l'ingresso usato da `npm run dev`, e solo per richieste a `localhost`. Il Worker pubblicato parte da `worker/index.ts` e non contiene quel codice: impostare la variabile in produzione non ha effetto. Un test lo controlla sul pacchetto generato.
-
-## Importare ed esportare
-
-| Origine         | File                                                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Fineco          | Excel dei movimenti; si importano solo quelli contabilizzati                                                                                     |
-| Intesa Sanpaolo | Excel «Lista Operazione», un conto alla volta; solo contabilizzati, senza le spese della carta di credito, già comprese nel suo addebito mensile |
-| Revolut         | CSV in italiano; solo operazioni completate in euro                                                                                              |
-| Cash            | CSV esportato dall'app                                                                                                                           |
-
-Reimportare un periodo già presente non crea doppioni. I file si leggono nel browser: al Worker arrivano solo i movimenti.
-
-Il CSV di Cash usa `;` e la virgola decimale. Si può anche scrivere a mano: servono solo le colonne `Data`, `Descrizione` e `Importo` (negativo per le uscite).
-
-**Copia di sicurezza**: `npx wrangler d1 export cash --remote --output backup.sql`. Contiene dati personali, non va nel repository.
-
-## Aggiornamenti automatici
-
-Ogni mattina (cron in `wrangler.jsonc`) Cash legge i nuovi movimenti delle banche collegate e la quotazione dei titoli. Lo stato è in **Conti → Aggiornamenti automatici**.
-
-**Banche.** Passano da [Enable Banking](https://enablebanking.com/docs/), in sola lettura e, per i propri conti, senza contratto:
-
-1. Registra un'app **Production** nel [pannello](https://enablebanking.com/cp/applications) con redirect `https://<dominio>/api/bank/callback` e attivala con **Activate by linking accounts**: si leggono solo i conti collegati lì.
-2. `npx wrangler secret put EB_APP_ID` e `npx wrangler secret put EB_PRIVATE_KEY` (tutto il file `.pem`).
-3. In **Conti** scegli la banca del conto, poi **Collega**. Il consenso dura al massimo quanto permette la banca, di solito 180 giorni; Cash avvisa due settimane prima.
-
-I movimenti già presenti si riconoscono da importo, data vicina e codice disposizione: né l'open banking né un estratto Excel importato dopo creano doppioni. Un movimento eliminato a mano può tornare se ha meno di due settimane: meglio escluderlo dai totali. La categoria segue le regole e le scelte già fatte per la stessa descrizione. L'addebito mensile della carta diventa un trasferimento verso il conto di tipo carta, e la quota capitale della rata riduce il mutuo, se di quel tipo c'è un solo conto.
-
-**Ricevute PayPal.** Gli addebiti PayPal prendono esercente e categoria dalle ricevute inoltrate via email:
-
-1. In Cloudflare **Email Routing** aggiungi un sottodominio e una regola da un indirizzo non indovinabile al Worker `cash`.
-2. `npx wrangler secret put PAYPAL_INBOX` con quell'indirizzo.
-3. In Gmail inoltra lì le email di `assistenza@paypal.it` con un filtro. La conferma chiesta da Gmail compare in **Conti**.
-
-**Titoli.** Con codice ISIN e valore nominale, il saldo di un BTP segue il prezzo del MOT di Borsa Italiana.
-
-## Struttura
-
-| Cartella      | Contenuto                                               |
-| ------------- | ------------------------------------------------------- |
-| `migrations/` | schema D1 e categorie iniziali                          |
-| `worker/`     | API (Hono), verifica di Access, ingresso di sviluppo    |
-| `src/domain/` | calcoli, formati bancari e tipi, senza dipendenze da UI |
-| `src/client/` | interfaccia React                                       |
-| `tests/`      | test su dominio, API e accesso con D1 locale            |
-
-Cash deriva da [Capobuf/Cash](https://github.com/Capobuf/Cash), app desktop per professionisti.
+- **Origine:** deriva da [Capobuf/Cash](https://github.com/Capobuf/Cash), app desktop per Windows dedicata ai preventivi e ai conti dei liberi professionisti. Da lì vengono il nome, il logo e lo stile grafico; questa versione ha un altro scopo e segue la sua strada.
+- **Tutti vedono tutto:** le persone ammesse vedono e modificano gli stessi conti. Non ci sono conti nascosti agli altri.
+- **Solo euro:** i movimenti in altre valute non vengono importati.
+- **Fa fede la banca:** saldi, scadenze e valori dei titoli aiutano a orientarsi, ma non sostituiscono i documenti ufficiali.

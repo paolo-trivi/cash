@@ -1,0 +1,46 @@
+# Sicurezza e dati
+
+Cash contiene i conti di una famiglia. Questa pagina spiega chi può leggerli e dove si trovano.
+
+[← Torna al README](../README.md)
+
+## Chi può entrare
+
+Gli accessi sono due, uno dietro l'altro:
+
+1. **Cloudflare Access** chiede di identificarsi e lascia passare solo gli indirizzi in elenco.
+2. **Il Worker** controlla di nuovo ogni richiesta, file statici compresi: verifica firma, emittente, destinatario e scadenza del token di Access. Se qualcosa non torna, o se manca la configurazione, risponde `401`.
+
+L'email della persona si legge soltanto dal token verificato. Chi entra vede e modifica **tutti** i conti: Cash non distingue ruoli o permessi.
+
+L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`, e vale solo su `localhost`. Il Worker pubblicato non contiene quel codice, e un test lo controlla a ogni modifica.
+
+## Dove stanno i dati
+
+| Dato                               | Dove si trova                                                 |
+| ---------------------------------- | ------------------------------------------------------------- |
+| Conti, movimenti, budget, scadenze | Database D1, nel tuo account Cloudflare                       |
+| Estratti conto                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
+| Chiavi e indirizzi riservati       | Segreti del Worker                                            |
+| Credenziali della banca            | Si scrivono solo sul sito della banca, Cash non le vede       |
+| Movimenti delle banche collegate   | Passano da Enable Banking, con autorizzazione in sola lettura |
+
+Senza banche collegate, nessun movimento passa da intermediari. L'app non contiene pubblicità né strumenti di tracciamento.
+
+## Cosa non va nel repository
+
+Il codice è pubblico, i dati no. Restano fuori:
+
+- estratti conto, esportazioni e copie del database;
+- file `.dev.vars` e `.env`;
+- email dei familiari, codici di Access, chiavi di Enable Banking e indirizzo delle ricevute;
+- schermate con dati veri.
+
+`.gitignore` blocca i casi più comuni, ma non sostituisce un controllo prima di ogni commit. L'indirizzo dell'app e il `database_id` in `wrangler.jsonc` si possono leggere, ma da soli non danno accesso ai dati.
+
+## Se qualcosa va storto
+
+- **Telefono perso:** revoca le sessioni della persona in Zero Trust.
+- **Chiave di Enable Banking esposta:** creane una nuova nel pannello, elimina quella vecchia e aggiorna `EB_APP_ID` ed `EB_PRIVATE_KEY`. Poi collega di nuovo la banca.
+- **Indirizzo delle ricevute esposto:** cambia la regola di Email Routing, il segreto `PAYPAL_INBOX` e il filtro di Gmail.
+- **Problema nel codice:** non pubblicare dati personali o dettagli sfruttabili. Contatta prima, in privato, chi mantiene il repository.

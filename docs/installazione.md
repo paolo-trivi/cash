@@ -1,0 +1,98 @@
+# Installazione
+
+Cash gira su Cloudflare: un Worker serve l'app, un database D1 conserva i dati e Cloudflare Access decide chi può entrare.
+
+[← Torna al README](../README.md)
+
+## Cosa serve
+
+- Un account Cloudflare che gestisce un dominio.
+- Git, Node.js 22 o successivo e npm.
+
+Negli esempi l'indirizzo dell'app è `cash.example.com`: sostituiscilo con il tuo.
+
+## 1. Scarica il progetto e crea il database
+
+```sh
+git clone https://github.com/paolo-trivi/cash.git
+cd cash
+npm ci
+npx wrangler login
+npx wrangler d1 create cash
+```
+
+L'ultimo comando restituisce un `database_id`.
+
+## 2. Adatta la configurazione
+
+In `wrangler.jsonc` sostituisci due valori, che nel repository sono quelli dell'installazione originale:
+
+| Campo                         | Valore da scrivere                            |
+| ----------------------------- | --------------------------------------------- |
+| `routes[0].pattern`           | l'indirizzo dell'app, come `cash.example.com` |
+| `d1_databases[0].database_id` | l'identificativo appena ricevuto              |
+
+Poi crea le tabelle e le categorie iniziali:
+
+```sh
+npm run db:migrate:remote
+```
+
+## 3. Scegli chi può entrare
+
+1. Nella dashboard Cloudflare apri **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private**.
+2. Con **Add public hostname** indica l'indirizzo dell'app, senza percorso.
+3. In **Access policies** crea una policy con azione **Allow** e regola **Include → Emails**, con gli indirizzi dei familiari. Chi non è in elenco non entra.
+4. Scegli come si accede, per esempio con un codice via email, e quanto dura la sessione. Una durata lunga, come un mese, evita di ripetere spesso l'accesso sul telefono.
+5. Salva e copia l'**Application Audience (AUD) Tag**. Ti serve anche il team domain, `<nome>.cloudflareaccess.com`, che trovi nelle impostazioni di Zero Trust.
+
+## 4. Pubblica
+
+```sh
+npm run deploy
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN   # <nome>.cloudflareaccess.com
+npx wrangler secret put CF_ACCESS_AUD           # il codice AUD
+```
+
+Finché mancano i due segreti, Cash risponde `401` a tutti: è voluto.
+
+Ora apri l'indirizzo dell'app, entra e crea il primo conto. Per ricevere i movimenti da soli, continua con gli [aggiornamenti automatici](aggiornamenti-automatici.md).
+
+## Sul telefono
+
+**iPhone.** Apri l'indirizzo in Safari ed entra. Tocca **Condividi** (se non lo vedi, è nel menu della pagina), poi **Aggiungi alla schermata Home**. Lascia attivo **Apri come app web** e tocca **Aggiungi**.
+
+**Android.** Apri l'indirizzo in Chrome ed entra. Dal menu con i tre puntini scegli **Aggiungi a schermata Home** o **Installa app**.
+
+L'app va aperta con la connessione attiva. Quando torni su Cash dopo un po', i dati si rileggono da soli; se l'accesso è scaduto, l'app chiede di entrare di nuovo.
+
+## Aggiungere o togliere una persona
+
+Modifica gli indirizzi nella policy di Access. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
+
+## Installare una versione nuova
+
+```sh
+git pull
+npm ci
+npm run db:migrate:remote
+npm run deploy
+```
+
+`db:migrate:remote` applica solo le migrazioni che mancano. Se `git pull` segnala un conflitto in `wrangler.jsonc`, conserva il tuo indirizzo e il tuo `database_id`.
+
+## Copie di sicurezza
+
+```sh
+npx wrangler d1 export cash --remote --output backup.sql
+```
+
+Il file contiene tutti i dati della famiglia: conservalo in un posto sicuro. Git ignora i file `backup*.sql`, ma non quelli con un altro nome.
+
+Per tornare indietro dopo un errore c'è anche il ripristino di D1, che copre gli ultimi 7 giorni, o 30 con il piano Workers a pagamento:
+
+```sh
+npx wrangler d1 time-travel restore cash --timestamp 2026-01-31T08:00:00Z
+```
+
+Il ripristino **sostituisce tutto il database**: le modifiche fatte dopo quel momento si perdono.
