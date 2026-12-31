@@ -128,27 +128,9 @@ async function memberFor(db: D1Database, email: string): Promise<Member> {
   return (await find.first<Member>())!;
 }
 
-export const api = new Hono<ApiEnv>();
-
-api.use(async (c, next) => {
-  if (c.req.method !== 'GET') {
-    // Il cookie di Access viaggia da solo: si accettano solo richieste
-    // partite da questa stessa app.
-    if (c.req.header('Origin') !== new URL(c.req.url).origin)
-      fail(403, 'Richiesta proveniente da un altro sito.');
-    if (
-      c.req.method !== 'DELETE' &&
-      c.req.header('Content-Type')?.split(';')[0] !== 'application/json'
-    )
-      fail(415, 'Il contenuto deve essere JSON.');
-  }
-  c.set('me', await memberFor(c.env.DB, c.get('email')));
-  await next();
-  c.header('Cache-Control', 'no-store');
-});
-
-api.get('/bootstrap', async (c) => {
-  const db = c.env.DB;
+/** Tutto ciò che l'app legge all'apertura; lo usa anche il controllo di salute. */
+export async function readState(env: Env): Promise<Omit<Bootstrap, 'me'>> {
+  const db = env.DB;
   const [
     members,
     accounts,
@@ -211,8 +193,7 @@ api.get('/bootstrap', async (c) => {
     D1Result<AccountImport>,
     D1Result<{ year: number }>,
   ];
-  return c.json({
-    me: c.get('me'),
+  return {
     members: members.results,
     accounts: accounts.results.map((row) => flags(row, 'archived')),
     categories: categories.results.map((row) => flags(row, 'excluded')),
@@ -222,9 +203,32 @@ api.get('/bootstrap', async (c) => {
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
-    automation: await automationState(c.env),
-  } satisfies Bootstrap);
+    automation: await automationState(env),
+  };
+}
+
+export const api = new Hono<ApiEnv>();
+
+api.use(async (c, next) => {
+  if (c.req.method !== 'GET') {
+    // Il cookie di Access viaggia da solo: si accettano solo richieste
+    // partite da questa stessa app.
+    if (c.req.header('Origin') !== new URL(c.req.url).origin)
+      fail(403, 'Richiesta proveniente da un altro sito.');
+    if (
+      c.req.method !== 'DELETE' &&
+      c.req.header('Content-Type')?.split(';')[0] !== 'application/json'
+    )
+      fail(415, 'Il contenuto deve essere JSON.');
+  }
+  c.set('me', await memberFor(c.env.DB, c.get('email')));
+  await next();
+  c.header('Cache-Control', 'no-store');
 });
+
+api.get('/bootstrap', async (c) =>
+  c.json({ me: c.get('me'), ...(await readState(c.env)) } satisfies Bootstrap),
+);
 
 // Ognuno può cambiare solo il proprio nome; l'email arriva da Access.
 api.put('/me', async (c) => {

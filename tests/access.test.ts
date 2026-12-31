@@ -146,6 +146,50 @@ describe('Cloudflare Access', () => {
   });
 });
 
+describe('controllo di salute', () => {
+  const service = () =>
+    access.sign({ common_name: 'pubblicazione.access' }, { iss: ISSUER });
+  const version = { id: 'v1', tag: '', timestamp: '' };
+
+  it('risponde solo a un token di servizio e non rivela dati', async () => {
+    const target = { ...env, CF_VERSION_METADATA: version };
+    const ok = await get('/api/health', assertion(await service()), target);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ version: 'v1' });
+
+    expect((await get('/api/health', {}, target)).status).toBe(401);
+    const forged = await attacker.sign(
+      { common_name: 'pubblicazione.access' },
+      { iss: ISSUER },
+    );
+    expect((await get('/api/health', assertion(forged), target)).status).toBe(
+      401,
+    );
+  });
+
+  it('non apre altro al token di servizio', async () => {
+    for (const path of ['/', '/api/bootstrap', '/api/health/altro'])
+      expect((await get(path, assertion(await service()))).status).toBe(401);
+  });
+
+  it('segnala un database o una pagina che non rispondono', async () => {
+    const headers = assertion(await service());
+    const DB = {
+      prepare: () => ({}),
+      batch: async () => {
+        throw new Error('no such column');
+      },
+    } as unknown as D1Database;
+    const ASSETS = {
+      fetch: async () => new Response('', { status: 404 }),
+    } as unknown as Fetcher;
+    for (const broken of [{ DB }, { ASSETS }])
+      expect(
+        (await get('/api/health', headers, { ...env, ...broken })).status,
+      ).toBe(500);
+  });
+});
+
 describe('bypass locale', () => {
   const bypass = () =>
     ({ ...env, DEV_BYPASS_ACCESS_EMAIL: 'dev@example.com' }) as Env;

@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # Una versione appena uscita può essere compromessa: si aspetta una settimana.
+    cooldown:
+      default-days: 7
+    groups:
+      librerie:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      azioni:
+        patterns: ['*']

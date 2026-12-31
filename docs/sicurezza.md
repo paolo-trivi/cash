@@ -11,6 +11,8 @@ Gli accessi sono due, uno dietro l'altro:
 1. **Cloudflare Access** chiede di identificarsi e lascia passare solo gli indirizzi in elenco.
 2. **Il Worker** controlla di nuovo ogni richiesta, file statici compresi: verifica firma, emittente, destinatario e scadenza del token di Access. Se qualcosa non torna, o se manca la configurazione, risponde `401`.
 
+L'unica eccezione è `/api/health`: accetta anche un token di servizio di Access, serve alla [pubblicazione automatica](pubblicazione.md) e risponde solo con il numero della versione.
+
 L'email della persona si legge soltanto dal token verificato. Chi entra vede e modifica **tutti** i conti: Cash non distingue ruoli o permessi.
 
 L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`, e vale solo su `localhost`. Il Worker pubblicato non contiene quel codice, e un test lo controlla a ogni modifica.

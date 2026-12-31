@@ -96,6 +96,7 @@ L'app si apre su `http://localhost:8787` con un database locale vuoto.
 | [Importare ed esportare](docs/importare-ed-esportare.md)     | File accettati, doppioni, formato CSV                           |
 | [Aggiornamenti automatici](docs/aggiornamenti-automatici.md) | Banche, ricevute PayPal, BTP, mutuo e carta di credito          |
 | [Sicurezza](docs/sicurezza.md)                               | Chi può entrare, dove stanno i dati, cosa resta fuori dal repo  |
+| [Pubblicazione](docs/pubblicazione.md)                       | Controlli, messa online automatica e ritorno indietro           |
 | [Sviluppo](docs/sviluppo.md)                                 | Ambiente locale, struttura del codice e controlli               |
 
 ## Note sul progetto

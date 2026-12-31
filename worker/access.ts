@@ -1,4 +1,9 @@
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import {
+  createRemoteJWKSet,
+  jwtVerify,
+  type JWTPayload,
+  type JWTVerifyGetKey,
+} from 'jose';
 import type { Env } from './env';
 
 // Le chiavi pubbliche restano in memoria per tutta la vita dell'isolate; jose
@@ -38,13 +43,14 @@ function accessToken(request: Request): string | undefined {
 }
 
 /**
- * L'email contenuta nel token di Cloudflare Access, solo dopo averne verificato
+ * Il contenuto del token di Cloudflare Access, solo dopo averne verificato
  * firma, emittente, destinatario e scadenza. Senza configurazione nega sempre.
  */
-export async function verifiedEmail(
+async function verifiedClaims(
   request: Request,
   env: Env,
-): Promise<string | undefined> {
+  requiredClaim: 'email' | 'common_name',
+): Promise<JWTPayload | undefined> {
   const issuer = issuerFor(env.CF_ACCESS_TEAM_DOMAIN);
   const audience = env.CF_ACCESS_AUD?.trim();
   const token = accessToken(request);
@@ -58,12 +64,9 @@ export async function verifiedEmail(
       algorithms: ['RS256'],
       issuer,
       audience,
-      requiredClaims: ['exp', 'email'],
+      requiredClaims: ['exp', requiredClaim],
     });
-    const email = payload.email;
-    return typeof email === 'string' && email.includes('@')
-      ? email.toLowerCase()
-      : undefined;
+    return payload;
   } catch (cause) {
     console.warn(
       'Token di Access rifiutato:',
@@ -71,4 +74,24 @@ export async function verifiedEmail(
     );
     return undefined;
   }
+}
+
+/** L'email di una persona ammessa da Access. */
+export async function verifiedEmail(
+  request: Request,
+  env: Env,
+): Promise<string | undefined> {
+  const email = (await verifiedClaims(request, env, 'email'))?.email;
+  return typeof email === 'string' && email.includes('@')
+    ? email.toLowerCase()
+    : undefined;
+}
+
+/** Un token di servizio di Access: nessuna persona, quindi nessuna email. */
+export async function isVerifiedService(
+  request: Request,
+  env: Env,
+): Promise<boolean> {
+  const claims = await verifiedClaims(request, env, 'common_name');
+  return Boolean(claims?.common_name) && claims?.email === undefined;
 }
