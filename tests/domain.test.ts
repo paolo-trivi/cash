@@ -18,6 +18,7 @@ import {
   balances,
   budgetProgress,
   countedTransactions,
+  dailyProgress,
   EMPTY_FILTER,
   expenseFlow,
   expensesByCategory,
@@ -141,6 +142,18 @@ describe('riepiloghi', () => {
     expect(monthlyTotals(counted, 2026)[3]).toMatchObject({
       month: '2026-04',
       expense: 30_00,
+    });
+  });
+  it('accumula entrate e uscite giorno per giorno', () => {
+    const items = [
+      { amount: -10_00, date: '2026-05-01' },
+      { amount: 50_00, date: '2026-05-03' },
+      { amount: -5_00, date: '2026-05-03' },
+      { amount: -99_00, date: '2026-05-04' },
+    ];
+    expect(dailyProgress(items, '2026-05-03')).toEqual({
+      income: [0, 0, 50_00],
+      expense: [10_00, 10_00, 15_00],
     });
   });
   it('tiene investimenti e debiti fuori dal saldo disponibile', () => {

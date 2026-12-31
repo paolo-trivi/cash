@@ -13,11 +13,13 @@ import type { Recurring, Transaction } from '@domain/model';
 import {
   balances,
   budgetProgress,
+  dailyProgress,
   expensesByCategory,
   monthlyTotals,
   totals,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { AsciiHero } from '@/components/AsciiHero';
 import { AutomationAlert } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
@@ -131,6 +133,12 @@ export function Dashboard() {
   const slices = expensesByCategory(inMonth(month), categories);
   const progress = budgetProgress(budgets, counted, categories, month);
   const today = localDate();
+  // Il mese in corso si ferma a oggi: il resto sembrerebbe una pausa.
+  const monthEnd = shiftDays(`${shiftMonth(month, 1)}-01`, -1);
+  const progressByDay = dailyProgress(
+    inMonth(month),
+    today.startsWith(month) ? today : monthEnd,
+  );
   const due = recurring.filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
@@ -141,7 +149,8 @@ export function Dashboard() {
   const latest = transactions.filter((item) => item.date.startsWith(month));
 
   return (
-    <>
+    <div className="dashboard-glass relative isolate flex min-w-0 flex-col gap-4 md:gap-5">
+      <AsciiHero />
       <PageHeader
         title="Panoramica"
         actions={[
@@ -161,7 +170,7 @@ export function Dashboard() {
           hero
           title="Saldo di oggi"
           icon={Wallet}
-          value={<Amount cents={available} />}
+          value={<Amount cents={available} living />}
         >
           {net === available ? (
             'Tutti i conti'
@@ -174,14 +183,16 @@ export function Dashboard() {
         <StatCard
           title="Entrate"
           icon={ArrowDownLeft}
-          value={<Amount cents={current.income} />}
+          value={<Amount cents={current.income} living />}
+          trend={progressByDay.income}
         >
           {compare(current.income, previous?.income)}
         </StatCard>
         <StatCard
           title="Uscite"
           icon={ArrowUpRight}
-          value={<Amount cents={current.expense} />}
+          value={<Amount cents={current.expense} living />}
+          trend={progressByDay.expense}
         >
           {compare(current.expense, previous?.expense)}
         </StatCard>
@@ -189,7 +200,7 @@ export function Dashboard() {
           wide
           title="Risparmio del mese"
           icon={Scale}
-          value={<Amount cents={current.net} />}
+          value={<Amount cents={current.net} living />}
         >
           {year}: <Amount cents={yearly.net} />
         </StatCard>
@@ -366,6 +377,6 @@ export function Dashboard() {
         />
       ) : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
-    </>
+    </div>
   );
 }

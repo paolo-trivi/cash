@@ -7,6 +7,7 @@ import {
   WalletCards,
 } from 'lucide-react';
 import { budgetProgress } from '@domain/summary';
+import { LogoImages } from '@/components/Brand';
 import { Card } from '@/components/ui/card';
 import { PageHeader } from '@/components/shared';
 import { navigate } from '@/lib/router';
@@ -78,6 +79,9 @@ export function More() {
           ))}
         </ul>
       </Card>
+      <span aria-hidden="true" className="mx-auto mt-6 size-16 opacity-40">
+        <LogoImages />
+      </span>
     </>
   );
 }

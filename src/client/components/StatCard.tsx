@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
+import { Sparkline } from '@/components/Sparkline';
 import { Card } from '@/components/ui/card';
 
 /** Riquadro con una riga di numeri, divisi da linee sottili. */
@@ -24,6 +25,7 @@ export function StatCard({
   value,
   wide,
   hero,
+  trend,
   children,
 }: {
   title: string;
@@ -32,6 +34,8 @@ export function StatCard({
   /** Sul telefono occupa tutta la riga; `hero` è il numero principale. */
   wide?: boolean;
   hero?: boolean;
+  /** Linea di tendenza sotto il numero. */
+  trend?: number[];
   children?: ReactNode;
 }) {
   return (
@@ -40,10 +44,14 @@ export function StatCard({
       className={cn(
         'flex min-w-0 flex-col gap-1 p-4 shadow-[-1px_-1px_0_var(--border)] md:gap-1.5',
         wide && 'max-lg:col-span-2',
+        hero && 'bg-primary/5',
       )}
     >
       <div className="flex min-h-5 items-center gap-2 text-sm font-medium text-muted-foreground">
-        <Icon className="size-4 shrink-0" aria-hidden="true" />
+        <Icon
+          className={cn('size-4 shrink-0', hero && 'dark:text-primary')}
+          aria-hidden="true"
+        />
         <span className="min-w-0">{title}</span>
       </div>
       <p
@@ -57,6 +65,7 @@ export function StatCard({
       {children ? (
         <div className="text-xs text-muted-foreground">{children}</div>
       ) : null}
+      {trend ? <Sparkline values={trend} className="mt-auto pt-1" /> : null}
     </div>
   );
 }

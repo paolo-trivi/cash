@@ -13,9 +13,8 @@ import {
   WalletCards,
   type LucideIcon,
 } from 'lucide-react';
-import logoDark from '@/assets/logo-dark.svg';
-import logoLight from '@/assets/logo-light.svg';
 import { AmountsToggle } from '@/components/Amount';
+import { BrandLogo } from '@/components/Brand';
 import { HeaderSlot } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
@@ -88,12 +87,9 @@ function Navigation({ path }: { path: string }) {
   };
   return (
     <Sidebar variant="inset" collapsible="icon" className="cash-sidebar">
-      <SidebarHeader className="h-14 flex-row items-center gap-2.5 px-4 group-data-[collapsible=icon]:px-1">
-        <img src={logoLight} alt="" className="size-7 dark:hidden" />
-        <img src={logoDark} alt="" className="hidden size-7 dark:block" />
-        <span className="font-semibold group-data-[collapsible=icon]:hidden">
-          Cash
-        </span>
+      <SidebarHeader className="h-24 items-center justify-center group-data-[collapsible=icon]:h-14">
+        <BrandLogo className="size-14 group-data-[collapsible=icon]:size-7" />
+        <span className="sr-only">Cash</span>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -176,7 +172,12 @@ export function App() {
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex h-(--top-bar) items-center gap-2 bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-lg md:z-10 md:h-14 md:rounded-t-xl md:border-b md:bg-background md:pt-0 md:backdrop-blur-none">
           <SidebarTrigger className="max-md:hidden" />
-          {TABS.includes(path) ? null : (
+          {TABS.includes(path) ? (
+            // Nella Panoramica il logo è quello grande, subito sotto.
+            path === '/' ? null : (
+              <BrandLogo className="size-8 md:hidden" />
+            )
+          ) : (
             <Button
               variant="ghost"
               size="icon"
