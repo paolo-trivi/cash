@@ -8,6 +8,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { readableDescription } from '../src/domain/bank-text';
 import { categorizer } from '../src/domain/categorize';
 import type { Bootstrap, Transaction } from '../src/domain/model';
 import { parsePaypalReceipt } from '../src/domain/paypal';
@@ -97,6 +98,56 @@ const payment = (merchant: string, amount: string, date: string, id: string) =>
   <table><tr><td>Commerciante</td><td>${merchant}</td></tr><tr><td>Data transazione</td><td>${date}</td></tr></table>
   <p>Subtotale ${amount} €</p><p>Hai pagato ${merchant} con</p>
   <p>Banca Demo Conto corrente &bull;&bull;1234</p><p>${amount} € EUR</p><p>Codice transazione: ${id}</p></body></html>`;
+
+describe('descrizioni della banca', () => {
+  it.each([
+    [
+      'PAGAM. TRAMITE POS BAR DEMO VIA ROMA30/12-20:59 - Carta n.1234 XXXX XXXX XX99ABI : 01234 COD.1/2',
+      'Bar Demo Via Roma',
+    ],
+    [
+      'PAGAM. TRAMITE POS Pagamento su POS NEGOZIO 28/12-12:12 - Carta n.1234',
+      'Negozio',
+    ],
+    [
+      'PAGAMENTO POS EFFETTUATO IL 24/12/2026 ALLE ORE 12:38 MEDIANTE LA CARTA 1234 XXXX XXXX XX99 PRESSO BAR DEMO ROMA ROMA',
+      'Bar Demo Roma',
+    ],
+    [
+      'PAGAMENTO ADUE COD. DISP.: 0123456789012345 NOME: Luce Demo S.p.A. MANDATO: 42',
+      'Luce Demo S.p.A.',
+    ],
+    [
+      'COMM/SP ADUE COD DISP.: 0123456789012345 NOME: PayPal Europe S.a.r.l. et Cie S.C.A MANDATO: X1',
+      'Commissione addebito PayPal',
+    ],
+    ['Bonifico da Mario', 'Bonifico da Mario'],
+  ])('%s', (text, expected) => {
+    expect(readableDescription(text)).toBe(expected);
+  });
+
+  it('ritrova la categoria dell’estratto Excel e delle commissioni', () => {
+    const { bank } = categorizer(
+      [],
+      [
+        {
+          description:
+            'Addebito diretto disposto a favore di LUCE DEMO S P A MANDATO 42',
+          importKey: null,
+          categoryId: 'bollette',
+        },
+        {
+          description: 'Commissione addebito PayPal',
+          importKey: null,
+          categoryId: 'tasse',
+        },
+      ],
+    );
+    expect(bank('Luce Demo S.p.A.')).toBe('bollette');
+    expect(bank('Commissione addebito PayPal')).toBe('tasse');
+    expect(bank('PayPal')).toBeNull();
+  });
+});
 
 describe('ricevute PayPal', () => {
   it('legge un pagamento', () => {

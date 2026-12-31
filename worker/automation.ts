@@ -3,6 +3,7 @@ import { shiftDays } from '../src/domain/dates';
 import type { Automation, Member, Rule } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
+import { readableDescription } from '../src/domain/bank-text';
 import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
@@ -89,7 +90,7 @@ export function readTransactions(
         ref,
         date,
         amount,
-        description: text.slice(0, 120).trim(),
+        description: readableDescription(text).slice(0, 120).trim(),
         notes: text.slice(0, 1000),
       },
     ];

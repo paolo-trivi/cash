@@ -1,3 +1,4 @@
+import { readableDescription } from './bank-text';
 import { matchRule } from './rules';
 import type { Rule } from './model';
 
@@ -8,6 +9,9 @@ export interface Categorized {
 }
 
 const PAYPAL = /\s*\(PayPal\)$/i;
+/** Un addebito PayPal non dice cosa si è comprato; la sua commissione sì. */
+const opaque = (text: string) =>
+  /paypal/i.test(text) && !/^(?:commissione|comm\/sp)\b/i.test(text);
 const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}]/gu, '');
 
 /** La descrizione della banca, anche se poi è stata cambiata a mano. */
@@ -47,8 +51,9 @@ export function categorizer(
       for (const text of new Set([
         description,
         importedDescription(importKey) ?? description,
+        readableDescription(importedDescription(importKey) ?? description),
       ]))
-        if (!/paypal/i.test(text)) add(bank, text, categoryId);
+        if (!opaque(text)) add(bank, text, categoryId);
   }
   const winner = (counts: Map<string, number>): string | null => {
     let total = 0;
@@ -75,8 +80,7 @@ export function categorizer(
   };
   return {
     bank: (text: string) =>
-      matchRule(text, rules) ??
-      (/paypal/i.test(text) ? null : lookup(bank, text, 8)),
+      matchRule(text, rules) ?? (opaque(text) ? null : lookup(bank, text, 8)),
     paypal: (merchant: string) =>
       matchRule(merchant, rules) ?? lookup(paypal, merchant, 5),
   };
