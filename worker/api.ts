@@ -29,6 +29,7 @@ import {
   type ImportResult,
   type Member,
   type Recurring,
+  type Suggestion,
   type Rule,
   type Transaction,
 } from '../src/domain/model';
@@ -38,12 +39,19 @@ import {
   automationState,
   disconnect,
   finishConnection,
+  romeDate,
   startConnection,
   syncBanks,
   updateQuotes,
 } from './automation';
 import { BankError } from './enable-banking';
 import type { Env } from './env';
+import {
+  acceptSuggestion,
+  deleteRecurring,
+  dismissSuggestion,
+  updateRecurring,
+} from './recurring';
 
 z.config(z.locales.it());
 
@@ -147,6 +155,7 @@ api.get('/bootstrap', async (c) => {
     categories,
     rules,
     recurring,
+    suggestions,
     budgets,
     imports,
     years,
@@ -165,8 +174,25 @@ api.get('/bootstrap', async (c) => {
       FROM category_rules ORDER BY match_text`),
     db.prepare(`SELECT id, description, amount, account_id AS accountId,
         category_id AS categoryId, paid_by AS paidBy, frequency,
-        next_date AS nextDate, active, notes
-      FROM recurring ORDER BY active DESC, next_date`),
+        next_date AS nextDate, active, notes, match_text AS matchText,
+        variable, last_date AS lastDate, paidDate,
+        previous ->> 'amount' AS previousAmount,
+        (SELECT min(date) FROM transactions
+          WHERE recurring_id = r.id AND date > previous ->> 'date'
+        ) AS changedDate
+      FROM (SELECT *,
+          (SELECT max(date) FROM transactions
+            WHERE recurring_id = recurring.id) AS paidDate,
+          (SELECT json_object('amount', t.amount, 'date', t.date)
+            FROM transactions t
+            WHERE t.recurring_id = recurring.id AND NOT recurring.variable
+              AND t.amount <> recurring.amount
+            ORDER BY t.date DESC LIMIT 1) AS previous
+        FROM recurring) r ORDER BY active DESC, next_date`),
+    db.prepare(`SELECT merchant, description, amount, account_id AS accountId,
+        category_id AS categoryId, frequency, next_date AS nextDate, variable,
+        payments
+      FROM recurring_suggestions WHERE dismissed = 0 ORDER BY amount`),
     db.prepare(`SELECT category_id AS categoryId, month, amount
       FROM budgets ORDER BY month`),
     db.prepare(`SELECT account_id AS accountId, date_from AS "from",
@@ -180,6 +206,7 @@ api.get('/bootstrap', async (c) => {
     D1Result<Category>,
     D1Result<Rule>,
     D1Result<Recurring>,
+    D1Result<Suggestion>,
     D1Result<Budget>,
     D1Result<AccountImport>,
     D1Result<{ year: number }>,
@@ -190,7 +217,8 @@ api.get('/bootstrap', async (c) => {
     accounts: accounts.results.map((row) => flags(row, 'archived')),
     categories: categories.results.map((row) => flags(row, 'excluded')),
     rules: rules.results,
-    recurring: recurring.results.map((row) => flags(row, 'active')),
+    recurring: recurring.results.map((row) => flags(row, 'active', 'variable')),
+    suggestions: suggestions.results.map((row) => flags(row, 'variable')),
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
@@ -585,8 +613,9 @@ api.post('/recurring', async (c) => {
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO recurring (id, description, amount, account_id, category_id,
-        paid_by, frequency, next_date, anchor_day, active, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        paid_by, frequency, next_date, anchor_day, active, notes, match_text,
+        variable, last_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -600,8 +629,12 @@ api.post('/recurring', async (c) => {
       Number(value.nextDate.slice(8)),
       Number(value.active),
       value.notes,
+      value.matchText,
+      Number(value.variable),
+      value.lastDate,
     )
     .run();
+  await updateRecurring(c.env.DB, romeDate());
   return c.json({ id }, 201);
 });
 api.put('/recurring/:id', async (c) => {
@@ -611,8 +644,9 @@ api.put('/recurring/:id', async (c) => {
       `UPDATE recurring SET description = ?1, amount = ?2, account_id = ?3,
           category_id = ?4, paid_by = ?5, frequency = ?6,
           anchor_day = CASE WHEN next_date = ?7 THEN anchor_day ELSE ?8 END,
-          next_date = ?7, active = ?9, notes = ?10
-        WHERE id = ?11`,
+          next_date = ?7, active = ?9, notes = ?10, match_text = ?11,
+          variable = ?12, last_date = ?13
+        WHERE id = ?14`,
     ).bind(
       value.description,
       value.amount,
@@ -624,17 +658,28 @@ api.put('/recurring/:id', async (c) => {
       Number(value.nextDate.slice(8)),
       Number(value.active),
       value.notes,
+      value.matchText,
+      Number(value.variable),
+      value.lastDate,
       c.req.param('id'),
     ),
   );
+  await updateRecurring(c.env.DB, romeDate());
   return c.body(null, 204);
 });
 api.delete('/recurring/:id', async (c) => {
-  await run(
-    c.env.DB.prepare('DELETE FROM recurring WHERE id = ?').bind(
-      c.req.param('id'),
-    ),
-  );
+  if (!(await deleteRecurring(c.env.DB, c.req.param('id')))) missing();
+  return c.body(null, 204);
+});
+
+api.post('/suggestions/:merchant/accept', async (c) => {
+  if (!(await acceptSuggestion(c.env.DB, c.req.param('merchant')))) missing();
+  // Collega subito i pagamenti che hanno fatto nascere la proposta.
+  await updateRecurring(c.env.DB, romeDate());
+  return c.body(null, 204);
+});
+api.delete('/suggestions/:merchant', async (c) => {
+  if (!(await dismissSuggestion(c.env.DB, c.req.param('merchant')))) missing();
   return c.body(null, 204);
 });
 
@@ -649,7 +694,9 @@ async function advance(db: D1Database, id: string, dueDate: string) {
   if (!row) return missing();
   return db
     .prepare(
-      'UPDATE recurring SET next_date = ? WHERE id = ? AND next_date = ?',
+      `UPDATE recurring SET next_date = ?1,
+          active = CASE WHEN last_date < ?1 THEN 0 ELSE active END
+        WHERE id = ?2 AND next_date = ?3`,
     )
     .bind(nextOccurrence(dueDate, row.frequency, row.anchorDay), id, dueDate);
 }
@@ -663,9 +710,9 @@ api.post('/recurring/:id/confirm', async (c) => {
     db
       .prepare(
         `INSERT INTO transactions (id, date, description, amount, account_id,
-            category_id, paid_by, notes, created_by)
+            category_id, paid_by, notes, created_by, recurring_id)
           SELECT ?1, ?2, description, ?3, account_id, category_id, paid_by,
-            notes, ?4
+            notes, ?4, id
           FROM recurring WHERE id = ?5 AND next_date = ?6`,
       )
       .bind(
@@ -851,6 +898,7 @@ api.post('/imports', async (c) => {
         me,
       )
       .run();
+  await updateRecurring(db, romeDate());
   return c.json({
     added,
     present: keyed.length - added,

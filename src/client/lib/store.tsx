@@ -15,7 +15,7 @@ import { countedTransactions } from '@domain/summary';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { api, SessionExpired } from './api';
+import { api, newVersion, SessionExpired } from './api';
 
 interface Store extends Bootstrap {
   /** Il mese scelto, «YYYY-MM»: determina anche l'anno caricato. */
@@ -27,7 +27,7 @@ interface Store extends Bootstrap {
   /** Solo quelli che contano nei totali. */
   counted: Transaction[];
   loading: boolean;
-  reload: () => Promise<void>;
+  reload: () => Promise<unknown>;
   /** Esegue una modifica, ricarica e avvisa; restituisce false se fallisce. */
   act: (action: () => Promise<unknown>, done: string) => Promise<boolean>;
 }
@@ -51,6 +51,22 @@ const load = async (year: number) => {
   return { data, transactions, year };
 };
 
+/** Al ritorno sull'app i dati si rileggono se hanno almeno questa età. */
+const STALE_MS = 30_000;
+/** Una ricarica automatica al minuto, per non entrare in un giro infinito. */
+const RELOAD_KEY = 'cash:ricarica';
+
+/** Ricarica la pagina, a meno che non si perda qualcosa che si sta scrivendo. */
+function reloadPage() {
+  const last = Number(sessionStorage.getItem(RELOAD_KEY) ?? 0);
+  const busy =
+    document.querySelector('[role="dialog"], [role="alertdialog"]') ??
+    document.activeElement?.closest('input, textarea, select');
+  if (busy || Date.now() - last < 60_000) return;
+  sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  location.reload();
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [month, setMonth] = useState(() => localDate().slice(0, 7));
   const [state, setState] = useState<Awaited<ReturnType<typeof load>>>();
@@ -58,25 +74,61 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const year = Number(month.slice(0, 4));
   // Solo l'ultima richiesta partita può aggiornare la pagina.
   const latest = useRef(0);
+  const loaded = useRef({ at: 0, month });
 
   const reload = useCallback(async () => {
     const request = ++latest.current;
     try {
       const next = await load(year);
       if (request !== latest.current) return;
+      loaded.current.at = Date.now();
       setState(next);
       setError(undefined);
     } catch (cause) {
-      if (request === latest.current) setError(cause as Error);
+      if (request !== latest.current) return;
+      setError(cause as Error);
+      return cause;
     }
   }, [year]);
   useEffect(() => void reload(), [reload]);
+
+  // L'app aggiunta alla schermata Home resta aperta per giorni: quando torna
+  // davanti rilegge i dati, passa al mese nuovo e prende l'eventuale versione
+  // nuova. Se l'accesso è scaduto, ricaricando si torna all'accesso.
+  useEffect(() => {
+    const refresh = async () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        Date.now() - loaded.current.at < STALE_MS
+      )
+        return;
+      const today = localDate().slice(0, 7);
+      const before = loaded.current.month;
+      if (today !== before) {
+        loaded.current.month = today;
+        setMonth((chosen) => (chosen === before ? today : chosen));
+      }
+      const cause = await reload();
+      if (cause instanceof SessionExpired || (!cause && (await newVersion())))
+        reloadPage();
+    };
+    const listener = () => void refresh();
+    document.addEventListener('visibilitychange', listener);
+    window.addEventListener('pageshow', listener);
+    window.addEventListener('online', listener);
+    return () => {
+      document.removeEventListener('visibilitychange', listener);
+      window.removeEventListener('pageshow', listener);
+      window.removeEventListener('online', listener);
+    };
+  }, [reload]);
 
   const act = useCallback(
     async (action: () => Promise<unknown>, done: string) => {
       try {
         await action();
       } catch (cause) {
+        if (cause instanceof SessionExpired) setError(cause);
         toast.add({
           type: 'error',
           title: 'Operazione non riuscita',
@@ -108,21 +160,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [state, month, year, reload, act]);
 
-  if (error)
+  const expired = error instanceof SessionExpired;
+  const retry = (
+    <Button onClick={() => (expired ? location.reload() : void reload())}>
+      <RotateCw aria-hidden="true" />
+      {expired ? 'Entra di nuovo' : 'Riprova'}
+    </Button>
+  );
+  if (error && !value)
     return (
       <div
         role="alert"
         className="mx-auto flex min-h-dvh max-w-sm flex-col items-center justify-center gap-4 p-6 text-center"
       >
         <p>{error.message}</p>
-        <Button
-          onClick={() =>
-            error instanceof SessionExpired ? location.reload() : void reload()
-          }
-        >
-          <RotateCw aria-hidden="true" />
-          {error instanceof SessionExpired ? 'Ricarica' : 'Riprova'}
-        </Button>
+        {retry}
       </div>
     );
   if (!value)
@@ -131,5 +183,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         <Spinner aria-label="Caricamento" className="size-6" />
       </div>
     );
-  return <StoreContext value={value}>{children}</StoreContext>;
+  return (
+    <StoreContext value={value}>
+      {children}
+      {error ? (
+        // I dati già letti restano visibili: si avvisa soltanto.
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-popover p-3 text-sm shadow-lg"
+        >
+          <p className="min-w-0 flex-1">{error.message}</p>
+          {retry}
+        </div>
+      ) : null}
+    </StoreContext>
+  );
 }

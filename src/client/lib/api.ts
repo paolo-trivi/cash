@@ -1,6 +1,20 @@
 export class SessionExpired extends Error {
   constructor() {
-    super('Sessione scaduta: ricarica la pagina per accedere di nuovo.');
+    super('Accesso scaduto: entra di nuovo per vedere i dati aggiornati.');
+  }
+}
+
+/** Vero se online c'è una versione dell'app diversa da quella aperta. */
+export async function newVersion(): Promise<boolean> {
+  const current = document
+    .querySelector('script[type="module"][src]')
+    ?.getAttribute('src');
+  try {
+    const response = await fetch('/', { redirect: 'manual' });
+    if (!current || !response.ok) return false;
+    return !(await response.text()).includes(current);
+  } catch {
+    return false;
   }
 }
 

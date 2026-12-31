@@ -2,10 +2,9 @@ import type { ReactNode } from 'react';
 import { ArrowLeftRight, EyeOff } from 'lucide-react';
 import { cn } from 'cn';
 import type { Transaction } from '@domain/model';
-import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { dateIt } from '@/lib/format';
-import { CategoryIcon } from '@/lib/icons';
+import { CategoryTag, CategoryTile } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 
 export function TransactionRow({
@@ -21,9 +20,10 @@ export function TransactionRow({
 }) {
   const { categories, accounts, members } = useStore();
   const { transferId, excluded, categoryId } = transaction;
+  const category = categories.find((item) => item.id === categoryId);
   const details = [
     showDate ? dateIt(transaction.date) : null,
-    transferId ? 'Trasferimento' : categoryLabel(categories, categoryId),
+    transferId ? 'Trasferimento' : null,
     accounts.find((item) => item.id === transaction.accountId)?.name,
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);
@@ -35,19 +35,34 @@ export function TransactionRow({
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-          {transferId ? (
+        {transferId ? (
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
             <ArrowLeftRight aria-hidden="true" className="size-4" />
-          ) : (
-            <CategoryIcon categories={categories} id={categoryId} />
-          )}
-        </span>
+          </span>
+        ) : (
+          <CategoryTile
+            categories={categories}
+            id={categoryId}
+            className="size-8"
+          />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">
             {transaction.description}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {details.join(' · ')}
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            {transferId ? null : (
+              <CategoryTag
+                categories={categories}
+                id={categoryId}
+                className="max-w-2/3 shrink-0"
+              >
+                <span className="truncate">
+                  {category?.name ?? 'Senza categoria'}
+                </span>
+              </CategoryTag>
+            )}
+            <span className="min-w-0 truncate">{details.join(' · ')}</span>
           </span>
         </span>
         {excluded ? (

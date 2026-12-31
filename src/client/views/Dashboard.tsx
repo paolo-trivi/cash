@@ -7,6 +7,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { localDate, shiftDays, shiftMonth } from '@domain/dates';
+import { isLate } from '@domain/recurring';
 import type { Transaction } from '@domain/model';
 import {
   balances,
@@ -30,11 +31,12 @@ import {
   Card,
   CardAction,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
 import { dateIt, monthIt } from '@/lib/format';
-import { CategoryIcon } from '@/lib/icons';
+import { CategoryTile } from '@/lib/icons';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
@@ -51,6 +53,7 @@ export function Dashboard() {
     counted,
     month,
     recurring,
+    suggestions,
     transactions,
     year,
   } = useStore();
@@ -160,7 +163,7 @@ export function Dashboard() {
                       }
                     >
                       <span className="flex items-center gap-2">
-                        <CategoryIcon categories={categories} id={slice.id} />
+                        <CategoryTile categories={categories} id={slice.id} />
                         <span className="min-w-0 flex-1 truncate">
                           {slice.name}
                         </span>
@@ -231,6 +234,13 @@ export function Dashboard() {
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Prossime scadenze</CardTitle>
+            {suggestions.length ? (
+              <CardDescription>
+                {suggestions.length === 1
+                  ? '1 nuova proposta da confermare'
+                  : `${suggestions.length} nuove proposte da confermare`}
+              </CardDescription>
+            ) : null}
             <CardAction>
               <Button
                 variant="ghost"
@@ -251,14 +261,20 @@ export function Dashboard() {
                         {item.description}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {item.nextDate < today ? 'Scaduta il ' : ''}
+                        {isLate(item, today)
+                          ? item.matchText
+                            ? 'In ritardo, atteso il '
+                            : 'Scaduta il '
+                          : ''}
                         {dateIt(item.nextDate)}
                       </span>
                     </span>
                     <span className="tabular-nums">
                       <Amount cents={item.amount} plus />
                     </span>
-                    <RecurringActions item={item} />
+                    {isLate(item, today) || !item.matchText ? (
+                      <RecurringActions item={item} />
+                    ) : null}
                   </li>
                 ))}
               </ul>

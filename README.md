@@ -5,7 +5,8 @@ Le spese della famiglia in un posto solo: conti, movimenti, trasferimenti, budge
 - **Panoramica**: saldo, entrate e uscite del mese, categorie, budget, prossime scadenze.
 - **Movimenti**: ricerca, filtri, modifiche multiple, trasferimenti fra conti, import ed export.
 - **Analisi**: andamento dell'anno, per categoria, per persona, flusso delle uscite.
-- **Budget** mensili e **Scadenze** ricorrenti da registrare con un tocco.
+- **Budget** mensili.
+- **Scadenze**: spese fisse per categoria, con costo al mese e all'anno. Cash le abbina da solo agli addebiti veri, segnala rincari e ritardi e propone quelle nuove che trova nei movimenti. Non crea movimenti: quelli arrivano dalla banca.
 - **Conti** condivisi da tutta la famiglia, compresi investimenti e mutui, che contano nel patrimonio ma non nel saldo disponibile; **Categorie** personalizzabili e regole automatiche.
 
 Di ogni movimento Cash ricorda chi l'ha inserito (dall'identità di Access) e chi l'ha pagato.
