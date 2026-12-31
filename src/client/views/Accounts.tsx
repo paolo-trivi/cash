@@ -25,6 +25,7 @@ import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
+import { AutomationCard } from '@/components/AutomationCard';
 import {
   ChoiceField,
   ConfirmDialog,
@@ -60,7 +61,8 @@ const KIND_ICONS = {
   loan: House,
 };
 const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
-  investment: 'Scrivi il valore di mercato e aggiornalo quando cambia.',
+  investment:
+    'Scrivi il valore di mercato. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
   loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
 };
 const BANK_LOGOS: Partial<Record<Bank, string>> = {
@@ -86,6 +88,10 @@ function AccountDialog({
   const [balance, setBalance] = useState(
     account ? plainEuro(account.balance) : '0,00',
   );
+  const [isin, setIsin] = useState(account?.isin ?? '');
+  const [nominal, setNominal] = useState(
+    account?.nominal ? plainEuro(account.nominal) : '',
+  );
   const [archived, setArchived] = useState(account?.archived ?? false);
   const [deleting, setDeleting] = useState(false);
 
@@ -108,6 +114,10 @@ function AccountDialog({
         const cents = parseEuro(balance);
         if (cents === undefined)
           throw new Error('Scrivi il saldo, per esempio 1250,00 oppure -30.');
+        const quoted = kind === 'investment' && isin.trim() !== '';
+        const face = quoted ? parseEuro(nominal) : null;
+        if (face === undefined || (face !== null && face <= 0))
+          throw new Error('Scrivi il valore nominale, per esempio 10000,00.');
         const input: AccountInput = {
           name,
           kind,
@@ -117,6 +127,8 @@ function AccountDialog({
           openingBalance:
             cents - (account ? account.balance - account.openingBalance : 0),
           archived,
+          isin: quoted ? isin : null,
+          nominal: face,
         };
         if (account) await api('PUT', `/accounts/${account.id}`, input);
         else await api('POST', '/accounts', input);
@@ -178,6 +190,23 @@ function AccountDialog({
           required
         />
       </div>
+      {kind === 'investment' ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField
+            label="Codice ISIN del BTP (facoltativo)"
+            value={isin}
+            onChange={setIsin}
+            maxLength={12}
+            placeholder="IT0001234567"
+          />
+          <TextField
+            label="Valore nominale (€)"
+            value={nominal}
+            onChange={setNominal}
+            inputMode="decimal"
+          />
+        </div>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {BALANCE_HINTS[kind] ??
           'Il saldo comprende i movimenti già inseriti. Se importi un periodo passato, controllalo di nuovo dopo l’importazione.'}
@@ -295,11 +324,18 @@ export function Accounts() {
                       ) : null}
                     </div>
                     <Coverage accountId={account.id} />
+                    {account.quotedAt ? (
+                      <p className="text-xs text-muted-foreground">
+                        Quotazione letta il{' '}
+                        {dateIt(account.quotedAt.slice(0, 10))}.
+                      </p>
+                    ) : null}
                   </CardContent>
                 </Card>
               );
             })}
           </div>
+          <AutomationCard />
         </>
       ) : (
         <EmptyState

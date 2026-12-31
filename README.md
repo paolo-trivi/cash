@@ -83,6 +83,26 @@ Il CSV di Cash usa `;` e la virgola decimale. Si può anche scrivere a mano: ser
 
 **Copia di sicurezza**: `npx wrangler d1 export cash --remote --output backup.sql`. Contiene dati personali, non va nel repository.
 
+## Aggiornamenti automatici
+
+Ogni mattina (cron in `wrangler.jsonc`) Cash legge i nuovi movimenti delle banche collegate e la quotazione dei titoli. Lo stato è in **Conti → Aggiornamenti automatici**.
+
+**Banche.** Passano da [Enable Banking](https://enablebanking.com/docs/), in sola lettura e, per i propri conti, senza contratto:
+
+1. Registra un'app **Production** nel [pannello](https://enablebanking.com/cp/applications) con redirect `https://<dominio>/api/bank/callback` e attivala con **Activate by linking accounts**: si leggono solo i conti collegati lì.
+2. `npx wrangler secret put EB_APP_ID` e `npx wrangler secret put EB_PRIVATE_KEY` (tutto il file `.pem`).
+3. In **Conti** scegli la banca del conto, poi **Collega**. Il consenso dura al massimo quanto permette la banca, di solito 180 giorni; Cash avvisa due settimane prima.
+
+I movimenti già presenti si riconoscono da importo, data vicina e codice disposizione: né l'open banking né un estratto Excel importato dopo creano doppioni. Un movimento eliminato a mano può tornare se ha meno di due settimane: meglio escluderlo dai totali. La categoria segue le regole e le scelte già fatte per la stessa descrizione. L'addebito mensile della carta diventa un trasferimento verso il conto di tipo carta, e la quota capitale della rata riduce il mutuo, se di quel tipo c'è un solo conto.
+
+**Ricevute PayPal.** Gli addebiti PayPal prendono esercente e categoria dalle ricevute inoltrate via email:
+
+1. In Cloudflare **Email Routing** aggiungi un sottodominio e una regola da un indirizzo non indovinabile al Worker `cash`.
+2. `npx wrangler secret put PAYPAL_INBOX` con quell'indirizzo.
+3. In Gmail inoltra lì le email di `assistenza@paypal.it` con un filtro. La conferma chiesta da Gmail compare in **Conti**.
+
+**Titoli.** Con codice ISIN e valore nominale, il saldo di un BTP segue il prezzo del MOT di Borsa Italiana.
+
 ## Struttura
 
 | Cartella      | Contenuto                                               |

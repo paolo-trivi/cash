@@ -5,6 +5,8 @@ import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
 import { withImportKeys } from '../src/domain/import-keys';
 import {
   accountInput,
+  bankAccountInput,
+  bankConnectInput,
   budgetInput,
   bulkInput,
   categoryInput,
@@ -23,13 +25,24 @@ import {
   type Bootstrap,
   type Budget,
   type Category,
+  type ImportInput,
   type ImportResult,
   type Member,
   type Recurring,
   type Rule,
   type Transaction,
 } from '../src/domain/model';
+import { reconcile } from '../src/domain/reconcile';
 import { matchRule } from '../src/domain/rules';
+import {
+  automationState,
+  disconnect,
+  finishConnection,
+  startConnection,
+  syncBanks,
+  updateQuotes,
+} from './automation';
+import { BankError } from './enable-banking';
 import type { Env } from './env';
 
 z.config(z.locales.it());
@@ -37,7 +50,10 @@ z.config(z.locales.it());
 type ApiEnv = { Bindings: Env; Variables: { email: string; me: Member } };
 type C = Context<ApiEnv>;
 
-const fail = (status: 400 | 403 | 404 | 409 | 415, message: string): never => {
+const fail = (
+  status: 400 | 403 | 404 | 409 | 415 | 502,
+  message: string,
+): never => {
   throw new HTTPException(status, { message });
 };
 const missing = (): never =>
@@ -73,7 +89,7 @@ const flags = <T extends object, K extends keyof T>(
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
   created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
-  import_key IS NOT NULL AS imported`;
+  (import_key IS NOT NULL OR bank_ref IS NOT NULL) AS imported`;
 
 async function transaction(db: D1Database, id: string): Promise<Transaction> {
   const row = await db
@@ -137,7 +153,8 @@ api.get('/bootstrap', async (c) => {
   ] = (await db.batch([
     db.prepare('SELECT id, email, name FROM members ORDER BY name'),
     db.prepare(`SELECT a.id, a.name, a.kind, a.bank, a.owner_id AS ownerId,
-        a.opening_balance AS openingBalance, a.archived,
+        a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
+        a.quoted_at AS quotedAt,
         a.opening_balance + ifnull(sum(t.amount), 0) AS balance,
         count(t.id) AS count
       FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
@@ -177,6 +194,7 @@ api.get('/bootstrap', async (c) => {
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
+    automation: await automationState(c.env),
   } satisfies Bootstrap);
 });
 
@@ -197,8 +215,8 @@ api.post('/accounts', async (c) => {
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO accounts
-      (id, name, kind, bank, owner_id, opening_balance, archived)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      (id, name, kind, bank, owner_id, opening_balance, archived, isin, nominal)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -208,6 +226,8 @@ api.post('/accounts', async (c) => {
       value.ownerId,
       value.openingBalance,
       Number(value.archived),
+      value.isin,
+      value.nominal,
     )
     .run();
   return c.json({ id }, 201);
@@ -217,7 +237,7 @@ api.put('/accounts/:id', async (c) => {
   await run(
     c.env.DB.prepare(
       `UPDATE accounts SET name = ?, kind = ?, bank = ?, owner_id = ?,
-        opening_balance = ?, archived = ? WHERE id = ?`,
+        opening_balance = ?, archived = ?, isin = ?, nominal = ? WHERE id = ?`,
     ).bind(
       value.name,
       value.kind,
@@ -225,6 +245,8 @@ api.put('/accounts/:id', async (c) => {
       value.ownerId,
       value.openingBalance,
       Number(value.archived),
+      value.isin,
+      value.nominal,
       c.req.param('id'),
     ),
   );
@@ -402,7 +424,8 @@ const deletion = (db: D1Database, ids: string) => {
     db
       .prepare(
         `UPDATE transactions SET transfer_id = NULL, updated_at = datetime('now')
-          WHERE import_key IS NOT NULL AND transfer_id IN (${linked})
+          WHERE (import_key IS NOT NULL OR bank_ref IS NOT NULL)
+            AND transfer_id IN (${linked})
             AND id NOT IN (SELECT value FROM json_each(?1))`,
       )
       .bind(ids),
@@ -682,14 +705,95 @@ api.put('/budgets', async (c) => {
 // Un parametro D1 arriva a 2 MB: 500 righe stanno sempre sotto.
 const IMPORT_CHUNK = 500;
 
+/**
+ * Le righe di un estratto già arrivate con l'open banking hanno un'altra
+ * descrizione: si riconoscono da importo e data, prendono la chiave
+ * dell'estratto e non vengono inserite una seconda volta.
+ */
+async function claimSynced<
+  T extends Pick<
+    ImportInput['rows'][number],
+    'accountId' | 'date' | 'amount' | 'description' | 'notes'
+  > & { importKey: string },
+>(db: D1Database, rows: T[]): Promise<T[]> {
+  const accounts = JSON.stringify([
+    ...new Set(rows.map((row) => row.accountId)),
+  ]);
+  const [synced, keys] = (await db.batch([
+    db
+      .prepare(
+        `SELECT id, account_id AS accountId, date, amount,
+            description || ' ' || notes AS text FROM transactions
+          WHERE bank_ref IS NOT NULL AND import_key IS NULL
+            AND account_id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(accounts),
+    db
+      .prepare(
+        `SELECT account_id AS accountId, import_key AS importKey
+          FROM transactions WHERE import_key IS NOT NULL
+            AND account_id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(accounts),
+  ])) as unknown as [
+    D1Result<{
+      id: string;
+      accountId: string;
+      date: string;
+      amount: number;
+      text: string;
+    }>,
+    D1Result<{ accountId: string; importKey: string }>,
+  ];
+  if (!synced.results.length) return rows;
+  const present = new Set(
+    keys.results.map((item) => `${item.accountId}\n${item.importKey}`),
+  );
+  const claims: { id: string; key: string }[] = [];
+  const claimed = new Set<T>();
+  for (const accountId of new Set(synced.results.map((r) => r.accountId))) {
+    const candidates = synced.results.filter((r) => r.accountId === accountId);
+    const incoming = rows.filter(
+      (row) =>
+        row.accountId === accountId &&
+        !present.has(`${accountId}\n${row.importKey}`),
+    );
+    reconcile(
+      incoming.map((row) => ({
+        ...row,
+        text: `${row.description} ${row.notes}`,
+      })),
+      candidates,
+    ).forEach((match, index) => {
+      if (match === undefined) return;
+      const row = incoming[index]!;
+      claimed.add(row);
+      claims.push({ id: candidates[match]!.id, key: row.importKey });
+    });
+  }
+  if (claims.length)
+    await db
+      .prepare(
+        `UPDATE transactions SET import_key = (
+            SELECT value ->> 'key' FROM json_each(?1)
+            WHERE value ->> 'id' = transactions.id)
+          WHERE import_key IS NULL
+            AND id IN (SELECT value ->> 'id' FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify(claims))
+      .run();
+  return rows.filter((row) => !claimed.has(row));
+}
+
 api.post('/imports', async (c) => {
   const value = await input(c, importInput);
   const db = c.env.DB;
   const me = c.get('me').id;
-  const rows = withImportKeys(value.rows).map((row) => ({
+  const keyed = withImportKeys(value.rows).map((row) => ({
     ...row,
     id: row.id ?? crypto.randomUUID(),
   }));
+  const rows = await claimSynced(db, keyed);
   const chunks = Array.from(
     { length: Math.ceil(rows.length / IMPORT_CHUNK) },
     (_, index) =>
@@ -749,6 +853,75 @@ api.post('/imports', async (c) => {
       .run();
   return c.json({
     added,
-    present: rows.length - added,
+    present: keyed.length - added,
   } satisfies ImportResult);
+});
+
+/** Gli errori della banca sono già scritti per chi usa Cash. */
+const withBank = async <T>(action: () => Promise<T>): Promise<T> => {
+  try {
+    return await action();
+  } catch (cause) {
+    if (cause instanceof BankError) return fail(502, cause.message);
+    throw cause;
+  }
+};
+
+api.post('/bank/connect', async (c) => {
+  const { accountId } = await input(c, bankConnectInput);
+  const account = await c.env.DB.prepare(
+    'SELECT id, bank FROM accounts WHERE id = ?',
+  )
+    .bind(accountId)
+    .first<{ id: string; bank: string | null }>();
+  if (!account) return missing();
+  const { bank } = account;
+  if (!bank)
+    return fail(409, 'Scegli prima la banca nelle impostazioni del conto.');
+  const url = await withBank(() =>
+    startConnection(c.env, new URL(c.req.url).origin, c.get('me'), {
+      id: account.id,
+      bank,
+    }),
+  );
+  return c.json({ url });
+});
+
+/** La banca riporta qui il browser, già autenticato da Access. */
+api.get('/bank/callback', async (c) => {
+  const back = (error?: string) =>
+    c.redirect(
+      `/conti?${new URLSearchParams(error ? { errore: error } : { banca: 'collegata' })}`,
+    );
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+  if (!code || !state) return back('Autorizzazione annullata.');
+  try {
+    await finishConnection(c.env, c.get('me'), state, code);
+    await syncBanks(c.env);
+  } catch (cause) {
+    if (cause instanceof BankError) return back(cause.message);
+    throw cause;
+  }
+  return back();
+});
+
+api.post('/bank/sync', async (c) => {
+  await c.req.json().catch(() => undefined);
+  await updateQuotes(c.env.DB);
+  return c.json(await syncBanks(c.env));
+});
+api.put('/bank/accounts/:id', async (c) => {
+  const { accountId } = await input(c, bankAccountInput);
+  // Un conto nuovo riparte dai propri movimenti.
+  await run(
+    c.env.DB.prepare(
+      'UPDATE bank_accounts SET account_id = ?, synced_to = NULL WHERE id = ?',
+    ).bind(accountId, c.req.param('id')),
+  );
+  return c.body(null, 204);
+});
+api.delete('/bank/connections/:bank', async (c) => {
+  if (!(await disconnect(c.env, c.req.param('bank')))) missing();
+  return c.body(null, 204);
 });

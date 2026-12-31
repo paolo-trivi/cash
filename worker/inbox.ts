@@ -1,0 +1,75 @@
+import PostalMime from 'postal-mime';
+import { parsePaypalReceipt } from '../src/domain/paypal';
+import { matchReceipts } from './automation';
+import type { Env } from './env';
+
+const MAX_SIZE = 2_000_000;
+const GMAIL = 'forwarding-noreply@google.com';
+const CONFIRMATION =
+  /https:\/\/mail(?:-settings)?\.google\.com\/mail\/[^\s"'<>]+/;
+
+/**
+ * Riceve le ricevute PayPal inoltrate dalla casella personale. Accetta solo
+ * l'indirizzo riservato e i messaggi il cui mittente è autenticato (DMARC): la
+ * prima intestazione Authentication-Results è quella scritta da Cloudflare.
+ */
+export async function receive(
+  message: Pick<
+    ForwardableEmailMessage,
+    'to' | 'raw' | 'rawSize' | 'setReject'
+  >,
+  env: Env,
+): Promise<void> {
+  const inbox = env.PAYPAL_INBOX?.trim().toLowerCase();
+  if (!inbox || message.to.toLowerCase() !== inbox)
+    return message.setReject('Destinatario sconosciuto');
+  if (message.rawSize > MAX_SIZE)
+    return message.setReject('Messaggio troppo grande');
+
+  const email = await PostalMime.parse(message.raw);
+  const results = email.headers.find(
+    (header) => header.key === 'authentication-results',
+  )?.value;
+  const authentic =
+    /^\s*mx\.cloudflare\.net\s*;/i.test(results ?? '') &&
+    /;\s*dmarc=pass\b/i.test(results ?? '');
+  const from = email.from?.address?.toLowerCase() ?? '';
+  if (!authentic) return message.setReject('Mittente non autenticato');
+
+  const body = email.html ?? email.text ?? '';
+  if (from === GMAIL) {
+    const link = CONFIRMATION.exec(email.text ?? body)?.[0];
+    if (link)
+      await env.DB.prepare(
+        `INSERT INTO settings (key, value) VALUES ('forwarding_confirmation', ?)
+          ON CONFLICT DO UPDATE SET value = excluded.value`,
+      )
+        .bind(link.replace(/&amp;/g, '&'))
+        .run();
+    return;
+  }
+  if (!/@(?:[a-z0-9-]+\.)*paypal\.(?:it|com)$/.test(from)) return;
+
+  // L'inoltro funziona: la conferma non serve più.
+  const statements = [
+    env.DB.prepare(
+      "DELETE FROM settings WHERE key = 'forwarding_confirmation'",
+    ),
+  ];
+  const receipt = parsePaypalReceipt(body);
+  if (receipt)
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO paypal_receipts (id, date, merchant, amount, notes)
+          VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      ).bind(
+        receipt.id,
+        receipt.date,
+        receipt.merchant,
+        receipt.amount,
+        receipt.notes,
+      ),
+    );
+  await env.DB.batch(statements);
+  if (receipt) await matchReceipts(env.DB);
+}

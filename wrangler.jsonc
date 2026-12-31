@@ -5,6 +5,8 @@
   "compatibility_date": "2026-12-01",
   // Un solo indirizzo pubblico, quello protetto da Cloudflare Access.
   "routes": [{ "pattern": "cash.trivisonno.dev", "custom_domain": true }],
+  // Le variabili impostate nel pannello non si perdono a ogni pubblicazione.
+  "keep_vars": true,
   "workers_dev": false,
   "preview_urls": false,
   "assets": {
@@ -23,6 +25,9 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Ogni mattina: movimenti delle banche e quotazioni.
+  "triggers": { "crons": ["15 5 * * *"] },
   "observability": { "enabled": true },
-  // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`.
+  // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`,
+  // come EB_APP_ID, EB_PRIVATE_KEY e PAYPAL_INBOX per gli aggiornamenti automatici.
 }
