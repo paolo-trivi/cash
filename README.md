@@ -70,12 +70,12 @@ Ogni richiesta, file statici compresi, passa da `worker/access.ts`: il token `Cf
 
 ## Importare ed esportare
 
-| Origine         | File                                                               |
-| --------------- | ------------------------------------------------------------------ |
-| Fineco          | Excel dei movimenti; si importano solo quelli contabilizzati       |
-| Intesa Sanpaolo | Excel «Lista Operazione», un conto alla volta; solo contabilizzati |
-| Revolut         | CSV in italiano; solo operazioni completate in euro                |
-| Cash            | CSV esportato dall'app                                             |
+| Origine         | File                                                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fineco          | Excel dei movimenti; si importano solo quelli contabilizzati                                                                                     |
+| Intesa Sanpaolo | Excel «Lista Operazione», un conto alla volta; solo contabilizzati, senza le spese della carta di credito, già comprese nel suo addebito mensile |
+| Revolut         | CSV in italiano; solo operazioni completate in euro                                                                                              |
+| Cash            | CSV esportato dall'app                                                                                                                           |
 
 Reimportare un periodo già presente non crea doppioni. I file si leggono nel browser: al Worker arrivano solo i movimenti.
 

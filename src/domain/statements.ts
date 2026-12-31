@@ -184,7 +184,18 @@ function intesa(rows: Cell[][]): Statement {
     }
     return undefined;
   };
-  const statement = collect(
+  // Le spese della carta di credito non ancora addebitate non hanno un conto:
+  // sul conto arriveranno insieme, con l'addebito mensile della carta.
+  const accounts = new Set(
+    body
+      .map(({ get }) => text(get('Conto o carta')))
+      .filter((name) => name.length > 1),
+  );
+  if (accounts.size > 1)
+    throw new Error(
+      'Il file contiene più conti: esporta la lista operazioni di un conto alla volta.',
+    );
+  return collect(
     {
       bank: 'Intesa Sanpaolo',
       rows: [],
@@ -201,6 +212,8 @@ function intesa(rows: Cell[][]): Statement {
       if (text(get('Contabilizzazione')).toUpperCase() !== 'SI')
         return 'Non contabilizzato';
       if (text(get('Valuta')) !== 'EUR') return 'Valuta diversa da EUR';
+      if (accounts.size && text(get('Conto o carta')).length <= 1)
+        return 'Carta di credito non ancora addebitata';
       return {
         date: required(cellDate(get('Data')), 'Data'),
         description: text(get('Operazione')) || text(get('Dettagli')),
@@ -209,16 +222,6 @@ function intesa(rows: Cell[][]): Statement {
       };
     },
   );
-  const accounts = new Set(
-    body
-      .map(({ get }) => text(get('Conto o carta')))
-      .filter((name) => name.length > 1),
-  );
-  if (accounts.size > 1)
-    throw new Error(
-      'Il file contiene più conti: esporta la lista operazioni di un conto alla volta.',
-    );
-  return statement;
 }
 
 function revolut(rows: string[][], fileName: string): Statement {

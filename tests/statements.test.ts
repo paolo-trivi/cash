@@ -149,7 +149,7 @@ describe('Intesa Sanpaolo', () => {
           46092,
           'Stipendio Demo',
           'BONIFICO DEMO',
-          '',
+          'Conto 1',
           'SI',
           'Altro',
           'EUR',
@@ -165,6 +165,17 @@ describe('Intesa Sanpaolo', () => {
           'EUR',
           -5,
         ],
+        // Spesa della carta di credito: la conterà l'addebito mensile.
+        [
+          day('2026-03-13'),
+          'Carta Demo',
+          'CARTA',
+          '',
+          'SI',
+          'Altro',
+          'EUR',
+          -7,
+        ],
         ['-', '-', '-', '-', '-', '-', '-', '-'],
         [],
       ]),
@@ -172,7 +183,10 @@ describe('Intesa Sanpaolo', () => {
     expect(statement).toMatchObject({
       bank: 'Intesa Sanpaolo',
       period: { from: '2026-03-01', to: '2026-03-31' },
-      skipped: { 'Non contabilizzato': 1 },
+      skipped: {
+        'Non contabilizzato': 1,
+        'Carta di credito non ancora addebitata': 1,
+      },
       rows: [
         {
           date: '2026-03-10',
