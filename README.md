@@ -22,7 +22,7 @@ npx wrangler login
 npx wrangler d1 create cash
 ```
 
-Copia il `database_id` restituito in `wrangler.jsonc`, al posto degli zeri, poi applica le migrazioni:
+Copia il `database_id` restituito in `wrangler.jsonc` (al posto di quello di produzione già presente), poi applica le migrazioni:
 
 ```sh
 npm run db:migrate:remote
