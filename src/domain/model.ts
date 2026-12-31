@@ -38,6 +38,15 @@ export const accountInput = z.strictObject({
   ownerId: id.nullable(),
   openingBalance: cents,
   archived: z.boolean(),
+  /** Titolo quotato: il saldo segue il prezzo in percentuale del nominale. */
+  isin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}[A-Z\d]{9}\d$/, 'Codice ISIN non valido.')
+    .nullable()
+    .default(null),
+  nominal: positive.nullable().default(null),
 });
 
 export const categoryInput = z.strictObject({
@@ -147,6 +156,9 @@ export const importInput = z.strictObject({
     .nullable(),
 });
 
+export const bankConnectInput = z.strictObject({ accountId: id });
+export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
+
 export type AccountInput = z.infer<typeof accountInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;
 export type RuleInput = z.infer<typeof ruleInput>;
@@ -168,6 +180,8 @@ export interface Account extends AccountInput {
   /** Saldo iniziale più tutti i movimenti. */
   balance: number;
   count: number;
+  /** Quando è stata letta l'ultima quotazione. */
+  quotedAt: string | null;
 }
 export interface Category extends CategoryInput {
   id: string;
@@ -196,6 +210,35 @@ export interface AccountImport {
   createdAt: string;
 }
 
+export interface BankConnection {
+  bank: string;
+  validUntil: string;
+  lastSyncAt: string | null;
+  lastError: string | null;
+}
+/** Un conto visto dalla banca, collegato o no a un conto di Cash. */
+export interface BankAccount {
+  id: string;
+  bank: string;
+  name: string;
+  kind: string;
+  accountId: string | null;
+  available: boolean;
+  balance: number | null;
+  balanceDate: string | null;
+}
+export interface Automation {
+  /** Le chiavi di Enable Banking sono state impostate. */
+  bankReady: boolean;
+  connections: BankConnection[];
+  bankAccounts: BankAccount[];
+  /** Indirizzo a cui inoltrare le ricevute PayPal. */
+  receiptsAddress: string | null;
+  /** Conferma chiesta da Gmail prima di attivare l'inoltro. */
+  forwardingConfirmation: string | null;
+  lastReceiptAt: string | null;
+}
+
 /** Tutto tranne i movimenti, che si leggono per periodo. */
 export interface Bootstrap {
   me: Member;
@@ -207,6 +250,7 @@ export interface Bootstrap {
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];
+  automation: Automation;
 }
 export interface ImportResult {
   added: number;

@@ -23,6 +23,9 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Ogni mattina: movimenti delle banche e quotazioni.
+  "triggers": { "crons": ["15 5 * * *"] },
   "observability": { "enabled": true },
-  // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`.
+  // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`,
+  // come EB_APP_ID, EB_PRIVATE_KEY e PAYPAL_INBOX per gli aggiornamenti automatici.
 }

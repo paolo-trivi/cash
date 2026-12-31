@@ -16,6 +16,7 @@ import {
   totals,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { AutomationAlert } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
 import { ImportDialog } from '@/components/ImportDialog';
@@ -102,6 +103,7 @@ export function Dashboard() {
           Importa
         </Button>
       </PageHeader>
+      <AutomationAlert />
       <StatGroup label="Riepilogo">
         <StatCard
           title="Saldo di oggi"

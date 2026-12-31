@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import dev from '../worker/dev';
 import type { Env } from '../worker/env';
-import app from '../worker/index';
+import { verifiedEmail } from '../worker/access';
+import { createApp } from '../worker/app';
 import { AUD, ORIGIN, signer, testEnv } from './helpers';
 
+const app = createApp(verifiedEmail);
 const TEAM = 'famiglia-prova.cloudflareaccess.com';
 const ISSUER = `https://${TEAM}`;
 let env: Env;
