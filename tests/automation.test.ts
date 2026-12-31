@@ -580,7 +580,7 @@ describe('sincronizzazione', () => {
     const mail = (
       from: string,
       html: string,
-      auth = 'mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass',
+      auth = `mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass header.from=${from.split('@')[1]} policy.dmarc=reject`,
     ) =>
       [
         `Authentication-Results: ${auth}`,
@@ -663,6 +663,20 @@ describe('sincronizzazione', () => {
             'assistenza@paypal.it',
             body,
             'mx.cloudflare.net; spf=pass; dmarc=fail',
+          ),
+        ),
+      ).toBe(true);
+      for (const auth of [
+        'mx.cloudflare.net; dmarc=pass header.from=male.example',
+        'mx.cloudflare.net; spf=pass smtp.mailfrom="; dmarc=pass"; dmarc=fail',
+        'mx.male.example; dmarc=pass header.from=paypal.it',
+      ])
+        expect(await send(mail('assistenza@paypal.it', body, auth))).toBe(true);
+      expect(
+        await send(
+          mail('assistenza@paypal.it', body).replace(
+            'Subject:',
+            'From: Demo <demo@male.example>\r\nSubject:',
           ),
         ),
       ).toBe(true);
