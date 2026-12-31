@@ -1,727 +1,207 @@
-export const CURRENT_SCHEMA_VERSION = 18;
+import { z } from 'zod';
+import { FREQUENCIES, isIsoDate } from './dates';
+import { MAX_CENTS } from './money';
 
-export interface EntityMeta {
-  id: string;
-  createdAt: string;
-  updatedAt: string;
-}
-export type DecimalString = string;
+export const ACCOUNT_KINDS = ['bank', 'card', 'cash', 'savings'] as const;
+export const BANKS = ['Fineco', 'Intesa Sanpaolo', 'Revolut'] as const;
+export type Bank = (typeof BANKS)[number];
+export const MAX_IMPORT_ROWS = 5000;
 
-export type CashErrorCode =
-  | 'VALIDATION'
-  | 'MISSING_DATA'
-  | 'SOURCE_UNAVAILABLE'
-  | 'SOURCE_INVALID'
-  | 'CONFLICT'
-  | 'SCHEMA_NEWER'
-  | 'MIGRATION_REQUIRED'
-  | 'CANCELLED'
-  | 'EXPORT_UNCERTAIN'
-  | 'CREDENTIALS'
-  | 'AUTHENTICATION'
-  | 'RATE_LIMIT'
-  | 'FILE_NOT_FOUND'
-  | 'IO'
-  // Database lifecycle.
-  | 'DB_BUSY'
-  | 'DB_CORRUPT'
-  | 'SCHEMA_UNSUPPORTED'
-  | 'MIGRATION_FAILED'
-  | 'BACKUP_FAILED'
-  | 'BACKUP_UNAVAILABLE'
-  | 'RESTORE_FAILED'
-  | 'DISK_FULL'
-  | 'PERMISSION_DENIED'
-  | 'ROLLBACK_FAILED';
+const id = z.string().min(1).max(64);
+const date = z.string().refine(isIsoDate, 'Data non valida.');
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mese non valido.');
+const name = z.string().trim().min(1, 'Il nome è obbligatorio.').max(80);
+const description = z
+  .string()
+  .trim()
+  .min(1, 'La descrizione è obbligatoria.')
+  .max(500);
+const notes = z.string().trim().max(1000);
+const cents = z.int().min(-MAX_CENTS).max(MAX_CENTS);
+const signed = cents.refine((value) => value !== 0, 'Inserisci un importo.');
+const positive = z.int().min(1, 'Inserisci un importo.').max(MAX_CENTS);
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
-export interface CashError {
-  code: CashErrorCode;
-  message: string;
-  field?: string;
-  source?:
-    | 'backup'
-    | 'archive'
-    | 'MIMIT'
-    | 'FattureInCloud'
-    | 'OpenRouteService'
-    | 'credentials';
-  action?: string;
-  details?: string[];
-}
+export const memberInput = z.strictObject({ name });
 
-export type Result<T> =
-  { ok: true; value: T } | { ok: false; error: CashError };
-export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-export const err = <T = never>(error: CashError): Result<T> => ({
-  ok: false,
-  error,
+export const accountInput = z.strictObject({
+  name,
+  kind: z.enum(ACCOUNT_KINDS),
+  bank: z.enum(BANKS).nullable(),
+  ownerId: id.nullable(),
+  openingBalance: cents,
+  archived: z.boolean(),
 });
 
-export interface RecurringHoliday {
-  kind: 'recurring';
-  name: string;
-  month: number;
-  day: number;
-}
-export interface SpecificHoliday {
-  kind: 'specific';
-  name: string;
-  date: string;
-}
-export type LocalHoliday = RecurringHoliday | SpecificHoliday;
+export const categoryInput = z.strictObject({
+  name,
+  parentId: id.nullable(),
+  icon: z.string().max(40).nullable(),
+  excluded: z.boolean(),
+});
 
-export interface FiscalParameters {
-  atecoCode: string;
-  profitabilityCoefficient: DecimalString;
-  contributionRate: DecimalString;
-  contributionCeiling: DecimalString;
-  activityPhase: 'reduced_eligible' | 'ordinary';
-  reducedEligibilityConfirmed: boolean;
-  ordinaryApplicabilityConfirmed: boolean;
-  reducedSubstituteTaxRate: DecimalString;
-  ordinarySubstituteTaxRate: DecimalString;
-  ordinaryThreshold: DecimalString;
-  cessationThreshold: DecimalString;
-}
+export const ruleInput = z.strictObject({
+  matchText: z.string().trim().min(2, 'Scrivi almeno due caratteri.').max(200),
+  categoryId: id,
+});
 
-export interface CapacityParameters {
-  hoursPerDay: DecimalString;
-  vacationDays: number;
-  unplannedDays: number;
-  clientTimePercentage: DecimalString;
-  localHolidays: LocalHoliday[];
-}
+export const transactionInput = z.strictObject({
+  date,
+  description,
+  amount: signed,
+  accountId: id,
+  categoryId: id.nullable(),
+  paidBy: id.nullable(),
+  notes,
+  excluded: z.boolean(),
+});
 
-export interface EconomicProfile extends EntityMeta {
-  year: number;
-  revision: number;
-  confirmed: boolean;
-  /** What the professional wants to take home each month, after work costs,
-   * contributions and tax: the revenue target follows from it. */
-  desiredMonthlyNet: DecimalString;
-  fiscal: FiscalParameters;
-  capacity: CapacityParameters;
-}
+const ids = z.array(id).min(1).max(5000);
+export const bulkInput = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('category'),
+    ids,
+    categoryId: id.nullable(),
+  }),
+  z.strictObject({ action: z.literal('paidBy'), ids, paidBy: id.nullable() }),
+  z.strictObject({
+    action: z.literal('excluded'),
+    ids,
+    excluded: z.boolean(),
+  }),
+  z.strictObject({ action: z.literal('delete'), ids }),
+]);
 
-export type Fuel = 'Benzina' | 'Gasolio' | 'GPL' | 'Metano';
-export type MimitMode = 'SELF' | 'SERVITO';
-export interface Vehicle extends EntityMeta {
-  name: string;
-  fuel: Fuel;
-  consumption: DecimalString;
-  consumptionUnit: 'km/l' | 'kg/100km';
-  annualKm: DecimalString;
-  annualInsurance: DecimalString;
-  annualTax: DecimalString;
-  annualMaintenance: DecimalString;
-  /** Its principal expense category, named after it: what it really costs,
-   * apart from the estimates above that make the cost per km. */
-  categoryId?: string;
-}
+export const transferInput = z
+  .strictObject({
+    date,
+    description,
+    amount: positive,
+    fromAccountId: id,
+    toAccountId: id,
+    notes,
+  })
+  .refine((value) => value.fromAccountId !== value.toAccountId, {
+    message: 'Scegli due conti diversi.',
+    path: ['toAccountId'],
+  });
+export const transferLinkInput = z.strictObject({ firstId: id, secondId: id });
+export const transferFromInput = z.strictObject({
+  transactionId: id,
+  accountId: id,
+});
 
-export interface FicClientRef {
-  source: 'fatture_in_cloud';
-  companyId: string;
-  clientId: string;
-  displayName: string;
-}
-export interface FicClientSnapshot extends FicClientRef {
-  vatNumber?: string;
-}
-export interface FicClientDetailField {
-  key: string;
-  value: string;
-}
-export interface FicClientDetails extends FicClientSnapshot {
-  fields: FicClientDetailField[];
-}
-export type ClientSnapshot = FicClientSnapshot;
-export interface Coordinates {
-  longitude: DecimalString;
-  latitude: DecimalString;
-}
-export interface ResolvedLocation {
-  coordinates: Coordinates;
-  inputKind: 'address' | 'coordinates';
-  inputValue: string;
-}
-export interface Site extends EntityMeta {
-  name: string;
-  address?: string;
-  client?: FicClientRef;
-  location?: ResolvedLocation;
-}
-export interface SiteSnapshot {
-  sourceId: string;
-  name: string;
-  address?: string;
-  coordinates?: Coordinates;
-}
+export const recurringInput = z.strictObject({
+  description,
+  amount: signed,
+  accountId: id,
+  categoryId: id.nullable(),
+  paidBy: id.nullable(),
+  frequency: z.enum(FREQUENCIES),
+  nextDate: date,
+  active: z.boolean(),
+  notes,
+});
+/** `dueDate` è la scadenza che l'utente vedeva: evita doppie conferme. */
+export const recurringConfirmInput = z.strictObject({
+  dueDate: date,
+  date,
+  amount: signed,
+});
+export const recurringSkipInput = z.strictObject({ dueDate: date });
 
-export interface GeocodingResult {
+export const budgetInput = z.strictObject({
+  categoryId: id,
+  month,
+  amount: z.int().min(0).max(MAX_CENTS),
+});
+
+const importRow = z.strictObject({
+  /** Presente solo nei CSV esportati da Cash. */
+  id: z.uuid().optional(),
+  accountId: id,
+  date,
+  time: time.optional(),
+  description,
+  amount: signed,
+  categoryId: id.nullable(),
+  paidBy: id.nullable(),
+  notes,
+  excluded: z.boolean(),
+  transferId: z.uuid().nullable(),
+});
+export const importInput = z.strictObject({
+  fileName: z.string().max(255),
+  rows: z.array(importRow).min(1).max(MAX_IMPORT_ROWS),
+  /** Periodo coperto dall'estratto, quando il file riguarda un solo conto. */
+  coverage: z
+    .strictObject({ accountId: id, from: date, to: date })
+    .refine((value) => value.from <= value.to, 'Periodo non valido.')
+    .nullable(),
+});
+
+export type AccountInput = z.infer<typeof accountInput>;
+export type CategoryInput = z.infer<typeof categoryInput>;
+export type RuleInput = z.infer<typeof ruleInput>;
+export type TransactionInput = z.infer<typeof transactionInput>;
+export type BulkInput = z.infer<typeof bulkInput>;
+export type TransferInput = z.infer<typeof transferInput>;
+export type RecurringInput = z.infer<typeof recurringInput>;
+export type BudgetInput = z.infer<typeof budgetInput>;
+export type ImportRow = z.infer<typeof importRow>;
+export type ImportInput = z.infer<typeof importInput>;
+
+export interface Member {
   id: string;
-  label: string;
-  coordinates: Coordinates;
-}
-export interface RouteResult {
-  distanceMeters: DecimalString;
-  durationSeconds: DecimalString;
-}
-
-export interface FuelEvidence {
-  fuel: Fuel;
-  mode: MimitMode;
-  territory: string;
-  network: 'NON_AUTOSTRADALE';
-  price: DecimalString;
-  priceUnit: 'EUR/l' | 'EUR/kg';
-  referenceDate: string;
-  acquiredAt: string;
-}
-
-export interface BaseSubItem extends EntityMeta {
-  description: string;
-  /** The template step (in the row's own `instance`) that generated this sub. */
-  origin?: { stepId: string };
-  manuallyModified?: boolean;
-}
-export interface TimeSubItem extends BaseSubItem {
-  kind: 'time';
-  minutes?: number;
-}
-export interface ExpenseSubItem extends BaseSubItem {
-  kind: 'expense';
-  amount?: DecimalString;
-}
-export interface TravelSubItem extends BaseSubItem {
-  kind: 'travel';
-  departure?: SiteSnapshot;
-  destination?: SiteSnapshot;
-  vehicleId?: string;
-  vehicleName?: string;
-  roundTrip: boolean;
-  occurrences: number;
-  distanceKmPerOccurrence?: DecimalString;
-  travelMinutesPerOccurrence?: number;
-  distanceSource?: 'route' | 'manual';
-  durationSource?: 'route' | 'manual';
-  totalMinutes?: number;
-  totalDistanceKm?: DecimalString;
-  vehicleCostPerKm?: DecimalString;
-  totalCost?: DecimalString;
-  fuelEvidence?: FuelEvidence;
-}
-export type QuoteSubItem = TimeSubItem | ExpenseSubItem | TravelSubItem;
-
-export type ReusableSubItem =
-  | (EntityMeta & { kind: 'time'; description: string; minutes: number })
-  | (EntityMeta & {
-      kind: 'expense';
-      description: string;
-      amount: DecimalString;
-    })
-  | (EntityMeta & {
-      kind: 'travel';
-      description: string;
-      roundTrip: boolean;
-      occurrences: number;
-      distanceKmPerOccurrence?: DecimalString;
-      travelMinutesPerOccurrence?: number;
-    });
-
-export type SubItemDefinition =
-  | { kind: 'time'; description: string; minutes: number }
-  | { kind: 'expense'; description: string; amount: DecimalString }
-  | {
-      kind: 'travel';
-      description: string;
-      roundTrip: boolean;
-      occurrences: number;
-      distanceKmPerOccurrence?: DecimalString;
-      travelMinutesPerOccurrence?: number;
-    };
-
-/** A fixed value, or a template parameter answered when the template is used. */
-export type ValueSource<T> = { value: T } | { parameterId: string };
-/** Travel endpoint; absent on a step = the quote's shared travel context. */
-export type SiteRef =
-  | { kind: 'default_departure' }
-  | { kind: 'quote_main_site' }
-  | { kind: 'site'; siteId: string }
-  | { kind: 'reference'; referenceId: string };
-export type VehicleRef =
-  | { kind: 'default' }
-  | { kind: 'vehicle'; vehicleId: string }
-  | { kind: 'reference'; referenceId: string };
-
-export interface TimeStep extends EntityMeta {
-  kind: 'time';
-  description: string;
-  minutes: ValueSource<number>;
-}
-export interface ExpenseStep extends EntityMeta {
-  kind: 'expense';
-  description: string;
-  amount: ValueSource<DecimalString>;
-}
-export interface TravelStep extends EntityMeta {
-  kind: 'travel';
-  description: string;
-  roundTrip: boolean;
-  occurrences: number;
-  distanceKmPerOccurrence?: DecimalString;
-  travelMinutesPerOccurrence?: number;
-  departure?: SiteRef;
-  destination?: SiteRef;
-  vehicle?: VehicleRef;
-}
-export type LeafStep = TimeStep | ExpenseStep | TravelStep;
-export interface GroupStep extends EntityMeta {
-  kind: 'group';
+  email: string;
   name: string;
-  steps: TemplateStep[];
 }
-export interface ChoiceOption extends EntityMeta {
-  name: string;
-  steps: TemplateStep[];
-}
-export interface ChoiceStep extends EntityMeta {
-  kind: 'choice';
-  name: string;
-  mode: 'single' | 'multiple';
-  /** Single: an option must be chosen. Multiple: at least one. */
-  required: boolean;
-  defaultOptionIds: string[];
-  options: ChoiceOption[];
-}
-export interface OptionalStep extends EntityMeta {
-  kind: 'optional';
-  name: string;
-  defaultIncluded: boolean;
-  steps: TemplateStep[];
-}
-export type ConditionRule =
-  | { kind: 'choice'; choiceId: string; optionId: string; selected: boolean }
-  | { kind: 'optional'; optionalId: string; included: boolean };
-export interface ConditionStep extends EntityMeta {
-  kind: 'condition';
-  name: string;
-  match: 'all' | 'any';
-  rules: ConditionRule[];
-  then: TemplateStep[];
-  otherwise: TemplateStep[];
-}
-export type TemplateStep =
-  LeafStep | GroupStep | ChoiceStep | OptionalStep | ConditionStep;
-
-export type TemplateParameter = EntityMeta & {
-  label: string;
-  required: boolean;
-} & (
-    | { type: 'minutes'; defaultValue?: number }
-    | { type: 'amount'; defaultValue?: DecimalString }
-  );
-export type TemplateReference = EntityMeta & { label: string } & (
-    | {
-        kind: 'site';
-        defaultSite?: Exclude<SiteRef, { kind: 'reference' }>;
-      }
-    | {
-        kind: 'vehicle';
-        defaultVehicle?: Exclude<VehicleRef, { kind: 'reference' }>;
-      }
-  );
-
-export interface TemplateItem extends EntityMeta {
-  name: string;
-  steps: TemplateStep[];
-}
-export interface Template extends EntityMeta {
-  name: string;
-  parameters: TemplateParameter[];
-  references: TemplateReference[];
-  items: TemplateItem[];
-}
-
-/** Answers given when inserting or reconfiguring a template; absent keys use the defaults. */
-export interface TemplateAnswers {
-  choices: Record<string, string[]>;
-  optionals: Record<string, boolean>;
-  values: Record<string, number | DecimalString>;
-  /** Reference id → site or vehicle id. */
-  references: Record<string, string>;
-  /** Travel step id → sites or vehicle chosen for that trip only. */
-  travel: Record<string, TravelOverride>;
-}
-/** Wins over the step's own rule and its shared reference. */
-export interface TravelOverride {
-  departureSiteId?: string;
-  destinationSiteId?: string;
-  vehicleId?: string;
-}
-/** The row's own copy of the template it came from: never linked to the catalog. */
-export interface TemplateInstance {
-  /** Shared by the rows inserted together, so answers stay in sync. */
+export interface Account extends AccountInput {
   id: string;
-  parameters: TemplateParameter[];
-  references: TemplateReference[];
-  /** Every voce of the template, so conditions across voci still resolve. */
-  items: TemplateItem[];
-  /** The voci this row materializes. */
-  itemIds: string[];
-  answers: TemplateAnswers;
+  /** Saldo iniziale più tutti i movimenti. */
+  balance: number;
+  count: number;
 }
-export interface Catalog {
-  subItems: ReusableSubItem[];
-  templates: Template[];
-}
-
-export interface ProfileSnapshot {
-  sourceId: string;
-  year: number;
-  revision: number;
-  availableClientMinutes: number;
-  /** Net + fixed work costs per hour, contributions and tax added. */
-  hourlyTarget: DecimalString;
-  /** The desired net per hour. */
-  netHourly: DecimalString;
-  /** The fixed work costs per hour. */
-  fixedCostsHourly: DecimalString;
-  fiscal: FiscalParameters;
-}
-
-export interface QuoteItem extends EntityMeta {
-  name: string;
-  subItems: QuoteSubItem[];
-  instance?: TemplateInstance;
-  chosenPrice?: DecimalString;
-}
-
-export type ExportOutcome = 'pending' | 'success' | 'rejected' | 'uncertain';
-export interface ExportGroup {
-  itemIds: string[];
-  description: string;
-  product?: { id: string; name: string };
-}
-export interface ExportLine {
-  itemIds: string[];
-  product?: { id: string; name: string };
-  description: string;
-  amount: DecimalString;
-  quantity: 1;
-}
-export interface ExportAttempt extends EntityMeta {
-  companyId: string;
-  lines: ExportLine[];
-  payloadHash: string;
-  outcome: ExportOutcome;
-  remoteDocumentId?: string;
-  diagnostic?: string;
-}
-
-export type QuoteLayoutEntry =
-  | { kind: 'item'; itemId: string }
-  | { kind: 'container'; id: string; name: string; itemIds: string[] };
-
-export interface Quote extends EntityMeta {
-  number: number;
-  customTitle?: string;
-  date: string;
-  profileId?: string;
-  profileSnapshot?: ProfileSnapshot;
-  client?: ClientSnapshot;
-  mainSite?: SiteSnapshot;
-  items: QuoteItem[];
-  layout?: QuoteLayoutEntry[];
-  commission?: DecimalString;
-  snapshotRevision: number;
-  snapshotUpdatedAt?: string;
-  exportAttempts: ExportAttempt[];
-}
-
-export interface SharedSettings {
-  fuelTerritory?: string;
-  defaultDepartureSiteId?: string;
-  defaultVehicleId?: string;
-  fic: {
-    enabled: boolean;
-    company?: { id: string; name: string };
-    product?: { id: string; name: string };
-    taxProfile?: FicTaxProfileSnapshot;
-    lastVerification?: {
-      at: string;
-      result: 'success' | 'error';
-      diagnostic?: string;
-    };
-  };
-}
-
-export interface FicTaxProfileSnapshot {
-  acquiredAt: string;
-  hasProfessionalFund?: boolean;
-  companyType?: string;
-  companySubtype?: string;
-  profession?: string;
-  regime?: string;
-  profitCoefficient?: DecimalString;
-  contributionsPercentage?: DecimalString;
-  defaultVat?: { id: string; value?: number; description?: string };
-}
-
-export interface FicFinancialPayment {
-  id?: string;
-  amount: DecimalString;
-  dueDate?: string;
-  paidDate?: string;
-  status: 'paid' | 'not_paid' | 'reversed';
-}
-export interface FicIssuedDocument {
+export interface Category extends CategoryInput {
   id: string;
-  type: 'invoice' | 'credit_note';
-  date: string;
-  number?: string;
-  numeration?: string;
-  description?: string;
-  entityId?: string;
-  entityName?: string;
-  amountGross: DecimalString;
-  stampDuty?: DecimalString;
-  payments: FicFinancialPayment[];
 }
-export interface FicReceivedDocument {
+export interface Rule extends RuleInput {
   id: string;
-  type: 'expense' | 'passive_credit_note';
-  date: string;
-  invoiceNumber?: string;
-  entityId?: string;
-  entityName?: string;
-  description?: string;
-  category?: string;
-  amountGross: DecimalString;
-  payments: FicFinancialPayment[];
 }
-export interface FicPendingReceivedDocument {
+export interface Transaction extends TransactionInput {
   id: string;
-  source: 'agyo' | 'mail' | 'browser';
-  documentType?: string;
-  date?: string;
-  subject?: string;
-  supplierName?: string;
-  amountGross?: DecimalString;
-  category?: string;
+  time: string | null;
+  createdBy: string;
+  transferId: string | null;
+  imported: boolean;
 }
-export interface FicFinancialSnapshot {
-  source: 'fatture_in_cloud';
-  company: { id: string; name: string };
-  acquiredAt: string;
-  issuedDocuments: FicIssuedDocument[];
-  receivedDocuments: FicReceivedDocument[];
-  pendingReceivedDocuments?: FicPendingReceivedDocument[];
+export interface Recurring extends RecurringInput {
+  id: string;
 }
-
-/** One booked bank movement, debit or credit: the single movement register.
- * Manual registrations have no account and no source. */
-export interface BankExpense extends EntityMeta {
-  /** Booking day. */
-  date: string;
-  description: string;
-  /** Signed: negative debit, positive credit; never zero. */
-  amount: DecimalString;
-  categoryIds: string[];
-  excludedFromCalculations?: boolean;
-  accountId?: string;
-  /** HH:MM as written in the bank file (Revolut: already Europe/Rome), never shifted
-   * by the computer's timezone. */
-  time?: string;
-  /** The row as the bank file stated it when imported: the import identity,
-   * never changed by editing the movement. Absent on manual ones and on those imported before v0.1.8. */
-  source?: BankExpenseRow;
-}
-
-export const bankNames = ['Fineco', 'Revolut'] as const;
-export type BankName = (typeof bankNames)[number];
-
-export interface BankAccount extends EntityMeta {
-  name: string;
-  bank: BankName;
-  /** Periods whose complete statement was imported, merged and sorted. */
-  coverage?: DateRange[];
-  /** The last successful import and how many of its rows were not yet booked. */
-  lastImport?: { at: string; pending: number };
-  /** What the bank showed at the end of `date`; later movements are added to it. */
-  balance?: { date: string; amount: DecimalString };
-}
-
-/** Inclusive ISO dates. */
-export interface DateRange {
+/** Vale da `month` in poi, finché un'altra riga della categoria la sostituisce. */
+export type Budget = BudgetInput;
+export interface AccountImport {
+  accountId: string;
   from: string;
   to: string;
-}
-
-export interface BankExpenseCategory extends EntityMeta {
-  name: string;
-  parentId?: string;
-  systemRole?: 'vat_taxes';
-  excludedFromCalculations?: boolean;
-  /** A cost of the activity; subcategories inherit it. */
-  business?: boolean;
-  /** A Lucide icon, named as lucide-react exports it (ShoppingCart). A
-   * vehicle's category shows the car whatever this says. */
-  icon?: string;
-}
-
-export interface BankExpenseRule extends EntityMeta {
-  matchText: string;
-  categoryId: string;
-}
-
-export type BankExpenseRow = Pick<
-  BankExpense,
-  'date' | 'description' | 'amount' | 'time'
->;
-/** A booked row of a bank statement. */
-export type BankStatementRow = BankExpenseRow;
-/** What a native importer read from one bank file. */
-export interface BankStatement {
-  bank: BankName;
   fileName: string;
-  /** Booked rows only, in file order. */
-  rows: BankStatementRow[];
-  /** Fineco: declared in the file; Revolut: proposed from the file name. */
-  period?: DateRange;
-  /** Rows not imported, counted by the state the bank gave them. */
-  skipped: Record<string, number>;
-}
-/** How the last import ended: saved to disk, applied but not saved, or cancelled. */
-export type BankExpenseImportSummary =
-  | { status: 'cancelled'; accountName: string }
-  | {
-      status: 'saved' | 'unsaved';
-      accountName: string;
-      added: number;
-      addedIds: string[];
-      present: number;
-      skipped: Record<string, number>;
-      covered?: DateRange;
-    };
-
-export interface CashDocument {
-  schemaVersion: number;
-  documentId: string;
-  revision: number;
+  added: number;
   createdAt: string;
-  updatedAt: string;
-  settings: SharedSettings;
-  profiles: EconomicProfile[];
-  vehicles: Vehicle[];
-  sites: Site[];
-  catalog: Catalog;
-  quotes: Quote[];
-  nextQuoteNumber: number;
-  financialSnapshot?: FicFinancialSnapshot;
-  fiscalPaymentOverrides?: { year: number; total: DecimalString }[];
-  bankAccounts: BankAccount[];
-  bankExpenseCategories: BankExpenseCategory[];
-  bankExpenses: BankExpense[];
-  bankExpenseRules: BankExpenseRule[];
 }
 
-export const nowIso = (): string => new Date().toISOString();
-export const newId = (): string => globalThis.crypto.randomUUID();
-export const meta = (): EntityMeta => {
-  const time = nowIso();
-  return { id: newId(), createdAt: time, updatedAt: time };
-};
-
-// Call on the edited entity and its aggregate parents, never on source snapshots.
-export function touch<T extends { updatedAt: string }>(entity: T): T {
-  entity.updatedAt = nowIso();
-  return entity;
+/** Tutto tranne i movimenti, che si leggono per periodo. */
+export interface Bootstrap {
+  me: Member;
+  members: Member[];
+  accounts: Account[];
+  categories: Category[];
+  rules: Rule[];
+  recurring: Recurring[];
+  budgets: Budget[];
+  imports: AccountImport[];
+  years: number[];
 }
-
-export const createTaxCategory = (): BankExpenseCategory => ({
-  ...meta(),
-  name: 'Imposte P.IVA',
-  systemRole: 'vat_taxes',
-});
-
-export const modeForFuel = (fuel: Fuel): MimitMode =>
-  fuel === 'Benzina' || fuel === 'Gasolio' ? 'SELF' : 'SERVITO';
-
-export const createEmptyDocument = (now = nowIso()): CashDocument => ({
-  schemaVersion: CURRENT_SCHEMA_VERSION,
-  documentId: newId(),
-  revision: 1,
-  createdAt: now,
-  updatedAt: now,
-  settings: { fic: { enabled: false } },
-  profiles: [],
-  vehicles: [],
-  sites: [],
-  catalog: { subItems: [], templates: [] },
-  quotes: [],
-  nextQuoteNumber: 1,
-  bankAccounts: [],
-  bankExpenseCategories: [createTaxCategory()],
-  bankExpenses: [],
-  bankExpenseRules: [],
-});
-
-export const createFiscalPreset2026 = (): EconomicProfile => ({
-  ...meta(),
-  year: 2026,
-  revision: 1,
-  confirmed: false,
-  desiredMonthlyNet: '0.00',
-  fiscal: {
-    atecoCode: '62.20.10',
-    profitabilityCoefficient: '67',
-    contributionRate: '26.07',
-    contributionCeiling: '122295.00',
-    activityPhase: 'ordinary',
-    reducedEligibilityConfirmed: false,
-    ordinaryApplicabilityConfirmed: false,
-    reducedSubstituteTaxRate: '5',
-    ordinarySubstituteTaxRate: '15',
-    ordinaryThreshold: '85000.00',
-    cessationThreshold: '100000.00',
-  },
-  capacity: {
-    hoursPerDay: '8',
-    vacationDays: 20,
-    unplannedDays: 5,
-    clientTimePercentage: '60',
-    localHolidays: [],
-  },
-});
-
-export const createBlankProfile = (year: number): EconomicProfile => ({
-  ...meta(),
-  year,
-  revision: 1,
-  confirmed: false,
-  desiredMonthlyNet: '0.00',
-  fiscal: {
-    atecoCode: '',
-    profitabilityCoefficient: '0',
-    contributionRate: '0',
-    contributionCeiling: '0.00',
-    activityPhase: 'ordinary',
-    reducedEligibilityConfirmed: false,
-    ordinaryApplicabilityConfirmed: false,
-    reducedSubstituteTaxRate: '0',
-    ordinarySubstituteTaxRate: '0',
-    ordinaryThreshold: '0.00',
-    cessationThreshold: '0.00',
-  },
-  capacity: {
-    hoursPerDay: '0',
-    vacationDays: 0,
-    unplannedDays: 0,
-    clientTimePercentage: '0',
-    localHolidays: [],
-  },
-});
-
-export const createManualProfile = (year: number): EconomicProfile =>
-  year === 2026 ? createFiscalPreset2026() : createBlankProfile(year);
+export interface ImportResult {
+  added: number;
+  present: number;
+}

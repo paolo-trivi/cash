@@ -1,0 +1,306 @@
+import { useState } from 'react';
+import {
+  ArrowLeftRight,
+  Banknote,
+  CreditCard,
+  Landmark,
+  Pencil,
+  PiggyBank,
+  Plus,
+  Trash2,
+  WalletCards,
+} from 'lucide-react';
+import { mergeRanges, rangeGaps } from '@domain/dates';
+import {
+  ACCOUNT_KINDS,
+  BANKS,
+  type Account,
+  type AccountInput,
+  type Bank,
+} from '@domain/model';
+import { parseEuro, plainEuro } from '@domain/money';
+import finecoLogo from '@/assets/banks/fineco.svg';
+import revolutLogo from '@/assets/banks/revolut.svg';
+import { Amount } from '@/components/Amount';
+import {
+  ChoiceField,
+  ConfirmDialog,
+  EmptyState,
+  FormDialog,
+  PageHeader,
+  TextField,
+  useMemberOptions,
+} from '@/components/shared';
+import { CheckField } from '@/components/TransactionDialog';
+import { TransferDialog } from '@/components/TransferDialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { api } from '@/lib/api';
+import { ACCOUNT_KIND_LABELS, dateIt, movements } from '@/lib/format';
+import { navigate } from '@/lib/router';
+import { useStore } from '@/lib/store';
+
+const KIND_ICONS = {
+  bank: Landmark,
+  card: CreditCard,
+  cash: Banknote,
+  savings: PiggyBank,
+};
+const BANK_LOGOS: Partial<Record<Bank, string>> = {
+  Fineco: finecoLogo,
+  Revolut: revolutLogo,
+};
+
+function AccountDialog({
+  account,
+  onClose,
+}: {
+  account?: Account;
+  onClose: () => void;
+}) {
+  const { act, reload } = useStore();
+  const memberOptions = useMemberOptions('Tutta la famiglia');
+  const [name, setName] = useState(account?.name ?? '');
+  const [kind, setKind] = useState<AccountInput['kind']>(
+    account?.kind ?? 'bank',
+  );
+  const [bank, setBank] = useState(account?.bank ?? '');
+  const [ownerId, setOwnerId] = useState(account?.ownerId ?? '');
+  const [balance, setBalance] = useState(
+    account ? plainEuro(account.balance) : '0,00',
+  );
+  const [archived, setArchived] = useState(account?.archived ?? false);
+  const [deleting, setDeleting] = useState(false);
+
+  if (deleting && account)
+    return (
+      <ConfirmDialog
+        title={`Eliminare ${account.name}?`}
+        description="Il conto non ha movimenti. L’operazione non si può annullare."
+        confirmLabel="Elimina"
+        onConfirm={() =>
+          act(() => api('DELETE', `/accounts/${account.id}`), 'Conto eliminato')
+        }
+        onClose={onClose}
+      />
+    );
+  return (
+    <FormDialog
+      title={account ? 'Modifica conto' : 'Nuovo conto'}
+      onSubmit={async () => {
+        const cents = parseEuro(balance);
+        if (cents === undefined)
+          throw new Error('Scrivi il saldo, per esempio 1250,00 oppure -30.');
+        const input: AccountInput = {
+          name,
+          kind,
+          bank: (bank || null) as Bank | null,
+          ownerId: ownerId || null,
+          // Si scrive il saldo di oggi; quello iniziale si ricava dai movimenti.
+          openingBalance:
+            cents - (account ? account.balance - account.openingBalance : 0),
+          archived,
+        };
+        if (account) await api('PUT', `/accounts/${account.id}`, input);
+        else await api('POST', '/accounts', input);
+        await reload();
+      }}
+      onClose={onClose}
+      footer={
+        account && !account.count ? (
+          <Button
+            type="button"
+            variant="destructive"
+            className="sm:mr-auto"
+            onClick={() => setDeleting(true)}
+          >
+            <Trash2 aria-hidden="true" />
+            Elimina
+          </Button>
+        ) : null
+      }
+    >
+      <TextField
+        label="Nome"
+        value={name}
+        onChange={setName}
+        maxLength={80}
+        placeholder="Conto Famiglia, Personale, Carta, Contanti…"
+        required
+      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <ChoiceField
+          label="Tipo"
+          options={ACCOUNT_KINDS.map((value) => ({
+            value,
+            label: ACCOUNT_KIND_LABELS[value],
+          }))}
+          value={kind}
+          onChange={(value) => setKind(value as AccountInput['kind'])}
+        />
+        <ChoiceField
+          label="Banca per l’importazione"
+          options={[
+            { value: '', label: 'Nessuna' },
+            ...BANKS.map((value) => ({ value, label: value })),
+          ]}
+          value={bank}
+          onChange={setBank}
+        />
+        <ChoiceField
+          label="Intestato a"
+          options={memberOptions}
+          value={ownerId}
+          onChange={setOwnerId}
+        />
+        <TextField
+          label="Saldo attuale (€)"
+          value={balance}
+          onChange={setBalance}
+          inputMode="decimal"
+          required
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Il saldo comprende i movimenti già inseriti. Se importi un periodo
+        passato, controllalo di nuovo dopo l’importazione.
+      </p>
+      {account ? (
+        <CheckField
+          label="Archiviato: non si propone per i nuovi movimenti"
+          checked={archived}
+          onChange={setArchived}
+        />
+      ) : null}
+    </FormDialog>
+  );
+}
+
+function Coverage({ accountId }: { accountId: string }) {
+  const { imports } = useStore();
+  const ranges = mergeRanges(
+    imports.filter((item) => item.accountId === accountId),
+  );
+  if (!ranges.length) return null;
+  const gaps = rangeGaps(ranges);
+  return (
+    <p className="text-xs text-muted-foreground">
+      Estratti importati dal {dateIt(ranges[0]!.from)} al{' '}
+      {dateIt(ranges.at(-1)!.to)}.
+      {gaps.length
+        ? ` Mancano: ${gaps
+            .map((gap) => `${dateIt(gap.from)} – ${dateIt(gap.to)}`)
+            .join(', ')}.`
+        : ''}
+    </p>
+  );
+}
+
+export function Accounts() {
+  const { accounts, members } = useStore();
+  const [dialog, setDialog] = useState<{ account?: Account }>();
+  const [transferring, setTransferring] = useState(false);
+  return (
+    <>
+      <PageHeader title="Conti">
+        <Button
+          variant="outline"
+          disabled={accounts.length < 2}
+          onClick={() => setTransferring(true)}
+        >
+          <ArrowLeftRight aria-hidden="true" />
+          Trasferimento
+        </Button>
+        <Button variant="outline" onClick={() => setDialog({})}>
+          <Plus aria-hidden="true" />
+          Nuovo conto
+        </Button>
+      </PageHeader>
+      {accounts.length ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Totale{' '}
+            <Amount
+              cents={accounts.reduce((sum, item) => sum + item.balance, 0)}
+            />
+          </p>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {accounts.map((account) => {
+              const Icon = KIND_ICONS[account.kind];
+              const logo = account.bank ? BANK_LOGOS[account.bank] : undefined;
+              const owner = members.find((item) => item.id === account.ownerId);
+              return (
+                <Card key={account.id}>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      {logo ? (
+                        <img src={logo} alt="" className="size-5 rounded-sm" />
+                      ) : (
+                        <Icon aria-hidden="true" className="size-5" />
+                      )}
+                      <span className="min-w-0 truncate">{account.name}</span>
+                    </CardTitle>
+                    <CardDescription>
+                      {ACCOUNT_KIND_LABELS[account.kind]} ·{' '}
+                      {owner?.name ?? 'Famiglia'}
+                    </CardDescription>
+                    <CardAction>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Modifica ${account.name}`}
+                        onClick={() => setDialog({ account })}
+                      >
+                        <Pencil aria-hidden="true" />
+                      </Button>
+                    </CardAction>
+                  </CardHeader>
+                  <CardContent className="grid gap-2">
+                    <p className="text-2xl font-semibold tracking-tight">
+                      <Amount cents={account.balance} />
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          navigate(`/movimenti?conto=${account.id}`)
+                        }
+                      >
+                        {movements(account.count)}
+                      </Button>
+                      {account.archived ? (
+                        <Badge variant="secondary">Archiviato</Badge>
+                      ) : null}
+                    </div>
+                    <Coverage accountId={account.id} />
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        <EmptyState
+          icon={WalletCards}
+          title="Nessun conto"
+          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Tutti i membri vedono tutti i conti."
+        />
+      )}
+      {dialog ? (
+        <AccountDialog {...dialog} onClose={() => setDialog(undefined)} />
+      ) : null}
+      {transferring ? (
+        <TransferDialog onClose={() => setTransferring(false)} />
+      ) : null}
+    </>
+  );
+}

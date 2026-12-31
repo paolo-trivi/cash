@@ -1,0 +1,3 @@
+# Copiare in .dev.vars (mai nel repository). Vale solo per `npm run dev`:
+# il bypass non fa parte del Worker pubblicato.
+DEV_BYPASS_ACCESS_EMAIL=nome@example.com

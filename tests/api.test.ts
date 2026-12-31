@@ -1,0 +1,390 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Bootstrap, Transaction } from '../src/domain/model';
+import { createApp } from '../worker/app';
+import type { Env } from '../worker/env';
+import { ORIGIN, testEnv } from './helpers';
+
+let env: Env;
+let dispose: () => Promise<void>;
+const app = createApp(
+  async (request) => request.headers.get('X-Prova') ?? 'anna@example.com',
+);
+
+async function call<T = unknown>(
+  method: string,
+  path: string,
+  body?: unknown,
+  email = 'anna@example.com',
+): Promise<{ status: number; body: T }> {
+  const response = await app.request(
+    `${ORIGIN}/api${path}`,
+    {
+      method,
+      headers: {
+        Origin: ORIGIN,
+        'X-Prova': email,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    env,
+  );
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: (text ? JSON.parse(text) : undefined) as T,
+  };
+}
+const bootstrap = async (email?: string) =>
+  (await call<Bootstrap>('GET', '/bootstrap', undefined, email)).body;
+const all = async () =>
+  (
+    await call<Transaction[]>(
+      'GET',
+      '/transactions?from=2000-01-01&to=2099-12-31',
+    )
+  ).body;
+const create = async (path: string, body: unknown) => {
+  const result = await call<{ id: string }>('POST', path, body);
+  expect(result, JSON.stringify(result.body)).toMatchObject({ status: 201 });
+  return result.body.id;
+};
+const account = (name: string, extra = {}) =>
+  create('/accounts', {
+    name,
+    kind: 'bank',
+    bank: null,
+    ownerId: null,
+    openingBalance: 0,
+    archived: false,
+    ...extra,
+  });
+const movement = (accountId: string, amount: number, extra = {}) => ({
+  date: '2026-03-10',
+  description: 'Spesa demo',
+  amount,
+  accountId,
+  categoryId: null,
+  paidBy: null,
+  notes: '',
+  excluded: false,
+  ...extra,
+});
+
+beforeAll(async () => {
+  ({ env, dispose } = await testEnv());
+});
+afterAll(() => dispose());
+beforeEach(async () => {
+  await env.DB.batch(
+    [
+      'transactions',
+      'recurring',
+      'budgets',
+      'category_rules',
+      'account_imports',
+      'accounts',
+    ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+  );
+});
+
+describe('conti e movimenti', () => {
+  it('calcola il saldo e registra chi inserisce e chi paga', async () => {
+    const family = await account('Conto Famiglia', { openingBalance: 100_00 });
+    const bruno = (await bootstrap('bruno@example.com')).me;
+    const id = await create(
+      '/transactions',
+      movement(family, -25_50, { categoryId: 'spesa', paidBy: bruno.id }),
+    );
+    const state = await bootstrap();
+    expect(state.accounts[0]).toMatchObject({ balance: 74_50, count: 1 });
+    expect(state.years).toEqual([2026]);
+    const [item] = await all();
+    expect(item).toMatchObject({
+      id,
+      paidBy: bruno.id,
+      createdBy: state.me.id,
+      excluded: false,
+      imported: false,
+    });
+    await call('PUT', `/transactions/${id}`, movement(family, -30_00));
+    expect((await bootstrap()).accounts[0]!.balance).toBe(70_00);
+  });
+
+  it('rifiuta dati non validi con un messaggio in italiano', async () => {
+    const id = await account('Conto');
+    for (const extra of [
+      { amount: 0 },
+      { amount: 1.5 },
+      { date: '2026-02-30' },
+      { description: ' ' },
+      { sconosciuto: 1 },
+    ])
+      expect(
+        (await call('POST', '/transactions', { ...movement(id, -1), ...extra }))
+          .status,
+      ).toBe(400);
+    expect(
+      await call('POST', '/transactions', movement('non-esiste', -1)),
+    ).toMatchObject({ status: 409 });
+    expect(
+      await call('POST', '/transactions', {
+        ...movement(id, -1),
+        date: 'ieri',
+      }),
+    ).toMatchObject({ body: { error: 'Data non valida.' } });
+  });
+
+  it('non elimina un conto usato e non accetta nomi doppi', async () => {
+    const id = await account('Contanti');
+    await create('/transactions', movement(id, -100));
+    expect((await call('DELETE', `/accounts/${id}`)).status).toBe(409);
+    expect(
+      (
+        await call('POST', '/accounts', {
+          name: 'contanti',
+          kind: 'cash',
+          bank: null,
+          ownerId: null,
+          openingBalance: 0,
+          archived: false,
+        })
+      ).status,
+    ).toBe(409);
+    await call('POST', '/transactions/bulk', {
+      action: 'delete',
+      ids: (await all()).map((item) => item.id),
+    });
+    expect((await call('DELETE', `/accounts/${id}`)).status).toBe(204);
+  });
+
+  it('modifica più movimenti insieme', async () => {
+    const id = await account('Conto');
+    const ids = [
+      await create('/transactions', movement(id, -100)),
+      await create('/transactions', movement(id, -200)),
+    ];
+    await call('POST', '/transactions/bulk', {
+      action: 'category',
+      ids,
+      categoryId: 'svago',
+    });
+    await call('POST', '/transactions/bulk', {
+      action: 'excluded',
+      ids,
+      excluded: true,
+    });
+    expect(
+      (await all()).every(
+        (item) => item.categoryId === 'svago' && item.excluded,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('trasferimenti', () => {
+  it('sposta denaro senza cambiare il totale e resta coerente', async () => {
+    const bank = await account('Banca', { openingBalance: 500_00 });
+    const cash = await account('Contanti', { kind: 'cash' });
+    await create('/transfers', {
+      date: '2026-03-01',
+      description: 'Prelievo',
+      amount: 50_00,
+      fromAccountId: bank,
+      toAccountId: cash,
+      notes: '',
+    });
+    expect((await bootstrap()).accounts.map((item) => item.balance)).toEqual([
+      450_00, 50_00,
+    ]);
+    const [side] = await all();
+    expect(
+      (
+        await call(
+          'PUT',
+          `/transactions/${side!.id}`,
+          movement(side!.accountId, -1),
+        )
+      ).status,
+    ).toBe(409);
+    await call('POST', '/transactions/bulk', {
+      action: 'delete',
+      ids: [side!.id],
+    });
+    expect(await all()).toEqual([]);
+  });
+
+  it('collega due movimenti opposti e completa quello mancante', async () => {
+    const bank = await account('Banca');
+    const cash = await account('Contanti');
+    const out = await create('/transactions', movement(bank, -50_00));
+    const wrong = await create('/transactions', movement(cash, 49_00));
+    const into = await create('/transactions', movement(cash, 50_00));
+    const link = (firstId: string, secondId: string) =>
+      call('POST', '/transfers/link', { firstId, secondId });
+    expect((await link(out, wrong)).status).toBe(409);
+    const linked = await link(out, into);
+    expect(linked.status).toBe(201);
+    expect((await link(out, into)).status).toBe(409);
+    await call('DELETE', `/transfers/${(linked.body as { id: string }).id}`);
+    expect((await all()).every((item) => !item.transferId)).toBe(true);
+
+    await create('/transfers/from-transaction', {
+      transactionId: out,
+      accountId: cash,
+    });
+    const pair = (await all()).filter((item) => item.transferId);
+    expect(pair.map((item) => item.amount).sort()).toEqual([-50_00, 50_00]);
+  });
+});
+
+describe('categorie, regole e budget', () => {
+  it('ammette un solo livello di sottocategorie', async () => {
+    const category = (name: string, parentId: string | null) => ({
+      name,
+      parentId,
+      icon: null,
+      excluded: false,
+    });
+    expect(
+      (await call('POST', '/categories', category('Troppo', 'casa-mutuo')))
+        .status,
+    ).toBe(409);
+    expect(
+      (await call('PUT', '/categories/casa', category('Casa', 'auto'))).status,
+    ).toBe(409);
+    expect((await call('DELETE', '/categories/casa')).status).toBe(409);
+    const id = await create('/categories', category('Giardino', 'casa'));
+    expect((await call('DELETE', `/categories/${id}`)).status).toBe(204);
+  });
+
+  it('applica la regola nuova solo ai movimenti senza categoria', async () => {
+    const id = await account('Conto');
+    await create(
+      '/transactions',
+      movement(id, -1000, { description: 'SUPER-MERCATO Demo 12' }),
+    );
+    await create(
+      '/transactions',
+      movement(id, -2000, {
+        description: 'Supermercato demo',
+        categoryId: 'regali',
+      }),
+    );
+    const result = await call<{ applied: number }>('POST', '/rules', {
+      matchText: 'supermercato demo',
+      categoryId: 'spesa',
+    });
+    expect(result.body.applied).toBe(1);
+    expect((await all()).map((item) => item.categoryId).sort()).toEqual([
+      'regali',
+      'spesa',
+    ]);
+  });
+
+  it('sostituisce il budget dello stesso mese', async () => {
+    for (const amount of [100_00, 150_00])
+      await call('PUT', '/budgets', {
+        categoryId: 'spesa',
+        month: '2026-03',
+        amount,
+      });
+    expect((await bootstrap()).budgets).toEqual([
+      { categoryId: 'spesa', month: '2026-03', amount: 150_00 },
+    ]);
+  });
+});
+
+describe('scadenze ricorrenti', () => {
+  it('registra una volta sola e torna alla fine del mese', async () => {
+    const accountId = await account('Conto');
+    const id = await create('/recurring', {
+      description: 'Affitto demo',
+      amount: -600_00,
+      accountId,
+      categoryId: 'casa-mutuo',
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: '2026-01-31',
+      active: true,
+      notes: '',
+    });
+    const confirm = (dueDate: string) =>
+      call('POST', `/recurring/${id}/confirm`, {
+        dueDate,
+        date: dueDate,
+        amount: -610_00,
+      });
+    expect((await confirm('2026-01-31')).status).toBe(204);
+    expect((await confirm('2026-01-31')).status).toBe(409);
+    expect((await bootstrap()).recurring[0]!.nextDate).toBe('2026-02-28');
+    expect(
+      (await call('POST', `/recurring/${id}/skip`, { dueDate: '2026-02-28' }))
+        .status,
+    ).toBe(204);
+    expect((await bootstrap()).recurring[0]!.nextDate).toBe('2026-03-31');
+    expect(await all()).toHaveLength(1);
+  });
+});
+
+describe('importazione', () => {
+  const row = (accountId: string, extra = {}) => ({
+    ...movement(accountId, -10_00),
+    transferId: null,
+    ...extra,
+  });
+
+  it('conserva i doppioni legittimi e non ripete quelli già presenti', async () => {
+    const accountId = await account('Conto');
+    const send = (rows: unknown[]) =>
+      call<{ added: number; present: number }>('POST', '/imports', {
+        fileName: 'demo.csv',
+        rows,
+        coverage: { accountId, from: '2026-03-01', to: '2026-03-31' },
+      });
+    const twins = [row(accountId), row(accountId)];
+    expect((await send(twins)).body).toEqual({ added: 2, present: 0 });
+    expect((await send(twins)).body).toEqual({ added: 0, present: 2 });
+    expect((await send([...twins, row(accountId)])).body).toEqual({
+      added: 1,
+      present: 2,
+    });
+    const state = await bootstrap();
+    expect(state.imports).toHaveLength(3);
+    expect(state.accounts[0]!.balance).toBe(-30_00);
+  });
+
+  it('importa più blocchi e scioglie i trasferimenti a metà', async () => {
+    const accountId = await account('Conto');
+    const rows = Array.from({ length: 1201 }, (_, index) =>
+      row(accountId, {
+        description: `Riga ${index}`,
+        transferId: index ? null : crypto.randomUUID(),
+      }),
+    );
+    expect(
+      (
+        await call('POST', '/imports', {
+          fileName: 'a.csv',
+          rows,
+          coverage: null,
+        })
+      ).body,
+    ).toEqual({ added: 1201, present: 0 });
+    expect((await all()).some((item) => item.transferId)).toBe(false);
+  });
+
+  it('è atomica: una riga con un conto inesistente non lascia tracce', async () => {
+    const accountId = await account('Conto');
+    expect(
+      (
+        await call('POST', '/imports', {
+          fileName: 'a.csv',
+          rows: [row(accountId), row('non-esiste')],
+          coverage: null,
+        })
+      ).status,
+    ).toBe(409);
+    expect(await all()).toEqual([]);
+  });
+});

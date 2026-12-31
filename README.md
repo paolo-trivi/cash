@@ -1,85 +1,96 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="src/renderer/assets/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="src/renderer/assets/logo-light.svg">
-    <img src="src/renderer/assets/logo-light.svg" alt="Logo Cash" width="88">
-  </picture>
-</p>
+# Cash
 
-<h1 align="center">Cash</h1>
+Le spese della famiglia in un posto solo: conti, movimenti, trasferimenti, budget e scadenze. Gira su Cloudflare (un Worker, un database D1) ed è accessibile solo alle persone ammesse da Cloudflare Access.
 
-<p align="center">
-  <strong>Quanto vale davvero il tuo lavoro?</strong><br>
-  Preventivazione e controllo economico per un libero professionista, in un'app desktop Windows.
-</p>
+- **Panoramica**: saldo, entrate e uscite del mese, categorie, budget, prossime scadenze.
+- **Movimenti**: ricerca, filtri, modifiche multiple, trasferimenti fra conti, import ed export.
+- **Analisi**: andamento dell'anno, per categoria, per persona, flusso delle uscite.
+- **Budget** mensili e **Scadenze** ricorrenti da registrare con un tocco.
+- **Conti** condivisi da tutta la famiglia, **Categorie** personalizzabili e regole automatiche.
 
-<p align="center">
-  <a href="https://github.com/Capobuf/Cash/releases">Scarica per Windows</a>
-</p>
+Di ogni movimento Cash ricorda chi l'ha inserito (dall'identità di Access) e chi l'ha pagato.
 
-![Panoramica di Cash con valore orario obiettivo, KPI e preventivi recenti](docs/images/screenshots/dashboard.webp)
+## Messa in produzione
 
-> Le schermate mostrano esclusivamente dati dimostrativi.
+Servono Node.js 22 o successivo e un account Cloudflare che gestisca il dominio usato in `wrangler.jsonc` (`routes`, ora `cash.trivisonno.dev`).
 
-## Perché esiste
+**1. Database**
 
-Cash nasce da un'esigenza personale: **fare preventivi più precisi senza affidarmi soltanto all'esperienza e a una stima mentale**.
-
-Quando lavori in proprio, sbagliare una valutazione può significare chiedere troppo al cliente oppure accettare un lavoro che non ripaga il tempo e le risorse necessarie. E un'attività che, a sensazione, vale 400 € potrebbe nascondere 300 € di costi: in quel caso serve capire *perché*.
-
-Ho iniziato a sviluppare Cash per mettere in chiaro tempi, spese e trasferte prima di formulare un'offerta. Poi mi sono accorto che per stabilire quanto chiedere dovevo capire anche **quanto costa mantenere l'attività**, quali obiettivi economici voglio raggiungere e quante ore posso realmente dedicare ai clienti.
-
-Cash è quindi uno **strumento di calcolo e analisi interno**. Propone riferimenti economici e rende leggibili i numeri; **il prezzo finale resta una scelta del professionista**.
-
-## Cosa fa
-
-- **Preventivi:** componi un lavoro con attività, spese e trasferte; confronta il valore teorico con il prezzo che decidi di proporre.
-- **Catalogo e template:** descrivi un lavoro tipo, per una singola unità, come sequenza di attività, spese e trasferte con scelte, opzionali, condizioni e valori da indicare all'uso, nel Builder visuale o nella Lista equivalente. Nel preventivo rispondi solo alle domande pertinenti e puoi riconfigurare la riga in seguito; la quantità si gestisce duplicando la riga. I template si importano da pack JSON `cash-template-pack` (v1 a varianti, v2 con la struttura completa).
-- **Tempi e spostamenti:** considera sedi, veicoli, consumi, costi e durata dei viaggi. Con OpenRouteService puoi calcolare i percorsi; distanza e tempo possono anche essere inseriti manualmente.
-- **Obiettivi e sostenibilità:** definisci profili annuali con fatturato obiettivo, capacità lavorativa, costi e parametri fiscali per ricavare un valore orario di riferimento.
-- **Spese bancarie:** importa i movimenti dei conti **Fineco** (estratto XLSX) e **Revolut** (estratto CSV), le uniche banche supportate, con la copertura dei periodi per conto, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
-- **Analisi finanziaria:** consulta fatturato, incassi, importi da incassare, spese e flussi. Con Fatture in Cloud configurato puoi aggiornare i dati amministrativi e consultarne l'ultima copia locale anche offline.
-- **Dati e backup:** i dati di Cash restano in un archivio SQLite locale. Backup verificati, programmati e manuali, copie di sicurezza automatiche prima di aggiornamenti e ripristini, e un unico ripristino che funziona anche quando l'archivio non si apre.
-
-### Dentro un preventivo
-
-![Dettaglio di un preventivo con attività, prezzi scelti, valori teorici e analisi economica](docs/images/screenshots/quote-detail.webp)
-
-Ogni preventivo può contenere più sezioni. Per ciascuna puoi inserire le attività svolte, i costi sostenuti e le trasferte, mantenendo distinto il **valore teorico** dal **prezzo scelto**. Il riepilogo mostra anche tempo, spese e resa oraria prevista.
-
-### Capire dove vanno i soldi
-
-![Riepilogo delle spese con indicatori, andamento mensile e spese per conto](docs/images/screenshots/bank-summary.webp)
-
-L'importazione dei movimenti riduce il lavoro manuale dopo la configurazione iniziale delle categorie. Il riepilogo permette di vedere come si distribuiscono le uscite, comprese quelle personali quando sono rilevanti per la propria sostenibilità economica.
-
-## Come si utilizza
-
-1. **Crea un archivio locale** e imposta un profilo annuale con obiettivi, disponibilità e fiscalità.
-2. **Inserisci i costi ricorrenti, i veicoli e le sedi** necessari alle valutazioni.
-3. **Componi un preventivo** con attività, spese e trasferte; valuta i numeri e scegli il prezzo.
-4. **Importa e categorizza le spese** per verificare i flussi economici.
-5. **Collega, se ti servono, Fatture in Cloud e OpenRouteService** e configura i backup.
-
-Il collegamento a servizi esterni non è necessario per iniziare a costruire preventivi locali; alcune funzioni, come l'elenco clienti Fatture in Cloud e l'aggiornamento degli incassi, lo richiedono.
-
-## Installazione
-
-Cash è sviluppato per **Windows x64**. Non richiede un server web.
-
-Dalla pagina [GitHub Releases](https://github.com/Capobuf/Cash/releases) puoi scegliere tra l'installer `Cash-Setup-<versione>.exe` e la versione portabile `Cash.exe`.
-
-Per avviare il progetto dai sorgenti servono **Git, Node.js 24 e npm**:
-
-```powershell
-git clone https://github.com/Capobuf/Cash.git
-cd Cash
+```sh
 npm ci
-npm run dev
+npx wrangler login
+npx wrangler d1 create cash
 ```
 
-## Note sul progetto
+Copia il `database_id` restituito in `wrangler.jsonc`, al posto degli zeri, poi applica le migrazioni:
 
-- **Progetto personale e pubblico:** Cash nasce dalle mie necessità lavorative; condivido il codice per ricevere idee, segnalazioni e contributi tramite [Issues](https://github.com/Capobuf/Cash/issues) e pull request.
-- **Dati locali:** conserva l'archivio SQLite attivo su un disco locale, non direttamente in cartelle sincronizzate da Google Drive, OneDrive o su condivisioni di rete. Per la sincronizzazione cloud utilizza eventualmente **le copie di backup chiuse**, scegliendo una cartella gestita dal relativo client.
-- **Stime, non consulenza fiscale:** le proiezioni economiche e fiscali sono strumenti di pianificazione. Verifica i parametri con il tuo consulente e usa Fatture in Cloud come riferimento per i documenti amministrativi.
+```sh
+npm run db:migrate:remote
+```
+
+**2. Applicazione in Zero Trust**
+
+1. Nella dashboard Cloudflare apri **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private**.
+2. Con **Add public hostname** indica il dominio dell'app, senza percorso: `cash.trivisonno.dev`.
+3. In **Access policies** crea una policy con azione **Allow** e regola **Include → Emails**, elencando gli indirizzi dei familiari. Chi non è in elenco non entra.
+4. Scegli come si accede (per esempio codice via email) e la durata della sessione, poi salva.
+5. Dall'applicazione copia l'**Application Audience (AUD) Tag**. Il team domain, `<nome>.cloudflareaccess.com`, è nelle impostazioni di Zero Trust.
+
+**3. Pubblicazione e segreti**
+
+```sh
+npm run deploy                                # build + wrangler deploy
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN # es. nome.cloudflareaccess.com
+npx wrangler secret put CF_ACCESS_AUD         # l'AUD copiato sopra
+```
+
+Finché i due segreti mancano, Cash risponde `401` a tutti. Per gli aggiornamenti successivi bastano `npm run db:migrate:remote` (se ci sono migrazioni nuove) e `npm run deploy`.
+
+**Aggiungere o togliere una persona**: modifica gli indirizzi nella policy di Access. La persona compare in Cash al primo accesso; i suoi movimenti restano anche se la togli.
+
+## Sviluppo locale
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars   # scrivi l'email con cui vuoi entrare
+npm run dev                      # http://localhost:8787
+```
+
+`npm run dev` compila l'interfaccia, applica le migrazioni al database locale e avvia il Worker. Per ricompilare l'interfaccia a ogni modifica, tieni aperto anche `npm run dev:ui`.
+
+```sh
+npm run check   # formato, lint, tipi, build e test
+```
+
+## Come funziona l'accesso
+
+Ogni richiesta, file statici compresi, passa da `worker/access.ts`: il token `Cf-Access-Jwt-Assertion` (o il cookie `CF_Authorization` se l'intestazione manca) viene verificato con le chiavi pubbliche del team, controllando firma, emittente, `aud` e scadenza. Se qualcosa non torna la risposta è `401`. L'email si legge solo dal token verificato.
+
+`DEV_BYPASS_ACCESS_EMAIL` è letto soltanto da `worker/dev.ts`, l'ingresso usato da `npm run dev`, e solo per richieste a `localhost`. Il Worker pubblicato parte da `worker/index.ts` e non contiene quel codice: impostare la variabile in produzione non ha effetto. Un test lo controlla sul pacchetto generato.
+
+## Importare ed esportare
+
+| Origine         | File                                                               |
+| --------------- | ------------------------------------------------------------------ |
+| Fineco          | Excel dei movimenti; si importano solo quelli contabilizzati       |
+| Intesa Sanpaolo | Excel «Lista Operazione», un conto alla volta; solo contabilizzati |
+| Revolut         | CSV in italiano; solo operazioni completate in euro                |
+| Cash            | CSV esportato dall'app                                             |
+
+Reimportare un periodo già presente non crea doppioni. I file si leggono nel browser: al Worker arrivano solo i movimenti.
+
+Il CSV di Cash usa `;` e la virgola decimale. Si può anche scrivere a mano: servono solo le colonne `Data`, `Descrizione` e `Importo` (negativo per le uscite).
+
+**Copia di sicurezza**: `npx wrangler d1 export cash --remote --output backup.sql`. Contiene dati personali, non va nel repository.
+
+## Struttura
+
+| Cartella      | Contenuto                                               |
+| ------------- | ------------------------------------------------------- |
+| `migrations/` | schema D1 e categorie iniziali                          |
+| `worker/`     | API (Hono), verifica di Access, ingresso di sviluppo    |
+| `src/domain/` | calcoli, formati bancari e tipi, senza dipendenze da UI |
+| `src/client/` | interfaccia React                                       |
+| `tests/`      | test su dominio, API e accesso con D1 locale            |
+
+Cash deriva da [Capobuf/Cash](https://github.com/Capobuf/Cash), app desktop per professionisti.

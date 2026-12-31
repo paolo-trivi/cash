@@ -1,17 +1,6 @@
-import { configDefaults, defineConfig } from 'vitest/config';
-import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  resolve: {
-    alias: { '@': fileURLToPath(new URL('./src/renderer', import.meta.url)) },
-  },
-  test: {
-    environment: 'node',
-    // Other sessions' worktrees hold whole copies of the repo.
-    exclude: [...configDefaults.exclude, '.claude/**'],
-    coverage: {
-      reporter: ['text', 'html'],
-      include: ['src/domain/**/*.ts', 'src/native/persistence.ts'],
-    },
-  },
+  resolve: { tsconfigPaths: true },
+  test: { include: ['tests/**/*.test.ts'], hookTimeout: 30_000 },
 });
