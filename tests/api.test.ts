@@ -111,6 +111,14 @@ describe('conti e movimenti', () => {
     expect((await bootstrap()).accounts[0]!.balance).toBe(70_00);
   });
 
+  it('accetta un mutuo con il debito residuo negativo', async () => {
+    await account('Mutuo', { kind: 'loan', openingBalance: -1000_00 });
+    expect((await bootstrap()).accounts[0]).toMatchObject({
+      kind: 'loan',
+      balance: -1000_00,
+    });
+  });
+
   it('rifiuta dati non validi con un messaggio in italiano', async () => {
     const id = await account('Conto');
     for (const extra of [

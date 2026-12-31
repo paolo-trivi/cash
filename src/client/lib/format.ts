@@ -45,4 +45,6 @@ export const ACCOUNT_KIND_LABELS = {
   card: 'Carta',
   cash: 'Contanti',
   savings: 'Risparmio',
+  investment: 'Investimenti',
+  loan: 'Mutuo o prestito',
 } as const;

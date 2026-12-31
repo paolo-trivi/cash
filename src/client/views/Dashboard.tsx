@@ -9,6 +9,7 @@ import {
 import { localDate, shiftDays, shiftMonth } from '@domain/dates';
 import type { Transaction } from '@domain/model';
 import {
+  balances,
   budgetProgress,
   expensesByCategory,
   monthlyTotals,
@@ -68,6 +69,7 @@ export function Dashboard() {
 
   const inMonth = (value: string) =>
     counted.filter((item) => item.date.startsWith(value));
+  const { available, net } = balances(accounts);
   const current = totals(inMonth(month));
   const yearly = totals(counted);
   const previousMonth = shiftMonth(month, -1);
@@ -104,13 +106,15 @@ export function Dashboard() {
         <StatCard
           title="Saldo di oggi"
           icon={Wallet}
-          value={
-            <Amount
-              cents={accounts.reduce((sum, item) => sum + item.balance, 0)}
-            />
-          }
+          value={<Amount cents={available} />}
         >
-          Tutti i conti
+          {net === available ? (
+            'Tutti i conti'
+          ) : (
+            <>
+              Patrimonio: <Amount cents={net} />
+            </>
+          )}
         </StatCard>
         <StatCard
           title="Entrate del mese"

@@ -3,11 +3,13 @@ import {
   ArrowLeftRight,
   Banknote,
   CreditCard,
+  House,
   Landmark,
   Pencil,
   PiggyBank,
   Plus,
   Trash2,
+  TrendingUp,
   WalletCards,
 } from 'lucide-react';
 import { mergeRanges, rangeGaps } from '@domain/dates';
@@ -19,6 +21,7 @@ import {
   type Bank,
 } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
+import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
@@ -53,6 +56,12 @@ const KIND_ICONS = {
   card: CreditCard,
   cash: Banknote,
   savings: PiggyBank,
+  investment: TrendingUp,
+  loan: House,
+};
+const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
+  investment: 'Scrivi il valore di mercato e aggiornalo quando cambia.',
+  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
 };
 const BANK_LOGOS: Partial<Record<Bank, string>> = {
   Fineco: finecoLogo,
@@ -170,8 +179,8 @@ function AccountDialog({
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        Il saldo comprende i movimenti già inseriti. Se importi un periodo
-        passato, controllalo di nuovo dopo l’importazione.
+        {BALANCE_HINTS[kind] ??
+          'Il saldo comprende i movimenti già inseriti. Se importi un periodo passato, controllalo di nuovo dopo l’importazione.'}
       </p>
       {account ? (
         <CheckField
@@ -206,6 +215,7 @@ function Coverage({ accountId }: { accountId: string }) {
 
 export function Accounts() {
   const { accounts, members } = useStore();
+  const { available, net } = balances(accounts);
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
   return (
@@ -227,10 +237,13 @@ export function Accounts() {
       {accounts.length ? (
         <>
           <p className="text-sm text-muted-foreground">
-            Totale{' '}
-            <Amount
-              cents={accounts.reduce((sum, item) => sum + item.balance, 0)}
-            />
+            Disponibile <Amount cents={available} />
+            {net === available ? null : (
+              <>
+                {' '}
+                · Patrimonio con investimenti e debiti <Amount cents={net} />
+              </>
+            )}
           </p>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {accounts.map((account) => {

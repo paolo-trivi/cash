@@ -1,4 +1,4 @@
-import type { Budget, Category, Transaction } from './model';
+import type { Account, Budget, Category, Transaction } from './model';
 
 export const UNCATEGORIZED = 'none';
 
@@ -43,6 +43,20 @@ export function countedTransactions(
       !item.excluded &&
       !(item.categoryId && excluded.has(item.categoryId)),
   );
+}
+
+/**
+ * `available` è il denaro che si può spendere; `net` è il patrimonio, con il
+ * valore degli investimenti e i debiti ancora da restituire (negativi).
+ */
+export function balances(accounts: Pick<Account, 'kind' | 'balance'>[]) {
+  let available = 0;
+  let net = 0;
+  for (const { kind, balance } of accounts) {
+    net += balance;
+    if (kind !== 'investment' && kind !== 'loan') available += balance;
+  }
+  return { available, net };
 }
 
 export interface Totals {

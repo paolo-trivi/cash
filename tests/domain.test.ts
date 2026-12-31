@@ -15,6 +15,7 @@ import type {
 import { eur, parseEuro, plainEuro } from '../src/domain/money';
 import { matchRule } from '../src/domain/rules';
 import {
+  balances,
   budgetProgress,
   countedTransactions,
   EMPTY_FILTER,
@@ -141,6 +142,16 @@ describe('riepiloghi', () => {
       month: '2026-04',
       expense: 30_00,
     });
+  });
+  it('tiene investimenti e debiti fuori dal saldo disponibile', () => {
+    expect(
+      balances([
+        { kind: 'bank', balance: 1000_00 },
+        { kind: 'card', balance: -100_00 },
+        { kind: 'investment', balance: 500_00 },
+        { kind: 'loan', balance: -2000_00 },
+      ]),
+    ).toEqual({ available: 900_00, net: -600_00 });
   });
   it('raggruppa le uscite e il flusso conserva il totale', () => {
     const slices = expensesByCategory(counted, categories);

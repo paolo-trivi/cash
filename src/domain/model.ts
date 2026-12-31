@@ -2,7 +2,14 @@ import { z } from 'zod';
 import { FREQUENCIES, isIsoDate } from './dates';
 import { MAX_CENTS } from './money';
 
-export const ACCOUNT_KINDS = ['bank', 'card', 'cash', 'savings'] as const;
+export const ACCOUNT_KINDS = [
+  'bank',
+  'card',
+  'cash',
+  'savings',
+  'investment',
+  'loan',
+] as const;
 export const BANKS = ['Fineco', 'Intesa Sanpaolo', 'Revolut'] as const;
 export type Bank = (typeof BANKS)[number];
 export const MAX_IMPORT_ROWS = 5000;
