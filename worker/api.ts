@@ -24,6 +24,9 @@ import {
   investmentInput,
   memberInput,
   pastValuesInput,
+  pushDeviceInput,
+  pushEndpointInput,
+  pushStateInput,
   recurringConfirmInput,
   recurringInput,
   recurringSkipInput,
@@ -41,6 +44,7 @@ import {
   type ImportInput,
   type ImportResult,
   type Member,
+  type PushState,
   type Recurring,
   type Suggestion,
   type Rule,
@@ -74,6 +78,7 @@ import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
 import { otherSide, settleFamily } from './family-money';
+import { pushState, removeDevice, saveDevice, sendTest } from './notifications';
 import {
   acceptSuggestion,
   deleteRecurring,
@@ -310,6 +315,34 @@ api.put('/me', async (c) => {
       c.get('me').id,
     ),
   );
+  return c.body(null, 204);
+});
+
+// L'indirizzo del dispositivo sta nel corpo: chi lo conosce può scrivergli.
+api.post('/push/state', async (c) => {
+  const { endpoint } = await input(c, pushStateInput);
+  return c.json(
+    (await pushState(c.env.DB, c.get('me').id, endpoint)) satisfies PushState,
+  );
+});
+api.put('/push/device', async (c) => {
+  const value = await input(c, pushDeviceInput);
+  const { origin } = new URL(c.req.url);
+  await saveDevice(c.env.DB, c.get('me').id, origin, value);
+  return c.body(null, 204);
+});
+api.post('/push/remove', async (c) => {
+  const { endpoint } = await input(c, pushEndpointInput);
+  await removeDevice(c.env.DB, c.get('me').id, endpoint);
+  return c.body(null, 204);
+});
+api.post('/push/test', async (c) => {
+  const { endpoint } = await input(c, pushEndpointInput);
+  const result = await sendTest(c.env.DB, c.get('me').id, endpoint);
+  if (result === 'gone')
+    fail(409, 'Le notifiche non sono più attive: attivale di nuovo.');
+  if (result === 'failed')
+    fail(502, 'La notifica non è partita. Riprova tra poco.');
   return c.body(null, 204);
 });
 

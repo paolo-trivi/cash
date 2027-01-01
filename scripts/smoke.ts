@@ -123,6 +123,7 @@ async function usable(origin: string) {
       ['/conti', 'Conto di prova'],
       ['/categorie', 'Categorie'],
       ['/famiglia', 'demo@example.com'],
+      ['/notifiche', 'Notifiche'],
       ['/altro', 'Altro'],
     ];
     for (const [path, text] of sections) {

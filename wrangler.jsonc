@@ -26,8 +26,9 @@
       "migrations_dir": "migrations",
     },
   ],
-  // Ogni mattina: movimenti delle banche e quotazioni.
-  "triggers": { "crons": ["15 5 * * *"] },
+  // Ogni mattina: movimenti delle banche e quotazioni; poi, a un'ora in cui non
+  // si sveglia nessuno, le notifiche (NOTIFY_CRON in worker/notifications.ts).
+  "triggers": { "crons": ["15 5 * * *", "30 7 * * *"] },
   // Senza la parte dopo «?»: al ritorno dalla banca contiene un codice.
   "observability": { "enabled": true, "redact_query_string": true },
   // Anche ACCESS_ACCOUNT_ID, ACCESS_POLICY_ID, ACCESS_API_TOKEN e ACCESS_ADMINS

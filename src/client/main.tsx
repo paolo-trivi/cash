@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { App } from './App';
+import { followNotifications } from './lib/push';
 import { StoreProvider } from './lib/store';
 import { trackKeyboard } from './lib/viewport';
 import './styles.css';
@@ -13,6 +14,7 @@ const applyTheme = () =>
 applyTheme();
 dark.addEventListener('change', applyTheme);
 trackKeyboard();
+followNotifications();
 
 createRoot(document.getElementById('app')!).render(
   <TooltipProvider>
