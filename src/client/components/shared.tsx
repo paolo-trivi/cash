@@ -160,12 +160,15 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  variant = 'destructive',
   onConfirm,
   onClose,
 }: {
   title: string;
   description: string;
   confirmLabel: string;
+  /** `default` quando la conferma non toglie nulla. */
+  variant?: 'default' | 'destructive';
   onConfirm: () => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -180,7 +183,7 @@ export function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Annulla</AlertDialogCancel>
           <Button
-            variant="destructive"
+            variant={variant}
             disabled={pending}
             onClick={() => {
               setPending(true);

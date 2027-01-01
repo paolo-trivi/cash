@@ -5,6 +5,12 @@ export type Env = {
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  /** Per far entrare i familiari da Cash: una policy e un token che vale solo per quella. */
+  ACCESS_ACCOUNT_ID?: string;
+  ACCESS_POLICY_ID?: string;
+  ACCESS_API_TOKEN?: string;
+  /** Email, separate da virgole, di chi decide gli accessi. */
+  ACCESS_ADMINS?: string;
   /** Applicazione registrata su Enable Banking e sua chiave privata PEM. */
   EB_APP_ID?: string;
   EB_PRIVATE_KEY?: string;

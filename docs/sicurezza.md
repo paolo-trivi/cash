@@ -13,7 +13,9 @@ Gli accessi sono due, uno dietro l'altro:
 
 L'unica eccezione è `/api/health`: accetta anche un token di servizio di Access, serve alla [pubblicazione automatica](pubblicazione.md) e risponde solo con il numero della versione.
 
-L'email della persona si legge soltanto dal token verificato. Chi entra vede e modifica **tutti** i conti: Cash non distingue ruoli o permessi.
+L'email della persona si legge soltanto dal token verificato. Chi entra vede e modifica **tutti** i conti: Cash non distingue ruoli o permessi, con una sola eccezione: chi può entrare lo decidono solo gli indirizzi nel segreto `ACCESS_ADMINS`, se hai attivato gli [accessi decisi da Cash](installazione.md#decidere-gli-accessi-da-cash).
+
+In quel caso il Worker conserva un token di Cloudflare che può modificare **una sola policy**, quella dei familiari. Quando togli una persona, Cash la rifiuta subito, anche se la sua sessione di Access è ancora valida.
 
 L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`, e vale solo su `localhost`. Il Worker pubblicato non contiene quel codice, e un test lo controlla a ogni modifica.
 
@@ -45,7 +47,8 @@ Il codice è pubblico, i dati no. Restano fuori:
 
 ## Se qualcosa va storto
 
-- **Telefono perso:** revoca le sessioni della persona in Zero Trust.
+- **Telefono perso:** revoca le sessioni della persona in Zero Trust, oppure premi **Togli accesso** in **Famiglia**.
+- **Token degli accessi esposto:** eliminalo in **Account API Tokens**, controlla gli indirizzi nella policy `Cash: famiglia` e creane uno nuovo.
 - **Chiave di Enable Banking esposta:** in **Conti → La tua chiave di Enable Banking** premi **Cambia**, rinnova le banche ed elimina la vecchia app dal pannello.
 - **Indirizzo delle ricevute esposto:** cambia la regola di Email Routing, il segreto `PAYPAL_INBOX` e il filtro di Gmail.
 - **Problema nel codice:** non pubblicare dati personali o dettagli sfruttabili. Contatta prima, in privato, chi mantiene il repository.

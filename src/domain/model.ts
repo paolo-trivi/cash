@@ -46,6 +46,9 @@ export const holderInput = z.strictObject({
   accountIds: z.array(id).max(500),
 });
 
+/** L'indirizzo mostrato nella conferma: se nel frattempo è cambiato, si rifiuta. */
+export const accessInput = z.strictObject({ email: z.string().max(200) });
+
 export const accountInput = z.strictObject({
   name,
   kind: z.enum(ACCOUNT_KINDS),
@@ -245,6 +248,15 @@ export interface Member {
   /** L'email con cui entrerà, se è già stata indicata. */
   pendingEmail: string | null;
   name: string;
+}
+/** Chi può entrare in Cash, letto dalla policy di Access. */
+export interface AccessState {
+  /** Cash può aggiornare Access. Se no, si fa a mano su Cloudflare. */
+  ready: boolean;
+  /** Chi guarda può decidere gli accessi. */
+  admin: boolean;
+  /** Per ogni persona con un'email, tranne chi amministra; vuoto per gli altri. */
+  members: Record<string, 'allowed' | 'denied'>;
 }
 export interface Account extends AccountInput {
   id: string;

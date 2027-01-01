@@ -1,6 +1,13 @@
-import { useState } from 'react';
-import { LogOut, Pencil, Trash2, UserPlus } from 'lucide-react';
-import type { HolderInput, Member } from '@domain/model';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  LogOut,
+  Pencil,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  UserX,
+} from 'lucide-react';
+import type { AccessState, HolderInput, Member } from '@domain/model';
 import { totals } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import {
@@ -46,12 +53,60 @@ function NameDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Chi entra, o non entra più, in Cash: l'indirizzo si rilegge prima di confermare. */
+interface AccessChange {
+  id: string;
+  name: string;
+  email: string;
+  allow: boolean;
+}
+
+function AccessDialog({
+  change: { id, name, email, allow },
+  onDone,
+  onClose,
+}: {
+  change: AccessChange;
+  onDone: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { act } = useStore();
+  return (
+    <ConfirmDialog
+      title={allow ? `Far entrare ${name}?` : `Togliere l’accesso a ${name}?`}
+      description={
+        allow
+          ? `Chi usa ${email} vedrà e potrà modificare tutti i conti della famiglia. Controlla bene l’indirizzo.`
+          : `${email} non potrà più entrare, da subito. I suoi conti e i suoi movimenti restano, e le banche che ha collegato continuano ad aggiornarsi.`
+      }
+      confirmLabel={allow ? 'Fai entrare' : 'Togli accesso'}
+      variant={allow ? 'default' : 'destructive'}
+      onConfirm={async () => {
+        await act(
+          () =>
+            allow
+              ? api('PUT', `/members/${id}/access`, { email })
+              : api('POST', `/members/${id}/access/revoke`, { email }),
+          allow ? `${name} può entrare in Cash` : 'Accesso tolto',
+        );
+        await onDone();
+      }}
+      onClose={onClose}
+    />
+  );
+}
+
 /** Una persona che non è ancora entrata in Cash ma ha conti o carte intestati. */
 function HolderDialog({
   member,
+  access,
+  onInvite,
   onClose,
 }: {
   member?: Member;
+  access?: AccessState;
+  /** Salvata un'email nuova, chi amministra può farla entrare subito. */
+  onInvite: (change: AccessChange) => void;
   onClose: () => void;
 }) {
   const { accounts, act, members, reload } = useStore();
@@ -93,9 +148,12 @@ function HolderDialog({
           merge: Boolean(twin),
           accountIds,
         };
-        if (member) await api('PUT', `/members/${member.id}`, input);
-        else await api('POST', '/members', input);
+        const { id } = member
+          ? (await api('PUT', `/members/${member.id}`, input), member)
+          : await api<{ id: string }>('POST', '/members', input);
         await reload();
+        if (access?.admin && typed && !twin && typed !== member?.pendingEmail)
+          onInvite({ id, name: name.trim(), email: typed, allow: true });
       }}
       onClose={onClose}
       footer={
@@ -125,7 +183,12 @@ function HolderDialog({
         description={
           twin
             ? `${twin.name} usa già questa email. Conti e pagamenti di ${member.name} passeranno a ${twin.name}, e resterà una sola voce. Non si può annullare.`
-            : 'Al primo accesso ritroverà i suoi conti. Per farla entrare, autorizza la stessa email anche in Cloudflare Access.'
+            : 'Al primo accesso ritroverà i suoi conti. ' +
+              (access?.admin
+                ? 'Dopo aver salvato, potrai farla entrare.'
+                : access?.ready
+                  ? 'Per farla entrare serve chi amministra Cash.'
+                  : 'Per farla entrare, autorizza la stessa email anche in Cloudflare Access.')
         }
         type="email"
         value={email}
@@ -166,6 +229,22 @@ function HolderDialog({
 
 export function Family() {
   const { accounts, counted, me, members, year } = useStore();
+  const [access, setAccess] = useState<AccessState>();
+  const [accessError, setAccessError] = useState<string>();
+  const [change, setChange] = useState<AccessChange>();
+  const loadAccess = useCallback(
+    () =>
+      api<AccessState>('GET', '/access').then(
+        (next) => {
+          setAccess(next);
+          setAccessError(undefined);
+        },
+        (cause: Error) => setAccessError(cause.message),
+      ),
+    [],
+  );
+  // Un'email cambiata o una persona in più cambiano anche gli accessi.
+  useEffect(() => void loadAccess(), [loadAccess, members]);
   const [editing, setEditing] = useState(false);
   const [holder, setHolder] = useState<{ member?: Member }>();
   return (
@@ -184,76 +263,112 @@ export function Family() {
         <CardHeader>
           <CardTitle>Persone</CardTitle>
           <CardDescription>
-            Aggiungi chi ha un conto o una carta. Chi può entrare in Cash si
-            decide invece in Cloudflare Access, e compare qui dopo il primo
-            accesso.
+            Aggiungi chi ha un conto o una carta.{' '}
+            {access?.admin
+              ? 'Con la sua email puoi anche farla entrare in Cash.'
+              : access?.ready
+                ? 'Chi può entrare in Cash lo decide chi lo amministra.'
+                : 'Chi può entrare in Cash si decide invece in Cloudflare Access, e compare qui dopo il primo accesso.'}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <ul className="divide-y">
-            {members.map((member) => (
-              <li
-                key={member.id}
-                className="flex flex-wrap items-center gap-3 py-3"
-              >
-                <span className="min-w-40 flex-1">
-                  <span className="flex items-center gap-2 font-medium">
-                    {member.name}
-                    {member.id === me.id ? (
-                      <>
-                        <Badge variant="secondary">Tu</Badge>
+            {members.map((member) => {
+              const email = member.email ?? member.pendingEmail;
+              const status = access?.members[member.id];
+              return (
+                <li
+                  key={member.id}
+                  className="flex flex-wrap items-center gap-3 py-3"
+                >
+                  <span className="min-w-40 flex-1">
+                    <span className="flex items-center gap-2 font-medium">
+                      {member.name}
+                      {member.id === me.id ? (
+                        <>
+                          <Badge variant="secondary">Tu</Badge>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Modifica il tuo nome"
+                            onClick={() => setEditing(true)}
+                          >
+                            <Pencil aria-hidden="true" />
+                          </Button>
+                        </>
+                      ) : member.email === null ? (
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          aria-label="Modifica il tuo nome"
-                          onClick={() => setEditing(true)}
+                          aria-label={`Modifica ${member.name}`}
+                          onClick={() => setHolder({ member })}
                         >
                           <Pencil aria-hidden="true" />
                         </Button>
-                      </>
-                    ) : member.email === null ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Modifica ${member.name}`}
-                        onClick={() => setHolder({ member })}
-                      >
-                        <Pencil aria-hidden="true" />
-                      </Button>
+                      ) : null}
+                    </span>
+                    <span className="block text-xs break-all text-muted-foreground">
+                      {member.email ??
+                        (member.pendingEmail
+                          ? `${member.pendingEmail} · ${status === 'denied' ? 'non può ancora entrare' : 'deve ancora entrare'}`
+                          : 'Non entra in Cash')}
+                      {member.email && status === 'denied'
+                        ? ' · accesso tolto'
+                        : ''}
+                    </span>
+                    {accounts.some((item) => item.ownerId === member.id) ? (
+                      <span className="block text-xs text-muted-foreground">
+                        {accounts
+                          .filter((item) => item.ownerId === member.id)
+                          .map((item) => item.name)
+                          .join(', ')}
+                      </span>
                     ) : null}
                   </span>
-                  <span className="block text-xs break-all text-muted-foreground">
-                    {member.email ??
-                      (member.pendingEmail
-                        ? `${member.pendingEmail} · deve ancora entrare`
-                        : 'Non entra in Cash')}
-                  </span>
-                  {accounts.some((item) => item.ownerId === member.id) ? (
-                    <span className="block text-xs text-muted-foreground">
-                      {accounts
-                        .filter((item) => item.ownerId === member.id)
-                        .map((item) => item.name)
-                        .join(', ')}
-                    </span>
+                  {email && status ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setChange({
+                          id: member.id,
+                          name: member.name,
+                          email,
+                          allow: status === 'denied',
+                        })
+                      }
+                    >
+                      {status === 'denied' ? (
+                        <UserCheck aria-hidden="true" />
+                      ) : (
+                        <UserX aria-hidden="true" />
+                      )}
+                      {status === 'denied' ? 'Fai entrare' : 'Togli accesso'}
+                    </Button>
                   ) : null}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigate(`/movimenti?persona=${member.id}`)}
-                >
-                  Pagati nel {year}:{' '}
-                  <Amount
-                    cents={
-                      totals(
-                        counted.filter((item) => item.paidBy === member.id),
-                      ).expense
-                    }
-                  />
-                </Button>
-              </li>
-            ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/movimenti?persona=${member.id}`)}
+                  >
+                    Pagati nel {year}:{' '}
+                    <Amount
+                      cents={
+                        totals(
+                          counted.filter((item) => item.paidBy === member.id),
+                        ).expense
+                      }
+                    />
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
+          {accessError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {accessError}
+            </p>
+          ) : null}
           <Button
             variant="outline"
             className="mt-3 max-md:w-full"
@@ -266,7 +381,19 @@ export function Family() {
       </Card>
       {editing ? <NameDialog onClose={() => setEditing(false)} /> : null}
       {holder ? (
-        <HolderDialog {...holder} onClose={() => setHolder(undefined)} />
+        <HolderDialog
+          {...holder}
+          access={access}
+          onInvite={setChange}
+          onClose={() => setHolder(undefined)}
+        />
+      ) : null}
+      {change ? (
+        <AccessDialog
+          change={change}
+          onDone={loadAccess}
+          onClose={() => setChange(undefined)}
+        />
       ) : null}
     </>
   );
