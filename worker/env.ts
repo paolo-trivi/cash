@@ -1,6 +1,8 @@
 export type Env = {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** Workers AI, per leggere gli scontrini. */
+  AI?: { run(model: string, input: object): Promise<unknown> };
   /** Identifica la versione pubblicata, per provarla prima di usarla. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   CF_ACCESS_TEAM_DOMAIN?: string;

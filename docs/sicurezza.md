@@ -25,6 +25,7 @@ L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`,
 | -------------------------------------------------- | ------------------------------------------------------------- |
 | Conti, movimenti, budget, scadenze                 | Database D1, nel tuo account Cloudflare                       |
 | Estratti conto                                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
+| Foto degli scontrini                               | Le legge Workers AI di Cloudflare; Cash non le conserva       |
 | Chiavi e indirizzi riservati                       | Segreti del Worker                                            |
 | Chiavi di Enable Banking                           | Database D1, cifrate con il segreto `EB_KEYS_SECRET`          |
 | Credenziali della banca                            | Si scrivono solo sul sito della banca, Cash non le vede       |
@@ -34,6 +35,8 @@ L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`,
 Le [notifiche](notifiche.md) passano dal servizio del browser, che non può leggerle. Con una copia del database si potrebbero però inviare avvisi falsi ai dispositivi attivi.
 
 Nella procedura guidata, il testo copiato dal pannello di Enable Banking contiene un codice che per circa un'ora dà accesso a quel profilo. Cash lo invia soltanto a Enable Banking, una volta, e non lo salva né lo scrive nei log.
+
+La foto di uno scontrino parte solo quando la scegli tu, rimpicciolita e senza il luogo dello scatto. La legge un modello di [Workers AI](https://developers.cloudflare.com/workers-ai/platform/data-usage/), che secondo Cloudflare non la conserva e non la usa per addestrare modelli. Cash non la scrive nel database né nei log. La lettura può avvenire anche fuori dall'Unione europea.
 
 Senza banche collegate, nessun movimento passa da intermediari. L'app non contiene pubblicità né strumenti di tracciamento.
 

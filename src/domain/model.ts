@@ -160,6 +160,14 @@ export const transactionInput = z.strictObject({
   excluded: z.boolean(),
 });
 
+/** La foto di uno scontrino, già rimpicciolita dal telefono. */
+export const receiptInput = z.strictObject({
+  image: z
+    .string()
+    .max(4_000_000, 'La foto è troppo grande.')
+    .regex(/^data:image\/jpeg;base64,[\w+/]+=*$/, 'La foto non è valida.'),
+});
+
 const ids = z.array(id).min(1).max(5000);
 export const bulkInput = z.discriminatedUnion('action', [
   z.strictObject({
@@ -500,6 +508,8 @@ export interface Bootstrap {
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];
+  /** Cash può leggere le foto degli scontrini. */
+  canScan: boolean;
   automation: Automation;
 }
 export interface ImportResult {

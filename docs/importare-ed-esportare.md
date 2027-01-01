@@ -26,6 +26,20 @@ In **Conti**, ogni conto mostra il periodo coperto dagli estratti e gli eventual
 > [!TIP]
 > Il saldo di un conto comprende tutti i suoi movimenti. Se il conto è collegato alla banca, resta giusto da solo. Altrimenti, dopo aver importato un periodo passato, controllalo e, se serve, correggilo con il saldo di oggi.
 
+## Dagli scontrini
+
+In **Nuovo movimento** tocca **Fotografa lo scontrino**: puoi scattare o scegliere una foto. Cash compila importo, data, negozio e, se conosce già il negozio, la categoria. Controlla sempre prima di salvare: con una foto mossa o uno scontrino sbiadito alcuni campi restano vuoti. I buoni pasto si tolgono dal totale.
+
+La stessa spesa può arrivare anche dalla banca:
+
+- **Se c'è già,** Cash la mostra e chiede se è la stessa. Rispondendo sì, aggiunge nome e categoria a quel movimento.
+- **Se arriva dopo,** si unisce a quella dello scontrino, quando l'importo è uguale e le date distano al massimo cinque giorni.
+- **Se hai scelto il conto sbagliato** fra due conti collegati, Cash se ne accorge dopo una decina di giorni e tiene solo il movimento della banca. Lo fa solo se importo e negozio coincidono.
+
+Le spese in contanti vanno su un conto di tipo **Contanti**. Segna i prelievi come trasferimenti verso quel conto, altrimenti contano due volte.
+
+Cloudflare legge circa 90 scontrini al giorno senza costi. Con il piano gratuito, oltre quel numero si scrive a mano fino al giorno dopo.
+
 ## Le categorie
 
 Mentre importi, Cash assegna le categorie con le **regole automatiche**: se ne valgono più di una, vince quella con il testo più lungo. I movimenti che nessuna regola riconosce restano senza categoria. Quando crei una regola nuova, vale anche per loro.

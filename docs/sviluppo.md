@@ -16,6 +16,8 @@ npm run dev                      # http://localhost:8787
 
 Il database locale sta in `.wrangler/`, separato da quello pubblicato. Per ripartire da zero, elimina quella cartella.
 
+Sul computer la lettura degli scontrini non funziona: usa Workers AI, che esiste solo su Cloudflare. Per questo `npm run dev` avvia Wrangler con `--local`, che non chiede un account.
+
 ## Comandi
 
 | Comando                     | Cosa fa                                                    |
@@ -43,6 +45,7 @@ flowchart LR
   C[Ogni mattina] --> W
   W --> B[Enable Banking]
   W --> Q[Borsa Italiana]
+  W --> I[Workers AI, per gli scontrini]
   E[Ricevute PayPal] --> W
 ```
 
