@@ -102,6 +102,32 @@ function DueRow({ item, today }: { item: Recurring; today: string }) {
   );
 }
 
+/** Sotto il saldo, con i figli: i loro risparmi e il patrimonio con e senza. */
+function WealthRows({ rows }: { rows: [label: string, cents: number][] }) {
+  return (
+    <a
+      href="/patrimonio"
+      className="mt-2 block rounded-sm border-t pt-2 outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={(event) => {
+        event.preventDefault();
+        navigate('/patrimonio');
+      }}
+    >
+      {rows.map(([label, cents]) => (
+        <span
+          key={label}
+          className="flex justify-between gap-x-3 py-1 max-md:text-sm lg:max-2xl:flex-col"
+        >
+          <span>{label}</span>
+          <span className="font-medium text-foreground tabular-nums">
+            <Amount cents={cents} />
+          </span>
+        </span>
+      ))}
+    </a>
+  );
+}
+
 export function Dashboard() {
   const {
     accounts,
@@ -142,6 +168,10 @@ export function Dashboard() {
   const inPeriod = inRange(counted, range);
 
   const { available, net } = balances(own);
+  // I conti della famiglia non comprendono quelli dei figli: insieme sono tutti
+  // i conti, ognuno contato una volta.
+  const childAccounts = accounts.filter((item) => item.child);
+  const ofChildren = !scope && childAccounts.length ? childAccounts : undefined;
   const current = totals(inPeriod);
   const before = previousPeriod(period, today);
   // Senza movimenti prima, per esempio con un conto appena aggiunto, il
@@ -205,11 +235,17 @@ export function Dashboard() {
           icon={Wallet}
           value={<Amount cents={available} living />}
         >
-          {net === available ? (
+          {ofChildren ? (
+            <WealthRows
+              rows={[
+                ['Risparmi dei figli', balances(ofChildren).net],
+                ['Patrimonio senza figli', net],
+                ['Patrimonio con i figli', balances(accounts).net],
+              ]}
+            />
+          ) : net === available ? (
             scope ? (
               'Solo i conti scelti'
-            ) : accounts.some((item) => item.child) ? (
-              'Senza i soldi dei figli'
             ) : (
               'Tutti i conti'
             )
