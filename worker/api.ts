@@ -5,11 +5,13 @@ import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
 import { withImportKeys } from '../src/domain/import-keys';
 import {
   accountInput,
+  accountOrderInput,
   bankAccountInput,
   bankConnectInput,
   budgetInput,
   bulkInput,
   categoryInput,
+  holderInput,
   importInput,
   memberInput,
   recurringConfirmInput,
@@ -107,10 +109,18 @@ async function transaction(db: D1Database, id: string): Promise<Transaction> {
   return row ? flags(row, 'excluded', 'imported') : missing();
 }
 
+/**
+ * Chi non entra in Cash ha un segnaposto al posto dell'email. Senza chiocciola,
+ * non può coincidere con l'email verificata da Access.
+ */
+const HOLDER = 'senza-accesso:';
+const IS_HOLDER = `email LIKE '${HOLDER}%'`;
+const MEMBER_COLUMNS = `id, iif(${IS_HOLDER}, NULL, email) AS email, name`;
+
 /** Il primo accesso di un'email ammessa da Access crea il membro. */
 async function memberFor(db: D1Database, email: string): Promise<Member> {
   const find = db
-    .prepare('SELECT id, email, name FROM members WHERE email = ?')
+    .prepare(`SELECT ${MEMBER_COLUMNS} FROM members WHERE email = ?`)
     .bind(email);
   const existing = await find.first<Member>();
   if (existing) return existing;
@@ -142,14 +152,14 @@ export async function readState(env: Env): Promise<Omit<Bootstrap, 'me'>> {
     imports,
     years,
   ] = (await db.batch([
-    db.prepare('SELECT id, email, name FROM members ORDER BY name'),
+    db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
     db.prepare(`SELECT a.id, a.name, a.kind, a.bank, a.owner_id AS ownerId,
         a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
         a.quoted_at AS quotedAt,
         a.opening_balance + ifnull(sum(t.amount), 0) AS balance,
         count(t.id) AS count
       FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
-      GROUP BY a.id ORDER BY a.archived, a.name`),
+      GROUP BY a.id ORDER BY a.archived, a.position, a.name`),
     db.prepare(`SELECT id, name, parent_id AS parentId, icon, excluded
       FROM categories ORDER BY name`),
     db.prepare(`SELECT id, match_text AS matchText, category_id AS categoryId
@@ -242,13 +252,80 @@ api.put('/me', async (c) => {
   return c.body(null, 204);
 });
 
+/** Intesta alla persona i conti indicati, e toglie gli altri che aveva. */
+const assignAccounts = (db: D1Database, id: string, accountIds: string[]) =>
+  db
+    .prepare(
+      `UPDATE accounts
+        SET owner_id = iif(id IN (SELECT value FROM json_each(?2)), ?1, NULL)
+        WHERE owner_id = ?1 OR id IN (SELECT value FROM json_each(?2))`,
+    )
+    .bind(id, JSON.stringify(accountIds));
+
+/** Solo chi non entra in Cash si può modificare o togliere da qui. */
+async function checkHolder(db: D1Database, id: string) {
+  const row = await db
+    .prepare(`SELECT 1 FROM members WHERE id = ? AND ${IS_HOLDER}`)
+    .bind(id)
+    .first();
+  if (!row) missing();
+}
+/** Negli elenchi e nel CSV la persona si riconosce dal nome. */
+async function checkName(db: D1Database, name: string, id = '') {
+  const row = await db
+    .prepare('SELECT 1 FROM members WHERE lower(name) = lower(?) AND id <> ?')
+    .bind(name, id)
+    .first();
+  if (row) fail(409, 'Esiste già una persona con questo nome.');
+}
+
+api.post('/members', async (c) => {
+  const { name, accountIds } = await input(c, holderInput);
+  const db = c.env.DB;
+  await checkName(db, name);
+  const id = crypto.randomUUID();
+  await db.batch([
+    db
+      .prepare('INSERT INTO members (id, email, name) VALUES (?, ?, ?)')
+      .bind(id, HOLDER + id, name),
+    assignAccounts(db, id, accountIds),
+  ]);
+  return c.json({ id }, 201);
+});
+api.put('/members/:id', async (c) => {
+  const { name, accountIds } = await input(c, holderInput);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  await checkHolder(db, id);
+  await checkName(db, name, id);
+  await db.batch([
+    db.prepare('UPDATE members SET name = ? WHERE id = ?').bind(name, id),
+    assignAccounts(db, id, accountIds),
+  ]);
+  return c.body(null, 204);
+});
+/** I suoi conti tornano di tutta la famiglia; con movimenti o scadenze non si elimina. */
+api.delete('/members/:id', async (c) => {
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  await checkHolder(db, id);
+  await db.batch([
+    assignAccounts(db, id, []),
+    db.prepare('DELETE FROM members WHERE id = ?').bind(id),
+  ]);
+  return c.body(null, 204);
+});
+
 api.post('/accounts', async (c) => {
   const value = await input(c, accountInput);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO accounts
-      (id, name, kind, bank, owner_id, opening_balance, archived, isin, nominal)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, name, kind, bank, owner_id, opening_balance, archived, isin, nominal,
+        position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+        -- In fondo, se i conti sono già stati riordinati.
+        (SELECT ifnull(max(position) + (max(position) > 0), 0) FROM accounts))`,
   )
     .bind(
       id,
@@ -263,6 +340,16 @@ api.post('/accounts', async (c) => {
     )
     .run();
   return c.json({ id }, 201);
+});
+api.put('/accounts/order', async (c) => {
+  const { ids } = await input(c, accountOrderInput);
+  await run(
+    c.env.DB.prepare(
+      `UPDATE accounts SET position = item.key + 1
+        FROM json_each(?) AS item WHERE item.value = accounts.id`,
+    ).bind(JSON.stringify(ids)),
+  );
+  return c.body(null, 204);
 });
 api.put('/accounts/:id', async (c) => {
   const value = await input(c, accountInput);

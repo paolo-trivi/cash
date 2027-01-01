@@ -1,8 +1,15 @@
 import { useState } from 'react';
-import { LogOut, Pencil } from 'lucide-react';
+import { LogOut, Pencil, Trash2, UserPlus } from 'lucide-react';
+import type { HolderInput, Member } from '@domain/model';
 import { totals } from '@domain/summary';
 import { Amount } from '@/components/Amount';
-import { FormDialog, PageHeader, TextField } from '@/components/shared';
+import {
+  ConfirmDialog,
+  FormDialog,
+  PageHeader,
+  TextField,
+} from '@/components/shared';
+import { CheckField } from '@/components/TransactionDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,9 +46,106 @@ function NameDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Una persona che non entra in Cash ma ha conti o carte intestati. */
+function HolderDialog({
+  member,
+  onClose,
+}: {
+  member?: Member;
+  onClose: () => void;
+}) {
+  const { accounts, act, members, reload } = useStore();
+  const [name, setName] = useState(member?.name ?? '');
+  const [accountIds, setAccountIds] = useState(() =>
+    member
+      ? accounts
+          .filter((item) => item.ownerId === member.id)
+          .map((item) => item.id)
+      : [],
+  );
+  const [deleting, setDeleting] = useState(false);
+
+  if (deleting && member)
+    return (
+      <ConfirmDialog
+        title={`Eliminare ${member.name}?`}
+        description="I suoi conti restano, intestati a tutta la famiglia. Se ha pagato dei movimenti o delle scadenze, non si può eliminare."
+        confirmLabel="Elimina"
+        onConfirm={() =>
+          act(() => api('DELETE', `/members/${member.id}`), 'Persona eliminata')
+        }
+        onClose={onClose}
+      />
+    );
+  return (
+    <FormDialog
+      title={member ? 'Modifica persona' : 'Aggiungi persona'}
+      description="Serve a intestarle conti e carte: non potrà entrare in Cash."
+      onSubmit={async () => {
+        const input: HolderInput = { name, accountIds };
+        if (member) await api('PUT', `/members/${member.id}`, input);
+        else await api('POST', '/members', input);
+        await reload();
+      }}
+      onClose={onClose}
+      footer={
+        member ? (
+          <Button
+            type="button"
+            variant="destructive"
+            className="md:mr-auto"
+            onClick={() => setDeleting(true)}
+          >
+            <Trash2 aria-hidden="true" />
+            Elimina
+          </Button>
+        ) : null
+      }
+    >
+      <TextField
+        label="Nome"
+        value={name}
+        onChange={setName}
+        maxLength={80}
+        required
+        autoFocus={!member}
+      />
+      {accounts.length ? (
+        <fieldset className="grid gap-4">
+          <legend className="mb-3 text-sm font-medium">
+            Conti e carte intestati
+          </legend>
+          {accounts.map((item) => {
+            const owner = members.find(
+              (entry) => entry.id === item.ownerId && entry.id !== member?.id,
+            );
+            return (
+              <CheckField
+                key={item.id}
+                label={
+                  owner ? `${item.name} (ora di ${owner.name})` : item.name
+                }
+                checked={accountIds.includes(item.id)}
+                onChange={(checked) =>
+                  setAccountIds((ids) =>
+                    checked
+                      ? [...ids, item.id]
+                      : ids.filter((id) => id !== item.id),
+                  )
+                }
+              />
+            );
+          })}
+        </fieldset>
+      ) : null}
+    </FormDialog>
+  );
+}
+
 export function Family() {
-  const { counted, me, members, year } = useStore();
+  const { accounts, counted, me, members, year } = useStore();
   const [editing, setEditing] = useState(false);
+  const [holder, setHolder] = useState<{ member?: Member }>();
   return (
     <>
       <PageHeader
@@ -58,8 +162,9 @@ export function Family() {
         <CardHeader>
           <CardTitle>Persone</CardTitle>
           <CardDescription>
-            Chi può entrare si decide in Cloudflare Access. Una persona compare
-            qui dopo il suo primo accesso.
+            Aggiungi chi ha un conto o una carta. Chi può entrare in Cash si
+            decide invece in Cloudflare Access, e compare qui dopo il primo
+            accesso.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -84,11 +189,28 @@ export function Family() {
                           <Pencil aria-hidden="true" />
                         </Button>
                       </>
+                    ) : member.email === null ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Modifica ${member.name}`}
+                        onClick={() => setHolder({ member })}
+                      >
+                        <Pencil aria-hidden="true" />
+                      </Button>
                     ) : null}
                   </span>
                   <span className="block text-xs break-all text-muted-foreground">
-                    {member.email}
+                    {member.email ?? 'Non entra in Cash'}
                   </span>
+                  {accounts.some((item) => item.ownerId === member.id) ? (
+                    <span className="block text-xs text-muted-foreground">
+                      {accounts
+                        .filter((item) => item.ownerId === member.id)
+                        .map((item) => item.name)
+                        .join(', ')}
+                    </span>
+                  ) : null}
                 </span>
                 <Button
                   variant="outline"
@@ -107,9 +229,20 @@ export function Family() {
               </li>
             ))}
           </ul>
+          <Button
+            variant="outline"
+            className="mt-3 max-md:w-full"
+            onClick={() => setHolder({})}
+          >
+            <UserPlus aria-hidden="true" />
+            Aggiungi persona
+          </Button>
         </CardContent>
       </Card>
       {editing ? <NameDialog onClose={() => setEditing(false)} /> : null}
+      {holder ? (
+        <HolderDialog {...holder} onClose={() => setHolder(undefined)} />
+      ) : null}
     </>
   );
 }

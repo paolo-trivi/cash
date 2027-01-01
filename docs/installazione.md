@@ -68,7 +68,9 @@ L'app va aperta con la connessione attiva. Quando torni su Cash dopo un po', i d
 
 ## Aggiungere o togliere una persona
 
-Modifica gli indirizzi nella policy di Access. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
+**Solo per intestarle un conto o una carta.** In **Famiglia** tocca **Aggiungi persona**, scrivi il nome e scegli i conti. Non potrà entrare in Cash.
+
+**Per farla entrare in Cash.** Modifica gli indirizzi nella policy di Access. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
 
 ## Installare una versione nuova
 

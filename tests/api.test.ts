@@ -111,6 +111,60 @@ describe('conti e movimenti', () => {
     expect((await bootstrap()).accounts[0]!.balance).toBe(70_00);
   });
 
+  it('intesta conti a chi non entra in Cash', async () => {
+    const [mine, card] = [await account('Conto'), await account('Carta')];
+    const carla = await create('/members', {
+      name: 'Carla',
+      accountIds: [card],
+    });
+    const owners = async () =>
+      Object.fromEntries(
+        (await bootstrap()).accounts.map((item) => [item.id, item.ownerId]),
+      );
+    const state = await bootstrap();
+    expect(state.members.find((item) => item.id === carla)).toEqual({
+      id: carla,
+      name: 'Carla',
+      email: null,
+    });
+    expect(state.me.email).toBe('anna@example.com');
+    expect(await owners()).toEqual({ [mine]: null, [card]: carla });
+    expect(
+      await call('POST', '/members', { name: 'carla', accountIds: [] }),
+    ).toMatchObject({ status: 409 });
+    await call('PUT', `/members/${carla}`, {
+      name: 'Carla B.',
+      accountIds: [mine],
+    });
+    expect(await owners()).toEqual({ [mine]: carla, [card]: null });
+
+    // Chi entra con Access non si modifica né si elimina da qui.
+    expect((await call('DELETE', `/members/${state.me.id}`)).status).toBe(404);
+    const paid = await create(
+      '/transactions',
+      movement(mine, -5_00, { paidBy: carla }),
+    );
+    expect((await call('DELETE', `/members/${carla}`)).status).toBe(409);
+    expect(await owners()).toEqual({ [mine]: carla, [card]: null });
+    await call('POST', '/transactions/bulk', { action: 'delete', ids: [paid] });
+    expect((await call('DELETE', `/members/${carla}`)).status).toBe(204);
+    expect(await owners()).toEqual({ [mine]: null, [card]: null });
+  });
+
+  it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {
+    const names = async () =>
+      (await bootstrap()).accounts.map((item) => item.name);
+    const b = await account('B');
+    const a = await account('A');
+    expect(await names()).toEqual(['A', 'B']);
+    expect((await call('PUT', '/accounts/order', { ids: [b, a] })).status).toBe(
+      204,
+    );
+    expect(await names()).toEqual(['B', 'A']);
+    await account('0');
+    expect(await names()).toEqual(['B', 'A', '0']);
+  });
+
   it('accetta un mutuo con il debito residuo negativo', async () => {
     await account('Mutuo', { kind: 'loan', openingBalance: -1000_00 });
     expect((await bootstrap()).accounts[0]).toMatchObject({
