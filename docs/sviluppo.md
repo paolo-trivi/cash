@@ -60,6 +60,7 @@ flowchart LR
 
 - **Importi:** sono centesimi interi con segno. Le entrate sono positive, le uscite negative.
 - **Trasferimenti:** sono due movimenti con lo stesso `transfer_id` e non contano nei totali.
+- **Persone:** nelle viste di una persona contano i movimenti dei conti intestati a lei, chiunque abbia pagato. I conti di tutta la famiglia stanno sotto «Comuni», così le viste sommate danno il totale. I trasferimenti con gli altri si mostrano a parte.
 - **Migrazioni:** si aggiunge un file nuovo. Quelle già pubblicate non si modificano, e il codice di prima deve funzionare anche con lo schema nuovo ([perché](pubblicazione.md#modificare-il-database)).
 - **Accesso:** nessuna rotta può precedere la verifica in `worker/app.ts`.
 - **Dati di prova:** nei test e nelle schermate solo nomi e importi inventati.

@@ -277,6 +277,8 @@ export interface Transaction extends TransactionInput {
   time: string | null;
   createdBy: string;
   transferId: string | null;
+  /** Il conto dall'altra parte del trasferimento. */
+  transferAccountId: string | null;
   imported: boolean;
   /** Viene da una banca collegata: importo e conto non si cambiano. */
   synced: boolean;

@@ -1,4 +1,10 @@
-import { Fragment, useDeferredValue, useMemo, useState } from 'react';
+import {
+  Fragment,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { cn } from 'cn';
 import {
   ArrowLeftRight,
@@ -14,6 +20,8 @@ import {
 } from 'lucide-react';
 import { exportCsv } from '@domain/csv';
 import type { BulkInput, Transaction } from '@domain/model';
+import { scopes, SHARED } from '@domain/owners';
+import { parsePeriod } from '@domain/periods';
 import {
   countedTransactions,
   EMPTY_FILTER,
@@ -48,7 +56,7 @@ import {
 import { SelectField } from '@/components/ui/selection-field';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { api } from '@/lib/api';
-import { dayIt, monthIt, movements } from '@/lib/format';
+import { dayIt, monthIt, movements, periodIt } from '@/lib/format';
 import { useStore } from '@/lib/store';
 
 const PAGE = 100;
@@ -58,9 +66,10 @@ type Dialog =
 
 function initialFilter(): TransactionFilter {
   const query = new URLSearchParams(location.search);
+  const period = query.get('periodo') ?? query.get('mese') ?? '';
   return {
     ...EMPTY_FILTER,
-    month: query.get('mese') ?? '',
+    period: parsePeriod(period) ? period : '',
     categoryId: query.get('categoria') ?? '',
     accountId: query.get('conto') ?? '',
     memberId: query.get('persona') ?? '',
@@ -80,7 +89,7 @@ function download(name: string, content: string) {
 
 export function Transactions() {
   const store = useStore();
-  const { accounts, act, categories, members, transactions, year } = store;
+  const { accounts, act, categories, loaded, members, setPeriod, year } = store;
   const [filter, setFilter] = useState(initialFilter);
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -93,10 +102,17 @@ export function Transactions() {
   const paidByOptions = useMemberOptions('Nessuno');
   const categoryOptions = useCategoryOptions();
 
+  // Un indirizzo aperto da capo può chiedere un periodo non ancora letto.
+  const [asked] = useState(filter.period);
+  useEffect(() => {
+    if (asked) setPeriod(asked);
+  }, [asked, setPeriod]);
+
   const deferred = useDeferredValue(filter);
+  const transactions = deferred.period ? loaded : store.transactions;
   const rows = useMemo(
-    () => filterTransactions(transactions, categories, deferred),
-    [transactions, categories, deferred],
+    () => filterTransactions(transactions, categories, accounts, deferred),
+    [transactions, categories, accounts, deferred],
   );
   const sum = useMemo(
     () => totals(countedTransactions(rows, categories)),
@@ -148,13 +164,18 @@ export function Transactions() {
       />
     </InputGroup>
   );
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const value = `${year}-${String(index + 1).padStart(2, '0')}`;
+    return { value, label: monthIt(value) };
+  });
   const choices = {
-    month: [
+    period: [
       { value: '', label: 'Tutto l’anno' },
-      ...Array.from({ length: 12 }, (_, index) => {
-        const value = `${year}-${String(index + 1).padStart(2, '0')}`;
-        return { value, label: monthIt(value) };
-      }),
+      // Il periodo arrivato dalla Panoramica può non essere un mese.
+      ...(filter.period && !months.some((item) => item.value === filter.period)
+        ? [{ value: filter.period, label: periodIt(filter.period) }]
+        : []),
+      ...months,
     ],
     direction: [
       { value: '', label: 'Tutti i tipi' },
@@ -164,6 +185,10 @@ export function Transactions() {
     ],
     accountId: [
       { value: '', label: 'Tutti i conti' },
+      ...scopes(accounts, members).map(({ value, label }) => ({
+        value,
+        label: value === SHARED ? 'Conti comuni' : `Conti di ${label}`,
+      })),
       ...accounts.map((item) => ({ value: item.id, label: item.name })),
     ],
     categoryId: [
@@ -186,8 +211,23 @@ export function Transactions() {
     ),
   });
   const fields = [
-    { label: 'Anno', control: <YearPicker /> },
-    select('month', 'Mese'),
+    {
+      label: 'Anno',
+      control: (
+        <YearPicker
+          onPick={(value) =>
+            set({
+              // Lo stesso mese nell'anno scelto; un altro periodo non vale più.
+              period:
+                filter.period.length === 7
+                  ? `${value}${filter.period.slice(4)}`
+                  : '',
+            })
+          }
+        />
+      ),
+    },
+    select('period', 'Periodo'),
     select('direction', 'Tipo'),
     select('accountId', 'Conto'),
     {
@@ -246,7 +286,7 @@ export function Transactions() {
             disabled: !rows.length,
             onClick: () =>
               download(
-                `cash-${filter.month || year}.csv`,
+                `cash-${filter.period || year}.csv`,
                 exportCsv(rows, { accounts, categories, members }),
               ),
           },

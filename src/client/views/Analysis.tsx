@@ -8,6 +8,9 @@ import {
   ChevronDown,
   Scale,
 } from 'lucide-react';
+import type { Transaction } from '@domain/model';
+import { inScope } from '@domain/owners';
+import { periodMonths } from '@domain/periods';
 import {
   categoryLabel,
   expenseFlow,
@@ -20,6 +23,7 @@ import {
 import { Amount } from '@/components/Amount';
 import { MonthlyBars, ShareBar } from '@/components/charts';
 import { MoneyFlowChart } from '@/components/MoneyFlowChart';
+import { ExchangeCard, PersonPicker } from '@/components/PersonView';
 import { EmptyState, PageHeader, YearPicker } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import {
@@ -107,10 +111,17 @@ function SliceList({ slices, total }: { slices: Slice[]; total: number }) {
 
 export function Analysis() {
   const isMobile = useIsMobile();
-  const { categories, counted, members, year } = useStore();
+  const store = useStore();
+  const { accounts, categories, members, scope, year } = store;
   const [chosen, setChosen] = useState('');
+  const { own, counted } = useMemo(() => {
+    const chosen = new Set(inScope(accounts, scope).map((item) => item.id));
+    const only = (items: Transaction[]) =>
+      items.filter((item) => chosen.has(item.accountId));
+    return { own: only(store.transactions), counted: only(store.counted) };
+  }, [accounts, scope, store.transactions, store.counted]);
   const data = useMemo(() => {
-    const months = monthlyTotals(counted, year);
+    const months = monthlyTotals(counted, periodMonths(String(year)));
     const slices = expensesByCategory(counted, categories);
     const byMonth = months.map(
       ({ month }) =>
@@ -129,12 +140,17 @@ export function Analysis() {
     (item) => item.income || item.expense,
   ).length;
 
+  const header = (
+    <PageHeader title="Analisi">
+      <PersonPicker />
+      <YearPicker />
+    </PageHeader>
+  );
+
   if (!counted.length)
     return (
       <>
-        <PageHeader title="Analisi">
-          <YearPicker />
-        </PageHeader>
+        {header}
         <EmptyState
           icon={ChartColumn}
           title={`Nessun dato per il ${year}`}
@@ -161,9 +177,7 @@ export function Analysis() {
 
   return (
     <>
-      <PageHeader title="Analisi">
-        <YearPicker />
-      </PageHeader>
+      {header}
       <StatGroup label={`Riepilogo ${year}`}>
         <StatCard
           title="Entrate"
@@ -189,6 +203,7 @@ export function Analysis() {
           con movimenti
         </StatCard>
       </StatGroup>
+      <ExchangeCard transactions={own} />
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader>
@@ -331,26 +346,28 @@ export function Analysis() {
               </Table>
             </CardContent>
           </Card>
-          <Card className="min-w-0">
-            <CardHeader>
-              <CardTitle>Chi ha pagato</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ul className="grid grid-cols-1 gap-3">
-                {people.map((person) => (
-                  <li key={person.id} className="grid gap-1.5">
-                    <span className="flex justify-between gap-3">
-                      {person.name}
-                      <span className="font-medium tabular-nums">
-                        <Amount cents={person.amount} />
+          {scope ? null : (
+            <Card className="min-w-0">
+              <CardHeader>
+                <CardTitle>Chi ha pagato</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ul className="grid grid-cols-1 gap-3">
+                  {people.map((person) => (
+                    <li key={person.id} className="grid gap-1.5">
+                      <span className="flex justify-between gap-3">
+                        {person.name}
+                        <span className="font-medium tabular-nums">
+                          <Amount cents={person.amount} />
+                        </span>
                       </span>
-                    </span>
-                    <ShareBar value={person.amount} max={people[0]!.amount} />
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+                      <ShareBar value={person.amount} max={people[0]!.amount} />
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
         </>
       ) : null}
     </>

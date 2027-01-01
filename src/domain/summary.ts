@@ -1,4 +1,13 @@
+import type { DateRange } from './dates';
 import type { Account, Budget, Category, Transaction } from './model';
+import { inScope } from './owners';
+import {
+  daysBetween,
+  parsePeriod,
+  type Period,
+  periodMonths,
+  periodRange,
+} from './periods';
 
 export const UNCATEGORIZED = 'none';
 
@@ -74,35 +83,38 @@ export function totals(transactions: Pick<Transaction, 'amount'>[]): Totals {
   return { income, expense, net: income - expense };
 }
 
-/** Entrate e uscite accumulate giorno per giorno, dal primo del mese a `last`. */
+/** I movimenti fra due date comprese. */
+export const inRange = <T extends Pick<Transaction, 'date'>>(
+  transactions: T[],
+  { from, to }: DateRange,
+): T[] => transactions.filter((item) => item.date >= from && item.date <= to);
+
+/** Entrate e uscite accumulate giorno per giorno. */
 export function dailyProgress(
   transactions: Pick<Transaction, 'amount' | 'date'>[],
-  last: string,
+  { from, to }: DateRange,
 ): { income: number[]; expense: number[] } {
-  const income: number[] = [];
-  const expense: number[] = [];
-  for (let day = 1; day <= Number(last.slice(8)); day++) {
-    const date = `${last.slice(0, 8)}${String(day).padStart(2, '0')}`;
-    const { income: gained, expense: spent } = totals(
-      transactions.filter((item) => item.date === date),
-    );
-    income.push((income.at(-1) ?? 0) + gained);
-    expense.push((expense.at(-1) ?? 0) + spent);
+  const income = Array<number>(daysBetween(from, to) + 1).fill(0);
+  const expense = [...income];
+  for (const { amount, date } of inRange(transactions, { from, to })) {
+    const day = daysBetween(from, date);
+    if (amount > 0) income[day]! += amount;
+    else expense[day]! -= amount;
   }
+  for (const series of [income, expense])
+    for (let day = 1; day < series.length; day++)
+      series[day]! += series[day - 1]!;
   return { income, expense };
 }
 
 export const monthlyTotals = (
   transactions: Pick<Transaction, 'amount' | 'date'>[],
-  year: number,
+  months: string[],
 ): (Totals & { month: string })[] =>
-  Array.from({ length: 12 }, (_, index) => {
-    const month = `${year}-${String(index + 1).padStart(2, '0')}`;
-    return {
-      month,
-      ...totals(transactions.filter((item) => item.date.startsWith(month))),
-    };
-  });
+  months.map((month) => ({
+    month,
+    ...totals(transactions.filter((item) => item.date.startsWith(month))),
+  }));
 
 export interface Slice {
   id: string;
@@ -185,40 +197,58 @@ export interface BudgetProgress {
   spent: number;
 }
 /**
- * Speso netto del mese contro il budget: i rimborsi nella categoria riducono
- * lo speso, e una categoria principale comprende le sue sottocategorie.
+ * Speso netto del periodo contro il budget: i rimborsi nella categoria riducono
+ * lo speso, e una categoria principale comprende le sue sottocategorie. Contano
+ * i mesi che hanno un budget; di un mese preso in parte, la quota dei giorni.
  */
 export function budgetProgress(
   budgets: Budget[],
   counted: Transaction[],
   categories: Category[],
-  month: string,
+  period: Period,
 ): BudgetProgress[] {
-  const inMonth = counted.filter((item) => item.date.startsWith(month));
-  return [...budgetsFor(budgets, month)]
-    .map(([categoryId, budget]) => {
+  const range = periodRange(period);
+  const sums = new Map<string, { budget: number; net: number }>();
+  for (const month of periodMonths(period)) {
+    const whole = periodRange(month);
+    const part = {
+      from: range.from > whole.from ? range.from : whole.from,
+      to: range.to < whole.to ? range.to : whole.to,
+    };
+    const share =
+      (daysBetween(part.from, part.to) + 1) /
+      (daysBetween(whole.from, whole.to) + 1);
+    const inMonth = inRange(counted, part);
+    for (const [categoryId, budget] of budgetsFor(budgets, month)) {
       const included = new Set([
         categoryId,
         ...categories
           .filter((item) => item.parentId === categoryId)
           .map((item) => item.id),
       ]);
-      const net = inMonth
-        .filter((item) => item.categoryId && included.has(item.categoryId))
-        .reduce((sum, item) => sum - item.amount, 0);
-      return {
-        categoryId,
-        name: categoryLabel(categories, categoryId),
-        budget,
-        spent: Math.max(0, net),
-      };
-    })
+      const sum = sums.get(categoryId) ?? { budget: 0, net: 0 };
+      sums.set(categoryId, sum);
+      sum.budget += budget * share;
+      for (const item of inMonth)
+        if (item.categoryId && included.has(item.categoryId))
+          sum.net -= item.amount;
+    }
+  }
+  return [...sums]
+    .map(([categoryId, { budget, net }]) => ({
+      categoryId,
+      name: categoryLabel(categories, categoryId),
+      budget: Math.max(1, Math.round(budget)),
+      spent: Math.max(0, net),
+    }))
     .sort((a, b) => b.spent / b.budget - a.spent / a.budget);
 }
 
 export interface TransactionFilter {
   query: string;
-  month: string;
+  /** Un periodo; vuoto per tutti i movimenti. */
+  period: Period;
+  /** Un conto, oppure tutti quelli di una persona. */
   accountId: string;
   categoryId: string;
   memberId: string;
@@ -226,7 +256,7 @@ export interface TransactionFilter {
 }
 export const EMPTY_FILTER: TransactionFilter = {
   query: '',
-  month: '',
+  period: '',
   accountId: '',
   categoryId: '',
   memberId: '',
@@ -236,6 +266,7 @@ export const EMPTY_FILTER: TransactionFilter = {
 export function filterTransactions(
   transactions: Transaction[],
   categories: Category[],
+  accounts: Pick<Account, 'id' | 'ownerId'>[],
   filter: TransactionFilter,
 ): Transaction[] {
   const fold = (text: string) =>
@@ -247,9 +278,13 @@ export function filterTransactions(
       .filter((item) => item.parentId === filter.categoryId)
       .map((item) => item.id),
   ]);
+  const range = parsePeriod(filter.period);
+  const chosen = new Set(
+    inScope(accounts, filter.accountId).map((item) => item.id),
+  );
   return transactions.filter((item) => {
-    if (filter.month && !item.date.startsWith(filter.month)) return false;
-    if (filter.accountId && item.accountId !== filter.accountId) return false;
+    if (range && (item.date < range.from || item.date > range.to)) return false;
+    if (filter.accountId && !chosen.has(item.accountId)) return false;
     if (filter.memberId && item.paidBy !== filter.memberId) return false;
     if (filter.direction === 'transfer' && !item.transferId) return false;
     if (
