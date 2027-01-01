@@ -246,6 +246,8 @@ export const bulkInput = z.discriminatedUnion('action', [
     /** Tutto l'importo, oppure niente: il movimento è normale. */
     exceptional: z.boolean(),
     event,
+    /** Si aggiunge davanti alle note che ci sono già. */
+    notes: notes.optional(),
   }),
   z.strictObject({ action: z.literal('delete'), ids }),
 ]);

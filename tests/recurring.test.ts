@@ -328,6 +328,7 @@ describe('scadenze imparate', () => {
         ids,
         exceptional,
         event: event ?? null,
+        ...(event ? { notes: 'Casa nuova' } : {}),
       });
     await importRows(accountId, [
       [50, -2000_00, 'Traslochi Demo'],
@@ -352,6 +353,9 @@ describe('scadenze imparate', () => {
       ['Traslochi Demo', -150_00],
     ]);
     await bulk([(await find(-150_00)).id], true, 'trasloco');
+    expect((await find(-150_00)).notes).toBe('Casa nuova');
+    await bulk([(await find(-150_00)).id], true, 'trasloco');
+    expect((await find(-150_00)).notes).toBe('Casa nuova. Casa nuova');
     await bulk([(await find(-700_00)).id], false);
     expect(await unusual()).toEqual([]);
     const after = await state();
