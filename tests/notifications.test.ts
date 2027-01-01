@@ -6,7 +6,7 @@ import { notices, type NoticeData } from '../src/domain/notices';
 import { readState } from '../worker/api';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
-import { NOTIFY_CRON, notifyAll } from '../worker/notifications';
+import { NOTIFY_CRON, notifyHour } from '../worker/notifications';
 import { encrypt, fromBase64Url, toBase64Url } from '../worker/web-push';
 import { ORIGIN, testEnv } from './helpers';
 
@@ -16,6 +16,8 @@ const ALL: PushPrefs = {
   budget: true,
   bank: true,
   amounts: false,
+  dueDays: [3],
+  hour: 8,
 };
 const TODAY = '2027-01-05';
 const expense = (value: Partial<Recurring>): Recurring => ({
@@ -35,6 +37,7 @@ const expense = (value: Partial<Recurring>): Recurring => ({
   paidDate: null,
   previousAmount: null,
   changedDate: null,
+  remindDays: null,
   ...value,
 });
 const data = (value: Partial<NoticeData>): NoticeData => ({
@@ -70,13 +73,57 @@ it('ricorda le scadenze vicine, non quelle dei conti di altri', () => {
     title: '2 scadenze in arrivo',
     body: 'Fibra: domani\nMutuo: venerdì 8',
     path: '/scadenze',
-    keys: ['due:2:2027-01-06', 'due:1:2027-01-08'],
+    keys: ['2:2027-01-06', '1:2027-01-08'].flatMap((key) =>
+      [3, 7, 14, 30].map((days) => `due:${key}:${days}`),
+    ),
   });
   expect(forAnna({ recurring }, { amounts: true })[0]!.body).toContain(
     'Fibra: domani, 30,00\u00a0€',
   );
   expect(forAnna({ recurring }, {}, notice!.keys)).toEqual([]);
   expect(forAnna({ recurring }, { due: false })).toEqual([]);
+});
+
+it('segue i giorni scelti, in generale o per una scadenza', () => {
+  const at = (nextDate: string, value: Partial<Recurring> = {}) => ({
+    recurring: [expense({ nextDate, ...value })],
+  });
+  const days = { dueDays: [1, 7] };
+  const [far] = forAnna(at('2027-01-12'), days);
+  expect(far!.body).toBe('Palestra: martedì 12 gennaio');
+  expect(forAnna(at('2027-01-13'), days)).toEqual([]);
+  expect(forAnna(at('2027-01-12'), { dueDays: [] })).toEqual([]);
+  // Più vicino si ripete, ma allungare l'anticipo non fa ridire la stessa cosa.
+  const told = (lead: number) => [`due:r:2027-01-06:${lead}`];
+  expect(forAnna(at('2027-01-06'), days, told(7))).toHaveLength(1);
+  const [near] = forAnna(at('2027-01-06'), days);
+  expect(forAnna(at('2027-01-06'), { dueDays: [14] }, near!.keys)).toEqual([]);
+
+  expect(forAnna(at('2027-01-06', { remindDays: -1 }))).toEqual([]);
+  expect(forAnna(at('2027-01-08', { remindDays: 1 }))).toEqual([]);
+  expect(forAnna(at('2027-02-04', { remindDays: 30 }))).toHaveLength(1);
+  expect(
+    forAnna(at('2027-01-06', { remindDays: 1, amount: 3000 })),
+  ).toHaveLength(1);
+});
+
+it('ricorda una scadenza non attiva solo se richiesto', () => {
+  const recurring = [
+    expense({
+      description: 'Dominio',
+      active: false,
+      remindDays: 7,
+      nextDate: '2027-01-12',
+      lastDate: '2027-01-11',
+    }),
+  ];
+  expect(forAnna({ recurring })[0]!.body).toBe(
+    'Dominio (non attiva): martedì 12 gennaio',
+  );
+  expect(forAnna({ recurring }, { due: false })).toEqual([]);
+  expect(
+    forAnna({ recurring: [{ ...recurring[0]!, nextDate: '2027-01-04' }] }),
+  ).toEqual([]);
 });
 
 it('accorcia gli elenchi lunghi ma li considera detti per intero', () => {
@@ -86,7 +133,7 @@ it('accorcia gli elenchi lunghi ma li considera detti per intero', () => {
   const [notice] = forAnna({ recurring });
   expect(notice!.body.split('\n')).toHaveLength(4);
   expect(notice!.body).toMatch(/e altre 3$/);
-  expect(notice!.keys).toHaveLength(6);
+  expect(notice!.keys).toHaveLength(6 * 4);
 });
 
 it('avvisa dei rincari veri e recenti', () => {
@@ -302,7 +349,10 @@ it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
         (id, date, description, amount, account_id, category_id, created_by)
       SELECT 't', '2027-01-03', 'Cena', -1500, 'a', 'x', id FROM members LIMIT 1`),
   ]);
-  const morning = async () => notifyAll(db, await readState(env), TODAY);
+  const at = (time: string) =>
+    notifyHour(db, () => readState(env), new Date(`${TODAY}T${time}:00Z`));
+  // Le 8 in Italia: d'inverno sono le 7 UTC.
+  const morning = () => at('07:00');
 
   const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   answer(500);
@@ -312,6 +362,9 @@ it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
   errors.mockRestore();
 
   let fetch = answer(201);
+  await at('06:00');
+  await at('08:00');
+  expect(fetch).not.toHaveBeenCalled();
   await morning();
   expect(fetch).toHaveBeenCalledTimes(2);
   fetch = answer(201);
@@ -329,4 +382,30 @@ it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
   await morning();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await devices()).toBe(0);
+});
+
+it('salva il promemoria di una scadenza e lo toglie quando finisce', async () => {
+  const db = env.DB;
+  const reminder = () =>
+    db
+      .prepare("SELECT remind_days AS d FROM recurring WHERE id = 'r'")
+      .first<number | null>('d');
+  const put = (remindDays: number | null, id = 'r') =>
+    call('anna', 'PUT', `/recurring/${id}/reminder`, { remindDays });
+  expect((await put(7)).status).toBe(204);
+  expect(await reminder()).toBe(7);
+  expect((await put(5)).status).toBe(400);
+  expect((await put(7, 'altra')).status).toBe(404);
+
+  const skip = async () => {
+    const dueDate = await db
+      .prepare("SELECT next_date AS d FROM recurring WHERE id = 'r'")
+      .first<string>('d');
+    await call('anna', 'POST', '/recurring/r/skip', { dueDate });
+  };
+  await skip();
+  expect(await reminder()).toBe(7);
+  await db.prepare("UPDATE recurring SET last_date = '2027-02-10'").run();
+  await skip();
+  expect(await reminder()).toBeNull();
 });

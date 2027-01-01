@@ -6,6 +6,7 @@ import type {
 } from '../src/domain/model';
 import { notices, type Notice } from '../src/domain/notices';
 import { budgetProgress, countedTransactions } from '../src/domain/summary';
+import { romeDate } from './automation';
 import {
   sendPush,
   serverKeys,
@@ -14,23 +15,32 @@ import {
   type Subscription,
 } from './web-push';
 
-/** Deve coincidere con quello in wrangler.jsonc: l'altro orario legge le banche. */
-export const NOTIFY_CRON = '30 7 * * *';
+/** Deve coincidere con quello in wrangler.jsonc: gli altri leggono le banche. */
+export const NOTIFY_CRON = '0 * * * *';
 /** Oltre, nessun avviso può tornare: le chiavi contengono la data o il mese. */
 const SENT_DAYS = 400;
 
 type Device = Subscription &
-  PushPrefs & { id: string; memberId: string; origin: string };
+  Omit<PushPrefs, 'dueDays'> & {
+    id: string;
+    memberId: string;
+    origin: string;
+    /** JSON. */
+    dueDays: string;
+  };
 const DEVICE = `SELECT d.id, d.member_id AS memberId, d.endpoint, d.p256dh,
-    d.auth, d.origin, d.due, d.increase, d.budget, d.bank, d.amounts
+    d.auth, d.origin, d.due, d.increase, d.budget, d.bank, d.amounts,
+    d.due_days AS dueDays, d.hour
   FROM push_devices d`;
 
-const prefsOf = (row: PushPrefs): PushPrefs => ({
+const prefsOf = (row: Device): PushPrefs => ({
   due: Boolean(row.due),
   increase: Boolean(row.increase),
   budget: Boolean(row.budget),
   bank: Boolean(row.bank),
   amounts: Boolean(row.amounts),
+  dueDays: JSON.parse(row.dueDays) as PushPrefs['dueDays'],
+  hour: row.hour,
 });
 
 const deviceOf = (db: D1Database, memberId: string, endpoint: string) =>
@@ -62,14 +72,15 @@ export async function saveDevice(
   await db
     .prepare(
       `INSERT INTO push_devices (id, member_id, endpoint, p256dh, auth, origin,
-          due, increase, budget, bank, amounts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          due, increase, budget, bank, amounts, due_days, hour)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         -- Lo stesso telefono può passare a un'altra persona.
         ON CONFLICT (endpoint) DO UPDATE SET member_id = excluded.member_id,
           p256dh = excluded.p256dh, auth = excluded.auth,
           origin = excluded.origin, due = excluded.due,
           increase = excluded.increase, budget = excluded.budget,
-          bank = excluded.bank, amounts = excluded.amounts`,
+          bank = excluded.bank, amounts = excluded.amounts,
+          due_days = excluded.due_days, hour = excluded.hour`,
     )
     .bind(
       crypto.randomUUID(),
@@ -85,6 +96,8 @@ export async function saveDevice(
         prefs.bank,
         prefs.amounts,
       ].map(Number),
+      JSON.stringify(prefs.dueDays),
+      prefs.hour,
     )
     .run();
 }
@@ -126,27 +139,56 @@ export async function sendTest(
   const device = await deviceOf(db, memberId, endpoint);
   if (!device) return 'gone';
   return deliver(db, await serverKeys(db), device, {
-    title: 'Le notifiche funzionano',
+    title: 'I promemoria funzionano',
     body: 'Cash ti scrive qui quando c’è qualcosa da sapere.',
     tag: 'prova',
     path: '/notifiche',
   });
 }
 
-/** Gli avvisi del giorno, a ogni dispositivo solo quelli che non ha già avuto. */
-export async function notifyAll(
+const romeHour = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Rome',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Ogni ora: gli avvisi del giorno ai dispositivi che li vogliono a quest'ora.
+ * Gli altri dati si leggono solo se ce n'è almeno uno.
+ */
+export async function notifyHour(
   db: D1Database,
-  state: Pick<
-    Bootstrap,
-    'accounts' | 'automation' | 'budgets' | 'categories' | 'recurring'
-  >,
+  readState: () => Promise<State>,
+  now: Date,
+): Promise<void> {
+  const hour = Number(romeHour.format(now));
+  const waiting = await db
+    .prepare('SELECT 1 FROM push_devices WHERE hour = ? LIMIT 1')
+    .bind(hour)
+    .first();
+  if (waiting) await notifyAll(db, await readState(), romeDate(now), hour);
+}
+
+type State = Pick<
+  Bootstrap,
+  'accounts' | 'automation' | 'budgets' | 'categories' | 'recurring'
+>;
+/** A ogni dispositivo solo gli avvisi che non ha già avuto. */
+async function notifyAll(
+  db: D1Database,
+  state: State,
   today: string,
+  hour: number,
 ): Promise<void> {
   const month = today.slice(0, 7);
   const [devices, sent, spent] = (await db.batch([
     // Chi è stato tolto da Cash non deve più ricevere nulla.
-    db.prepare(`${DEVICE} JOIN members m ON m.id = d.member_id
-      WHERE m.blocked = 0 ORDER BY d.created_at, d.id`),
+    db
+      .prepare(
+        `${DEVICE} JOIN members m ON m.id = d.member_id
+          WHERE m.blocked = 0 AND d.hour = ? ORDER BY d.created_at, d.id`,
+      )
+      .bind(hour),
     db.prepare('SELECT device_id AS deviceId, notice FROM push_sent'),
     db
       .prepare(

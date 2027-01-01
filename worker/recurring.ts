@@ -67,6 +67,9 @@ export async function updateRecurring(
         db
           .prepare(
             `UPDATE recurring SET next_date = ?1, anchor_day = ?2, active = ?3,
+                -- Finita da sola: non c'è più nulla da ricordare.
+                remind_days = CASE WHEN active > ?3 THEN NULL
+                  ELSE remind_days END,
                 amount = CASE WHEN variable THEN ifnull((
                   SELECT CAST(round(avg(amount)) AS INTEGER) FROM transactions
                   WHERE recurring_id = ?4 AND date > (

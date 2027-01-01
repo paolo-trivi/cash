@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FREQUENCIES, type Frequency, isIsoDate } from './dates';
 import { MAX_CENTS } from './money';
+import { NEVER, REMINDER_DAYS } from './reminders';
 
 export const ACCOUNT_KINDS = [
   'bank',
@@ -81,6 +82,13 @@ const pushPrefs = z.strictObject({
   bank: z.boolean(),
   /** Mostra gli importi, che si leggono anche a telefono bloccato. */
   amounts: z.boolean(),
+  /** Giorni di anticipo: vuoto, solo le scadenze con un promemoria loro. */
+  dueDays: z
+    .array(z.literal(REMINDER_DAYS))
+    .max(REMINDER_DAYS.length)
+    .default([3]),
+  /** Ora italiana. */
+  hour: z.int().min(0).max(23).default(8),
 });
 export type PushPrefs = z.infer<typeof pushPrefs>;
 export const pushEndpointInput = z.strictObject({ endpoint });
@@ -203,6 +211,11 @@ export const transferFromInput = z.strictObject({
   accountId: id,
 });
 
+/** Null: come le altre, o nessuno se non è attiva. */
+const remindDays = z
+  .literal([NEVER, ...REMINDER_DAYS])
+  .nullable()
+  .default(null);
 export const recurringInput = z.strictObject({
   description,
   amount: signed,
@@ -228,7 +241,9 @@ export const recurringInput = z.strictObject({
     .nullable(),
   variable: z.boolean(),
   lastDate: date.nullable(),
+  remindDays,
 });
+export const reminderInput = z.strictObject({ remindDays });
 /** `dueDate` è la scadenza che l'utente vedeva: evita doppie conferme. */
 export const recurringConfirmInput = z.strictObject({
   dueDate: date,
