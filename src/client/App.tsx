@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AmountsToggle } from '@/components/Amount';
 import { BrandLogo } from '@/components/Brand';
+import { HistoryRunner } from '@/components/HistoryRunner';
 import { HeaderSlot } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
@@ -204,6 +205,7 @@ export function App() {
             </Button>
           </div>
         </header>
+        <HistoryRunner />
         <HeaderSlot value={slot}>
           <div
             // Una vista nuova riparte dai filtri scritti nell'indirizzo.

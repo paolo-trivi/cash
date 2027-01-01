@@ -68,6 +68,7 @@ import {
   syncBanks,
   updateQuotes,
 } from './automation';
+import { forgetPages, historyStep } from './bank-history';
 import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
 import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
@@ -1624,6 +1625,10 @@ api.post('/bank/sync', async (c) => {
   await updateQuotes(c.env.DB);
   return c.json(await syncBanks(c.env, present(c)));
 });
+api.post('/bank/history', async (c) => {
+  const { memberId, presence } = present(c);
+  return c.json(await withBank(() => historyStep(c.env, memberId, presence)));
+});
 api.put('/bank/accounts/:id', async (c) => {
   const { accountId } = await input(c, bankAccountInput);
   const row = await c.env.DB.prepare(
@@ -1659,11 +1664,13 @@ api.put('/bank/accounts/:id', async (c) => {
     .first();
   if (taken) fail(409, 'Questo conto riceve già i movimenti di un altro.');
   // Un conto nuovo riparte dai propri movimenti.
-  await run(
+  await c.env.DB.batch([
+    ...forgetPages(c.env.DB, 'id', c.req.param('id')),
     c.env.DB.prepare(
-      'UPDATE bank_login_accounts SET account_id = ?, synced_to = NULL WHERE id = ?',
+      `UPDATE bank_login_accounts SET account_id = ?, synced_to = NULL,
+          history_from = NULL, history_added = 0 WHERE id = ?`,
     ).bind(accountId, c.req.param('id')),
-  );
+  ]);
   return c.body(null, 204);
 });
 api.delete('/bank/connections/:id', async (c) => {

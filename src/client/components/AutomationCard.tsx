@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  History,
   KeyRound,
   Link2,
   RefreshCw,
@@ -146,7 +147,19 @@ export function AutomationCard() {
   const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<BankConnection>();
+  const [recovering, setRecovering] = useState<BankConnection>();
   const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
+  /** Conti di cui la banca può dare altro, ma solo dopo un nuovo consenso. */
+  const missing = (connection: BankConnection) =>
+    connection.memberId === me.id &&
+    automation.bankAccounts.some(
+      (item) =>
+        item.connectionId === connection.id &&
+        item.available &&
+        item.accountId &&
+        !item.historyFrom &&
+        !item.historyPending,
+    );
   const active = accounts.filter((item) => !item.archived);
   // Con più carte, l'addebito mensile va assegnato a quella giusta.
   const cards = active.filter((item) => item.kind === 'card');
@@ -253,6 +266,16 @@ export function AutomationCard() {
                     </p>
                   ) : null}
                 </div>
+                {missing(connection) ? (
+                  <Button
+                    size="sm"
+                    disabled={busy || !automation.bankApp}
+                    onClick={() => setRecovering(connection)}
+                  >
+                    <History aria-hidden="true" />
+                    Recupera storico
+                  </Button>
+                ) : null}
                 {connection.memberId === me.id ? (
                   <Button
                     variant="outline"
@@ -338,6 +361,14 @@ export function AutomationCard() {
                           <AlignBalance row={item} />
                         </>
                       )}
+                      {item.historyFrom ? (
+                        <span className="block">
+                          Storico recuperato dal {dateIt(item.historyFrom)}:{' '}
+                          {item.historyAdded
+                            ? `${movements(item.historyAdded)} in più.`
+                            : 'la banca non ne ha di più vecchi.'}
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                 ))}
@@ -444,6 +475,18 @@ export function AutomationCard() {
             )
           }
           onClose={() => setRemoving(undefined)}
+        />
+      ) : null}
+      {recovering ? (
+        <ConfirmDialog
+          title="Recuperare lo storico?"
+          description="Cash chiede alla banca tutti i movimenti che conserva. Serve una nuova autorizzazione: ti portiamo sul sito della banca, che può chiederti due conferme. Al ritorno tieni Cash aperto per qualche minuto. I saldi di oggi e i movimenti che hai già restano uguali."
+          confirmLabel="Vai alla banca"
+          variant="default"
+          onConfirm={() =>
+            run(() => authorizeBank({ connectionId: recovering.id }))
+          }
+          onClose={() => setRecovering(undefined)}
         />
       ) : null}
       {wizard ? (
