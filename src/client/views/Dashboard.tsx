@@ -32,6 +32,7 @@ import { AsciiHero } from '@/components/AsciiHero';
 import { AutomationAlert } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
+import { ChildLoanCard, ChildUseCard } from '@/components/ChildUse';
 import { ExceptionalCard, UnusualCard } from '@/components/Exceptional';
 import { ImportDialog } from '@/components/ImportDialog';
 import { PeriodPicker } from '@/components/PeriodPicker';
@@ -295,6 +296,8 @@ export function Dashboard() {
       </StatGroup>
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
         <UnusualCard items={ours(unusual)} />
+        <ChildUseCard />
+        <ChildLoanCard />
         <ExceptionalCard
           transactions={latest}
           path={`${movementsPath}&tipo=eccezionali`}

@@ -2,7 +2,12 @@ import { useEffect, useId, useState } from 'react';
 import { cn } from 'cn';
 import { ArrowLeftRight, Trash2, Unlink } from 'lucide-react';
 import { isIsoDate, localDate, shiftDays } from '@domain/dates';
-import type { Account, Transaction, TransactionInput } from '@domain/model';
+import type {
+  Account,
+  ChildUse,
+  Transaction,
+  TransactionInput,
+} from '@domain/model';
 import { eur, parseEuro, plainEuro } from '@domain/money';
 import {
   findTwin,
@@ -12,6 +17,7 @@ import {
 } from '@domain/receipts';
 import { matchRule } from '@domain/rules';
 import { Amount } from '@/components/Amount';
+import { ChildUseField, useChildOf } from '@/components/ChildUse';
 import { EventField } from '@/components/EventField';
 import { ReceiptScan } from '@/components/ReceiptScan';
 import { Button } from '@/components/ui/button';
@@ -306,6 +312,16 @@ export function TransactionDialog({
   const canRemember =
     !linked && categoryId && matchRule(description, rules) !== categoryId;
 
+  // Si spiega sul lato del figlio: una spesa dal suo conto, o un passaggio con
+  // i grandi. Una spesa è per lui, se non si dice altro.
+  const child = useChildOf(accountId);
+  const otherChild = useChildOf(transaction?.transferAccountId ?? '');
+  const asksUse =
+    child && !same && (linked ? !otherChild : direction === 'expense');
+  const [chosenUse, setChosenUse] = useState<ChildUse | ''>();
+  const childUse =
+    chosenUse ?? transaction?.childUse ?? (linked ? '' : ('own' as const));
+
   const save = async () => {
     const cents = requireCents(amount);
     let found = twin;
@@ -349,6 +365,9 @@ export function TransactionDialog({
         : transaction?.exceptional
           ? { exceptional: 0, event: null }
           : {}),
+      ...(asksUse && chosenUse !== undefined
+        ? { childUse: chosenUse || null }
+        : {}),
     };
     if (transaction) await api('PUT', `/transactions/${transaction.id}`, input);
     else await api('POST', '/transactions', input);
@@ -561,6 +580,15 @@ export function TransactionDialog({
           onChange={(event) => setNotes(event.target.value)}
         />
       </Field>
+      {asksUse ? (
+        <ChildUseField
+          child={child}
+          direction={direction === 'income' ? 'in' : 'out'}
+          expense={!linked}
+          value={childUse}
+          onChange={setChosenUse}
+        />
+      ) : null}
       {linked || excluded || same ? null : (
         <div
           className={cn(

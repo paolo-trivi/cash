@@ -66,6 +66,7 @@ flowchart LR
 - **Eccezionali:** `exceptional` è la parte di un movimento che non si ripete, senza segno: `NULL` non ancora deciso, 0 normale. Conta nel saldo, ma `countedTransactions` la toglie dai totali e `usualAmount` dalle scadenze.
 - **Persone:** nelle viste di una persona contano i movimenti dei conti intestati a lei, chiunque abbia pagato. I conti di tutta la famiglia stanno sotto «Comuni», così le viste sommate danno il totale. I trasferimenti con gli altri si mostrano a parte.
 - **Figli:** i conti di una persona con `child` non sono della famiglia: `inScope` li lascia fuori da saldi, totali, budget e patrimonio. Si vedono scegliendo la persona.
+- **Soldi dei figli usati:** `child_use` sta sul movimento del conto del figlio: `own` per lui, `loan` in prestito, `taken` ripreso, `repaid` restituito, `NULL` non ancora deciso. Il debito non si salva: lo calcola `childDebts` dai movimenti, così eliminarne uno lo corregge.
 - **Vista iniziale:** `members.home` è uno `Scope`, letto solo per chi entra. Se non vale più, per esempio perché la persona non ha conti, si torna alla famiglia.
 - **Migrazioni:** si aggiunge un file nuovo. Quelle già pubblicate non si modificano, e il codice di prima deve funzionare anche con lo schema nuovo ([perché](pubblicazione.md#modificare-il-database)).
 - **Accesso:** nessuna rotta può precedere la verifica in `worker/app.ts`.

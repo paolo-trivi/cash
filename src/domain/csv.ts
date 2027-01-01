@@ -1,6 +1,7 @@
+import { CHILD_USE_LABELS } from './children';
 import { isIsoDate, italianDate } from './dates';
 import { parseEuro, plainEuro } from './money';
-import type { Account, Category, Member, Transaction } from './model';
+import type { Account, Category, ChildUse, Member, Transaction } from './model';
 import { categoryLabel } from './summary';
 
 /** Lettore RFC 4180: virgolette, separatori e a capo dentro i campi. */
@@ -48,6 +49,7 @@ const CASH_HEADERS = [
   'ID',
   'Eccezionale',
   'Evento',
+  'Soldi del figlio',
 ] as const;
 
 // Un testo che inizia così verrebbe eseguito come formula da Excel.
@@ -83,6 +85,7 @@ export function exportCsv(
     item.id,
     item.exceptional === null ? '' : plainEuro(item.exceptional),
     protect(item.event ?? ''),
+    item.childUse ? CHILD_USE_LABELS[item.childUse] : '',
   ]);
   return `\uFEFF${[[...CASH_HEADERS], ...rows]
     .map((cells) => cells.map(quote).join(';'))
@@ -102,8 +105,14 @@ export interface CashCsvRow {
   excluded: boolean;
   exceptional: number | null;
   event: string | null;
+  childUse: ChildUse | null;
   transferId: string | null;
 }
+
+const childUseFrom = (label: string): ChildUse | null =>
+  (Object.keys(CHILD_USE_LABELS) as ChildUse[]).find(
+    (use) => CHILD_USE_LABELS[use].toLowerCase() === label.toLowerCase(),
+  ) ?? null;
 
 /** Obbligatorie solo Data, Descrizione e Importo: il file si può scrivere a mano. */
 export function parseCashCsv(text: string): CashCsvRow[] {
@@ -139,6 +148,7 @@ export function parseCashCsv(text: string): CashCsvRow[] {
       excluded: /^s[iì]$/i.test(get('Escluso')),
       exceptional: exceptional === undefined ? null : Math.abs(exceptional),
       event: get('Evento') || null,
+      childUse: childUseFrom(get('Soldi del figlio')),
       transferId: get('Trasferimento') || null,
     };
   });

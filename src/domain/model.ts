@@ -102,6 +102,11 @@ export const accountInput = z.strictObject({
   nominal: positive.nullable().default(null),
   /** Carte e mutui: il conto da cui la banca preleva il saldo o la rata. */
   debitAccountId: id.nullable().default(null),
+  /**
+   * Conto di un figlio: intestato a lui, oppure soldi dei genitori messi da
+   * parte; `null` se non è indicato. Se manca, non cambia.
+   */
+  inChildName: z.boolean().nullable().optional(),
 });
 
 /** I servizi di notifica dei browser: Cash non scrive a nessun altro indirizzo. */
@@ -199,6 +204,9 @@ const event = z
   .nullable();
 /** La parte eccezionale, senza segno: `null` non deciso, 0 movimento normale. */
 const exceptional = z.int().min(0).max(MAX_CENTS).nullable();
+/** Denaro di un figlio: per lui, in prestito, ripreso senza restituirlo, restituito. */
+const childUse = z.enum(['own', 'loan', 'taken', 'repaid']);
+export type ChildUse = z.infer<typeof childUse>;
 
 export const transactionInput = z
   .strictObject({
@@ -213,6 +221,7 @@ export const transactionInput = z
     /** Se mancano, non cambiano. */
     exceptional: exceptional.optional(),
     event: event.optional(),
+    childUse: childUse.nullable().optional(),
   })
   .refine((value) => (value.exceptional ?? 0) <= Math.abs(value.amount), {
     message: 'La parte eccezionale supera l’importo.',
@@ -249,6 +258,7 @@ export const bulkInput = z.discriminatedUnion('action', [
     /** Si aggiunge davanti alle note che ci sono già. */
     notes: notes.optional(),
   }),
+  z.strictObject({ action: z.literal('childUse'), ids, childUse }),
   z.strictObject({ action: z.literal('delete'), ids }),
 ]);
 
@@ -260,6 +270,8 @@ export const transferInput = z
     fromAccountId: id,
     toAccountId: id,
     notes,
+    /** Vale per il lato del figlio. */
+    childUse: childUse.optional(),
   })
   .refine((value) => value.fromAccountId !== value.toAccountId, {
     message: 'Scegli due conti diversi.',
@@ -332,6 +344,7 @@ const importRow = z.strictObject({
   excluded: z.boolean(),
   exceptional: exceptional.optional(),
   event: event.optional(),
+  childUse: childUse.nullable().optional(),
   transferId: z.uuid().nullable(),
 });
 export const importInput = z.strictObject({
@@ -420,6 +433,7 @@ export interface Account extends AccountInput {
   id: string;
   /** È di un figlio: non conta nei totali della famiglia. */
   child: boolean;
+  inChildName: boolean | null;
   /** Saldo iniziale più tutti i movimenti. */
   balance: number;
   count: number;
@@ -480,6 +494,7 @@ export interface Transaction extends TransactionInput {
   id: string;
   exceptional: number | null;
   event: string | null;
+  childUse: ChildUse | null;
   time: string | null;
   createdBy: string;
   transferId: string | null;
@@ -604,6 +619,8 @@ export interface Bootstrap {
   events: EventTotal[];
   /** Spese grandi e insolite: Cash chiede se si ripeteranno. */
   unusual: Transaction[];
+  /** Prestiti e restituzioni dei figli, e i passaggi ancora da spiegare. */
+  childMoves: Transaction[];
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];
