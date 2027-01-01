@@ -239,6 +239,7 @@ export function TextField({
   placeholder?: string;
   inputMode?: 'decimal';
   autoFocus?: boolean;
+  disabled?: boolean;
   /** Classi del campo, non del riquadro. */
   className?: string;
 }) {

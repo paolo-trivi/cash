@@ -1,4 +1,3 @@
-import { pairTransfers, type Movable } from '../src/domain/transfers';
 import { categorizer, type Categorized } from '../src/domain/categorize';
 import { shiftDays } from '../src/domain/dates';
 import type { Automation, Member, Rule } from '../src/domain/model';
@@ -15,15 +14,20 @@ import {
 } from './enable-banking';
 import { appOf, canStoreKeys, draftOf, keysFor } from './bank-keys';
 import type { Env } from './env';
+import {
+  CARD_SETTLEMENT,
+  completeTransfers,
+  debitedOn,
+  settleFamily,
+} from './family-money';
 import { updateRecurring } from './recurring';
 
-const SOURCE = 'Open banking';
+export const SOURCE = 'Open banking';
 /** Oltre i 90 giorni molte banche chiedono una nuova conferma. */
 const MAX_HISTORY_DAYS = 89;
 /** Ogni lettura riprende da due settimane prima: alcune operazioni arrivano tardi. */
 const OVERLAP_DAYS = 14;
 
-const CARD_SETTLEMENT = /addebito saldo e\/?\s?c carta di credito/i;
 const LOAN_PAYMENT = /finanziamento rateale|rata mutuo/i;
 const LOAN_CAPITAL = /quota capitale\s*:?\s*(\d+(?:,\d{2})?)/i;
 
@@ -77,6 +81,9 @@ export function readTransactions(
         : details ||
           normalizeDescription(item.bank_transaction_code?.description ?? '') ||
           'Movimento bancario';
+    const iban = (
+      amount < 0 ? item.creditor_account?.iban : item.debtor_account?.iban
+    )?.replace(/\s/g, '');
     let ref = item.entry_reference?.trim();
     if (!ref) {
       // Senza identificativo della banca conta il contenuto, con il numero
@@ -94,7 +101,11 @@ export function readTransactions(
         date,
         amount,
         description: readableDescription(text).slice(0, 120).trim(),
-        notes: text.slice(0, 1000),
+        // L'IBAN dell'altra parte dice se il denaro resta in famiglia.
+        notes:
+          iban && !text.replace(/\s/g, '').includes(iban)
+            ? `${text.slice(0, 950)} IBAN ${iban}`
+            : text.slice(0, 1000),
       },
     ];
   });
@@ -111,75 +122,6 @@ export async function loadCategorizer(db: D1Database) {
       ORDER BY date DESC LIMIT 5000`),
   ])) as unknown as [D1Result<Rule>, D1Result<Categorized>];
   return categorizer(rules.results, history.results);
-}
-
-/**
- * Le carte o i mutui addebitati su un conto. Se non è stato indicato, si
- * indovina solo quando in famiglia ce n'è uno solo e un solo conto collegato.
- */
-async function debitedOn(
-  db: D1Database,
-  kind: 'card' | 'loan',
-  accountId: string,
-): Promise<string[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, debit_account_id AS debit,
-          (SELECT count(*) FROM bank_login_accounts b
-            JOIN accounts a ON a.id = b.account_id
-            WHERE a.kind = 'bank') AS linked
-        FROM accounts WHERE kind = ? AND archived = 0`,
-    )
-    .bind(kind)
-    .all<{ id: string; debit: string | null; linked: number }>();
-  const chosen = results.filter((item) => item.debit === accountId);
-  if (chosen.length) return chosen.map((item) => item.id);
-  const [only] = results;
-  return results.length === 1 && !only!.debit && only!.linked === 1
-    ? [only!.id]
-    : [];
-}
-
-/** Le ultime due cifre della carta, di solito le uniche leggibili. */
-const cardDigits = (text: string) =>
-  /carta n[.°]?\s*((?:[\dx*•]\s*){13,16})/i
-    .exec(text)?.[1]!
-    .replace(/\s/g, '')
-    .match(/\d{2}$/)?.[0];
-
-/**
- * Sceglie fra più carte addebitate sullo stesso conto, confrontando le cifre
- * con quelle degli addebiti passati. Nel dubbio non sceglie.
- */
-async function settlementCard(
-  db: D1Database,
-  accountId: string,
-  cards: string[],
-): Promise<(notes: string) => string | undefined> {
-  if (cards.length < 2) return () => cards[0];
-  const { results } = await db
-    .prepare(
-      `SELECT c.account_id AS card, p.notes FROM transactions c
-        JOIN transactions p ON p.transfer_id = c.transfer_id AND p.id <> c.id
-        WHERE c.account_id IN (SELECT value FROM json_each(?1))
-          AND p.account_id = ?2 AND p.amount < 0
-        ORDER BY p.date`,
-    )
-    .bind(JSON.stringify(cards), accountId)
-    .all<{ card: string; notes: string }>();
-  const known = new Map<string, string>();
-  for (const { card, notes } of results) {
-    const digits = cardDigits(notes);
-    if (digits) known.set(card, digits);
-  }
-  return (notes) => {
-    const digits = cardDigits(notes);
-    if (!digits) return undefined;
-    const same = cards.filter((card) => known.get(card) === digits);
-    const unknown = cards.filter((card) => !known.has(card));
-    const found = same.length ? same : unknown;
-    return found.length === 1 ? found[0] : undefined;
-  };
 }
 
 /** La quota capitale scritta dalla banca o, se manca, stimata dalle ultime due. */
@@ -204,6 +146,15 @@ async function loanCapital(
   return capital > 0 && capital <= -row.amount ? capital : undefined;
 }
 
+interface Stored {
+  id: string;
+  date: string;
+  amount: number;
+  ref: string | null;
+  notes: string;
+  text: string;
+}
+
 interface Target {
   /** Conto di Cash. */
   accountId: string;
@@ -211,6 +162,41 @@ interface Target {
   uid: string;
   syncedTo: string | null;
   createdBy: string;
+}
+
+/**
+ * Un conto della banca abbinato a un altro conto di Cash porterebbe una copia di
+ * tutti i movimenti già letti. Si toglie l'abbinamento e si spiega perché.
+ */
+async function refuseCopy(
+  db: D1Database,
+  target: Target,
+  fetched: { ref: string; date: string; amount: number }[],
+): Promise<void> {
+  const copy = await db
+    .prepare(
+      `SELECT a.name, count(*) AS count FROM json_each(?1) r
+        JOIN transactions t ON t.bank_ref = r.value ->> 'ref'
+          AND t.amount = r.value ->> 'amount' AND t.date = r.value ->> 'date'
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.account_id <> ?2
+        GROUP BY a.id ORDER BY count DESC LIMIT 1`,
+    )
+    .bind(
+      JSON.stringify(
+        fetched.map(({ ref, date, amount }) => ({ ref, date, amount })),
+      ),
+      target.accountId,
+    )
+    .first<{ name: string; count: number }>();
+  if (!copy || copy.count < 3 || copy.count < fetched.length / 2) return;
+  await db
+    .prepare('UPDATE bank_login_accounts SET account_id = NULL WHERE id = ?')
+    .bind(target.bankAccountId)
+    .run();
+  throw new BankError(
+    `I movimenti di questo conto sono già in «${copy.name}». Per non contarli due volte ho tolto l’abbinamento: in Aggiornamenti automatici scegli «${copy.name}».`,
+  );
 }
 
 async function syncAccount(
@@ -234,84 +220,87 @@ async function syncAccount(
   const fetched = readTransactions(await bank.transactions(target.uid, from));
   const balance = await bank.balance(target.uid);
 
-  const refs = JSON.stringify(fetched.map((row) => row.ref));
   const dates = fetched.map((row) => row.date).sort();
-  const [present, nearby] = (await db.batch([
-    db
-      .prepare(
-        `SELECT bank_ref AS ref FROM transactions WHERE account_id = ?1
-          AND bank_ref IN (SELECT value FROM json_each(?2))`,
-      )
-      .bind(accountId, refs),
-    db
-      .prepare(
-        // Il lato carta di un addebito mensile aspetta il suo movimento vero.
-        `SELECT id, date, amount, description || ' ' || notes AS text
-          FROM transactions WHERE account_id = ?
-          AND (bank_ref IS NULL OR bank_ref LIKE 'carta:%')
-          AND date BETWEEN ? AND ?`,
-      )
-      .bind(
-        accountId,
-        shiftDays(dates[0] ?? today, -6),
-        shiftDays(dates.at(-1) ?? today, 6),
-      ),
-  ])) as unknown as [
-    D1Result<{ ref: string }>,
-    D1Result<{ id: string; date: string; amount: number; text: string }>,
-  ];
-  const already = new Set(present.results.map((item) => item.ref));
-  const rows = fetched.filter((row) => !already.has(row.ref));
-  const matches = reconcile(
-    rows.map((row) => ({ ...row, text: row.notes })),
-    nearby.results,
-  );
+  const { results: stored } = await db
+    .prepare(
+      `SELECT id, date, amount, bank_ref AS ref, notes,
+          description || ' ' || notes AS text
+        FROM transactions WHERE account_id = ?1
+          AND (date BETWEEN ?2 AND ?3
+            OR bank_ref IN (SELECT value FROM json_each(?4)))`,
+    )
+    .bind(
+      accountId,
+      shiftDays(dates[0] ?? today, -6),
+      shiftDays(dates.at(-1) ?? today, 6),
+      JSON.stringify(fetched.map((row) => row.ref)),
+    )
+    .all<Stored>();
+  if (!target.syncedTo) await refuseCopy(db, target, fetched);
 
-  const claimed = rows.flatMap((row, index) => {
-    const match = matches[index];
-    return match === undefined
-      ? []
-      : [{ id: nearby.results[match]!.id, ref: row.ref }];
-  });
-  const fresh = rows.filter((_, index) => matches[index] === undefined);
-  const categories = fresh.length ? await loadCategorizer(db) : undefined;
-  const cards = (await debitedOn(db, 'card', accountId)).filter(
-    (id) => id !== accountId,
+  // Alcune banche numerano i movimenti del giorno e potrebbero rinumerarli: il
+  // codice vale solo se anche il resto coincide.
+  const byRef = new Map(
+    stored.flatMap((item) => (item.ref ? [[item.ref, item] as const] : [])),
   );
-  const cardFor = await settlementCard(db, accountId, cards);
+  const seen = new Set<Stored>();
+  let rows = fetched.flatMap((row) => {
+    const same = byRef.get(row.ref);
+    const found =
+      same && (same.amount === row.amount || same.notes === row.notes)
+        ? same
+        : byRef.get(`${row.ref}~${row.amount}`);
+    if (!found) return [{ ...row, text: row.notes }];
+    seen.add(found);
+    return [];
+  });
+  const fromBank = ({ ref }: Stored) =>
+    ref !== null && !ref.startsWith('carta:');
+  const claimed: { id: string; ref: string }[] = [];
+  const claim = (candidates: Stored[], tolerance: number) => {
+    const matches = reconcile(rows, candidates, tolerance);
+    rows = rows.filter((row, index) => {
+      const match = matches[index];
+      if (match === undefined) return true;
+      const item = candidates[match]!;
+      claimed.push({ id: item.id, ref: row.ref });
+      if (item.ref) byRef.delete(item.ref);
+      return false;
+    });
+  };
+  // Prima quelli a cui la banca ha cambiato codice, poi quelli scritti a mano,
+  // importati da un file o in attesa del loro accredito sulla carta.
+  claim(
+    stored.filter(
+      (item) => fromBank(item) && !seen.has(item) && item.date >= from,
+    ),
+    0,
+  );
+  claim(
+    stored.filter((item) => !fromBank(item)),
+    5,
+  );
+  const fresh = rows.map((row) => ({
+    ...row,
+    ref: byRef.has(row.ref) ? `${row.ref}~${row.amount}` : row.ref,
+  }));
+  const categories = fresh.length ? await loadCategorizer(db) : undefined;
   const loans = await debitedOn(db, 'loan', accountId);
   // Con due mutui sullo stesso conto non si sa quale rata è stata pagata.
   const loanId = loans.length === 1 ? loans[0] : undefined;
 
   const inserts: Record<string, unknown>[] = [];
   for (const row of fresh) {
-    const settlement =
-      row.amount < 0 && cards.length > 0 && CARD_SETTLEMENT.test(row.notes);
-    const cardId = settlement ? cardFor(row.notes) : undefined;
-    const transferId = cardId ? crypto.randomUUID() : null;
     inserts.push({
       ...row,
       id: crypto.randomUUID(),
       accountId,
-      categoryId: settlement
+      categoryId: CARD_SETTLEMENT.test(row.notes)
         ? null
         : (categories!.bank(row.notes) ?? categories!.bank(row.description)),
-      transferId,
-      // Se non si sa di quale carta è, almeno le spese non si contano due volte.
-      excluded: settlement && !cardId ? 1 : 0,
+      transferId: null,
+      excluded: 0,
     });
-    if (cardId)
-      inserts.push({
-        ...row,
-        id: crypto.randomUUID(),
-        accountId: cardId,
-        ref: `carta:${row.ref}`,
-        amount: -row.amount,
-        notes: '',
-        categoryId: null,
-        transferId,
-        excluded: 0,
-      });
     if (row.amount < 0 && loanId && LOAN_PAYMENT.test(row.notes)) {
       const capital = await loanCapital(db, loanId, row);
       if (capital)
@@ -330,16 +319,23 @@ async function syncAccount(
     }
   }
 
+  const claims = JSON.stringify(claimed);
   const results = await db.batch([
+    // In due passi, perché due movimenti possono scambiarsi il codice.
+    db
+      .prepare(
+        `UPDATE transactions SET bank_ref = 'cambio:' || id
+          WHERE id IN (SELECT value ->> 'id' FROM json_each(?))`,
+      )
+      .bind(claims),
     db
       .prepare(
         `UPDATE transactions SET bank_ref = (
             SELECT value ->> 'ref' FROM json_each(?1)
             WHERE value ->> 'id' = transactions.id)
-          WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))
-            AND (bank_ref IS NULL OR bank_ref LIKE 'carta:%')`,
+          WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))`,
       )
-      .bind(JSON.stringify(claimed)),
+      .bind(claims),
     db
       .prepare(
         `INSERT INTO transactions (id, date, description, amount, account_id,
@@ -367,7 +363,7 @@ async function syncAccount(
   ]);
   if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
-  return results[1]!.meta.changes;
+  return results[2]!.meta.changes;
 }
 
 /**
@@ -429,36 +425,6 @@ async function recordCoverage(
         target.createdBy,
       )
       .run();
-}
-
-/** Unisce i due lati dei bonifici fra conti della famiglia appena letti. */
-async function linkTransfers(db: D1Database, since: string, today: string) {
-  const { results } = await db
-    .prepare(
-      `SELECT t.id, t.account_id AS accountId, t.date, t.amount,
-          t.description || ' ' || t.notes AS text, t.created_at >= ?1 AS fresh
-        FROM transactions t JOIN accounts a ON a.id = t.account_id
-        WHERE t.transfer_id IS NULL AND t.excluded = 0
-          AND a.kind IN ('bank', 'savings') AND t.date >= ?2
-          AND (t.bank_ref IS NOT NULL OR t.import_key IS NOT NULL)`,
-    )
-    .bind(since, shiftDays(today, -MAX_HISTORY_DAYS))
-    .all<Omit<Movable, 'fresh'> & { fresh: number }>();
-  const pairs = pairTransfers(
-    results.map((row) => ({ ...row, fresh: Boolean(row.fresh) })),
-  );
-  if (pairs.length)
-    await db.batch(
-      pairs.map(([out, into]) =>
-        db
-          .prepare(
-            `UPDATE transactions SET transfer_id = ?1,
-                updated_at = datetime('now')
-              WHERE id IN (?2, ?3) AND transfer_id IS NULL`,
-          )
-          .bind(crypto.randomUUID(), out, into),
-      ),
-    );
 }
 
 /**
@@ -542,7 +508,8 @@ export async function syncBanks(
       .bind(error, login.id)
       .run();
   }
-  if (added) await linkTransfers(db, since, today);
+  await settleFamily(db);
+  await completeTransfers(db, since);
   await matchReceipts(db);
   await updateRecurring(db, today);
   return { added, errors };
@@ -555,9 +522,12 @@ export async function syncBanks(
  */
 export async function matchReceipts(db: D1Database): Promise<number> {
   const [open, debits] = (await db.batch([
-    db.prepare(`SELECT id, date, merchant, amount, notes FROM paypal_receipts
+    db.prepare(`SELECT id, date, merchant, amount, notes,
+        member_id AS memberId FROM paypal_receipts
       WHERE transaction_id IS NULL ORDER BY date, id`),
-    db.prepare(`SELECT t.id, t.date, t.amount, t.notes FROM transactions t
+    db.prepare(`SELECT t.id, t.date, t.amount, t.notes,
+        t.account_id AS accountId, a.owner_id AS ownerId
+      FROM transactions t JOIN accounts a ON a.id = t.account_id
       WHERE t.amount < 0 AND t.transfer_id IS NULL
         AND (t.import_key IS NOT NULL OR t.bank_ref IS NOT NULL)
         AND t.description || ' ' || t.notes LIKE '%paypal%'
@@ -572,22 +542,37 @@ export async function matchReceipts(db: D1Database): Promise<number> {
       merchant: string;
       amount: number;
       notes: string;
+      memberId: string | null;
     }>,
-    D1Result<{ id: string; date: string; amount: number; notes: string }>,
+    D1Result<{
+      id: string;
+      date: string;
+      amount: number;
+      notes: string;
+      accountId: string;
+      ownerId: string | null;
+    }>,
   ];
   if (!open.results.length || !debits.results.length) return 0;
   const categories = await loadCategorizer(db);
   const free = [...debits.results];
   const updates: D1PreparedStatement[] = [];
   for (const receipt of open.results) {
-    const index = free.findIndex(
+    const possible = free.filter(
       (item) =>
         item.amount === -receipt.amount &&
+        // La ricevuta di una persona non riguarda il conto di un'altra.
+        (!receipt.memberId ||
+          !item.ownerId ||
+          item.ownerId === receipt.memberId) &&
         item.date >= shiftDays(receipt.date, -1) &&
         item.date <= shiftDays(receipt.date, 12),
     );
-    if (index < 0) continue;
-    const [debit] = free.splice(index, 1);
+    const [debit] = possible;
+    // Lo stesso importo su due conti: meglio nessun nome che quello sbagliato.
+    if (!debit || possible.some((item) => item.accountId !== debit.accountId))
+      continue;
+    free.splice(free.indexOf(debit), 1);
     updates.push(
       db
         .prepare(
@@ -597,16 +582,16 @@ export async function matchReceipts(db: D1Database): Promise<number> {
         )
         .bind(
           `${receipt.merchant} (PayPal)`,
-          [receipt.notes, debit!.notes]
+          [receipt.notes, debit.notes]
             .filter(Boolean)
             .join('. ')
             .slice(0, 1000),
           categories.paypal(receipt.merchant),
-          debit!.id,
+          debit.id,
         ),
       db
         .prepare('UPDATE paypal_receipts SET transaction_id = ? WHERE id = ?')
-        .bind(debit!.id, receipt.id),
+        .bind(debit.id, receipt.id),
     );
   }
   if (updates.length) await db.batch(updates);
@@ -834,10 +819,12 @@ export async function finishConnection(
     ...accounts.map((account) =>
       db
         .prepare(
-          `INSERT INTO bank_login_accounts (id, login_id, uid, name, kind)
-            VALUES (?, ?, ?, ?, ?)
+          `INSERT INTO bank_login_accounts
+            (id, login_id, uid, name, kind, holder, iban)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET login_id = excluded.login_id,
-              uid = excluded.uid, name = excluded.name, kind = excluded.kind`,
+              uid = excluded.uid, name = excluded.name, kind = excluded.kind,
+              holder = excluded.holder, iban = excluded.iban`,
         )
         .bind(
           account.identification_hash,
@@ -848,6 +835,8 @@ export async function finishConnection(
             80,
           ),
           account.cash_account_type ?? '',
+          account.name?.trim() || null,
+          account.account_id?.iban?.replace(/\s/g, '') || null,
         ),
     ),
   ]);

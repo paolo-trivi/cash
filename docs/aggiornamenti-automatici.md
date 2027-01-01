@@ -46,23 +46,25 @@ Chi ha installato Cash prima della procedura guidata può avere la chiave nei se
 - **Più banche:** ogni persona può collegarne quante ne vuole con la stessa chiave.
 - **Conto cointestato:** resta all'accesso che l'ha collegato per primo, così i movimenti non arrivano due volte.
 - **Chi non entra in Cash:** può avere un conto a proprio nome, da aggiornare con gli estratti o a mano.
-- **Bonifici tra conti della famiglia:** se i due lati si riconoscono con certezza diventano un trasferimento, che non conta tra entrate e uscite. Negli altri casi si usa **Trasferimento**.
+- **Soldi tra conti della famiglia:** i due lati diventano un trasferimento, che non conta tra entrate e uscite. Cash li riconosce dal codice dell'operazione, dall'IBAN o dal nome dell'intestatario, anche se il secondo conto arriva dopo. Se una riga nomina un estraneo, non li unisce.
+- **Verso un conto non collegato:** la prima volta si indica a mano con **È un trasferimento verso un altro conto**. Dalla volta dopo, per la stessa persona, ci pensa Cash.
 
 ### Cosa succede ai movimenti
 
 - **Doppioni:** quelli già presenti si riconoscono da importo, data vicina e codice della disposizione.
 - **Categorie:** seguono le regole e le scelte già fatte per la stessa descrizione.
 - **In attesa:** i movimenti non ancora contabilizzati arrivano quando la banca li conferma.
-- **Eliminati a mano:** un movimento cancellato può tornare se ha meno di due settimane. Meglio escluderlo dai totali.
+- **Modifiche a mano:** importo e conto di un movimento arrivato dalla banca non si cambiano, e il movimento non si elimina. Se non deve contare, si esclude dai totali.
+- **Controllo del saldo:** se il saldo di un conto non coincide con quello della banca, la **Panoramica** lo segnala.
 
 ### Carta di credito e mutuo
 
 Nelle impostazioni di una carta o di un mutuo, **Addebito su** indica il conto da cui la banca preleva i soldi.
 
-- **Carta:** l'addebito mensile diventa un trasferimento verso la carta, così le spese non si contano due volte. Con più carte sullo stesso conto, Cash le distingue dalle ultime due cifre degli addebiti precedenti. Se non è sicuro, esclude l'addebito dai totali.
+- **Carta:** l'addebito mensile diventa un trasferimento verso la carta, così le spese non si contano due volte, anche se la carta si aggiunge dopo. Se in Cash non ci sono le spese pagate da quell'addebito, resta un'uscita. Con più carte sullo stesso conto, Cash le distingue dalle ultime due cifre degli addebiti precedenti o dalla somma del mese. Se non è sicuro, esclude l'addebito dai totali.
 - **Mutuo:** la quota capitale di ogni rata riduce il debito, mentre la rata intera resta tra le uscite. Con due mutui sullo stesso conto, il debito va aggiornato a mano.
 
-Per ora entrambi i riconoscimenti si basano sulle descrizioni usate da Intesa Sanpaolo.
+Se **Addebito su** è vuoto, vale il conto corrente dello stesso accesso alla banca. L'addebito della carta si riconosce da descrizioni come «addebito estratto conto carta di credito»; la rata del mutuo, per ora, solo da quelle di Intesa Sanpaolo.
 
 ## Ricevute PayPal
 

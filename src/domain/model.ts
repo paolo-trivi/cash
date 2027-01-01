@@ -278,6 +278,8 @@ export interface Transaction extends TransactionInput {
   createdBy: string;
   transferId: string | null;
   imported: boolean;
+  /** Viene da una banca collegata: importo e conto non si cambiano. */
+  synced: boolean;
 }
 export interface Recurring extends RecurringInput {
   id: string;
@@ -320,6 +322,10 @@ export interface BankConnection {
   lastSyncAt: string | null;
   lastError: string | null;
 }
+/** I conti di Cash adatti a un conto della banca; `CARD` è una carta di credito. */
+export const canReceive = (bankKind: string, kind: Account['kind']): boolean =>
+  kind === 'card' ||
+  (bankKind !== 'CARD' && (kind === 'bank' || kind === 'savings'));
 /** Un conto visto dalla banca, collegato o no a un conto di Cash. */
 export interface BankAccount {
   id: string;

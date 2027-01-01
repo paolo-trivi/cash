@@ -62,6 +62,7 @@ const movement = (
   createdBy: 'm1',
   transferId: null,
   imported: false,
+  synced: false,
   ...extra,
 });
 

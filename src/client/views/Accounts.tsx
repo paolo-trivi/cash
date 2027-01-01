@@ -113,6 +113,12 @@ function AccountDialog({
   const [deleting, setDeleting] = useState(false);
 
   const debited = kind === 'card' || kind === 'loan';
+  /** Il saldo lo dà la banca: a mano si può solo sbagliare. */
+  const fromBank =
+    (kind === 'bank' || kind === 'savings') &&
+    automation.bankAccounts.some(
+      (item) => item.accountId === account?.id && item.balance !== null,
+    );
   const knownBanks = [
     ...new Set([...BANKS, ...(otherBanks ?? []), ...(bank ? [bank] : [])]),
   ];
@@ -229,6 +235,7 @@ function AccountDialog({
           value={balance}
           onChange={setBalance}
           inputMode="decimal"
+          disabled={fromBank}
           required
         />
       </div>
@@ -263,8 +270,10 @@ function AccountDialog({
         </div>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        {BALANCE_HINTS[kind] ??
-          'Il saldo comprende i movimenti già inseriti. Se importi un periodo passato, controllalo di nuovo dopo l’importazione.'}
+        {fromBank
+          ? 'Il saldo segue quello della banca.'
+          : (BALANCE_HINTS[kind] ??
+            'Il saldo comprende i movimenti già inseriti. Se importi un periodo passato, controllalo di nuovo dopo l’importazione.')}
       </p>
       {account ? (
         <CheckField

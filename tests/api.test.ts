@@ -191,6 +191,12 @@ describe('conti e movimenti', () => {
     const body = { name: 'Elsa R.', accountIds: [card] };
     const holder = await create('/members', body);
     await create('/transactions', movement(card, -5_00, { paidBy: holder }));
+    await env.DB.prepare(
+      `INSERT INTO paypal_receipts (id, date, merchant, amount, member_id)
+        VALUES ('ricevuta', '2026-01-10', 'Negozio', 500, ?)`,
+    )
+      .bind(holder)
+      .run();
     const elsa = (await bootstrap('elsa@example.com')).me;
     const merge = { ...body, email: 'elsa@example.com' };
     expect((await call('PUT', `/members/${holder}`, merge)).status).toBe(409);
@@ -202,6 +208,11 @@ describe('conti e movimenti', () => {
     expect(state.members.some((item) => item.id === holder)).toBe(false);
     expect(state.accounts[0]!.ownerId).toBe(elsa.id);
     expect((await all())[0]!.paidBy).toBe(elsa.id);
+    expect(
+      await env.DB.prepare('SELECT member_id FROM paypal_receipts').first(
+        'member_id',
+      ),
+    ).toBe(elsa.id);
   });
 
   it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {
