@@ -90,6 +90,9 @@ export function AutomationAlert() {
       );
   }
   if (!problems.length) return null;
+  const failed = automation.connections.filter((item) => item.lastError);
+  if (failed.length && failed.length < automation.connections.length)
+    problems.push('Le altre banche sono aggiornate.');
   return (
     <div
       role="status"
@@ -168,6 +171,7 @@ export function AutomationCard() {
       ? cards.filter((item) => !item.debitAccountId)
       : [];
   const quoted = accounts.some((item) => item.isin && item.nominal);
+  const mine = automation.connections.some((item) => item.memberId === me.id);
 
   // L'esito del consenso arriva nell'indirizzo, al ritorno dalla banca.
   useEffect(() => {
@@ -218,7 +222,9 @@ export function AutomationCard() {
               type: 'success',
               title: added
                 ? `Aggiunti: ${movements(added)}`
-                : 'Nessun movimento nuovo',
+                : mine
+                  ? 'Nessun movimento nuovo'
+                  : 'Quotazioni aggiornate',
             },
       );
     });
@@ -228,10 +234,11 @@ export function AutomationCard() {
       <CardHeader>
         <CardTitle>Aggiornamenti automatici</CardTitle>
         <CardDescription>
-          Ogni mattina Cash legge i nuovi movimenti e le quotazioni. L’accesso
-          alla banca è in sola lettura.
+          Cash legge i nuovi movimenti di tutti quattro volte al giorno e le
+          quotazioni ogni mattina. «Aggiorna ora» legge solo le tue banche.
+          L’accesso alla banca è in sola lettura.
         </CardDescription>
-        {automation.connections.length || quoted ? (
+        {mine || quoted ? (
           <CardAction>
             <Button
               variant="outline"
