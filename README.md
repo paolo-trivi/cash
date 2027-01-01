@@ -38,6 +38,7 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Movimenti:** ricerca, filtri, modifiche a più movimenti insieme e trasferimenti fra conti, che non contano come spese. Di ognuno si sa chi l'ha inserito e chi ha pagato.
 - **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
 - **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
+- **Patrimonio:** quanto valgono insieme conti, investimenti e debiti, giorno per giorno. Di ogni investimento mostra andamento, guadagno o perdita e cedole.
 - **Budget:** un limite mensile per categoria, con quanto resta da spendere.
 - **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
 - **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.

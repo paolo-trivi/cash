@@ -89,6 +89,14 @@ In un conto di tipo **Investimenti**, scrivi il codice ISIN e il valore nominale
 
 Per gli altri investimenti il valore si aggiorna a mano.
 
+### Storico e guadagno
+
+Ogni lettura resta salvata, una per giorno di mercato. Lo stesso vale ogni volta che scrivi a mano il valore di un altro investimento. In **Patrimonio** trovi il grafico, il guadagno o la perdita e il patrimonio di tutti i conti nel tempo.
+
+- **Guadagno o perdita:** in **Acquisti** scrivi quanto hai pagato, anche in più volte. Il valore non comprende il rateo della cedola in corso né le tasse su un'eventuale vendita.
+- **Cedole e dividendi:** Cash li riconosce tra i movimenti e li mostra a parte, senza contarli due volte. Con più investimenti scrivi il **Nome nei movimenti** di ognuno. Per un BTP a cedola fissa stima quelle incassate prima dei movimenti in Cash, al netto del 12,5% di tasse, e le segna come stimate.
+- **Valori passati:** Cash non scarica i prezzi storici, perché Borsa Italiana ed Euronext non permettono di farlo in automatico. Puoi incollare tu date e prezzi: nel grafico restano tratteggiati, distinti da quelli letti.
+
 ## Spese fisse
 
 Dopo ogni arrivo di movimenti, Cash abbina gli addebiti alle scadenze e cerca nuovi pagamenti che si ripetono. Le proposte aspettano sempre una conferma in **Scadenze**, e una proposta scartata non torna.

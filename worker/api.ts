@@ -21,7 +21,9 @@ import {
   categoryInput,
   holderInput,
   importInput,
+  investmentInput,
   memberInput,
+  pastValuesInput,
   recurringConfirmInput,
   recurringInput,
   recurringSkipInput,
@@ -43,6 +45,7 @@ import {
   type Suggestion,
   type Rule,
   type Transaction,
+  type Wealth,
 } from '../src/domain/model';
 import {
   AccessPolicyError,
@@ -207,7 +210,9 @@ export async function readState(
         ifnull(a.bank_name, a.bank) AS bank, a.owner_id AS ownerId,
         a.debit_account_id AS debitAccountId,
         a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
-        a.quoted_at AS quotedAt,
+        a.quoted_at AS quotedAt, a.income_match AS incomeMatch,
+        a.coupon_rate AS couponRate, a.coupon_months AS couponMonths,
+        a.maturity,
         a.opening_balance + ifnull(sum(t.amount), 0) AS balance,
         count(t.id) AS count
       FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
@@ -514,6 +519,23 @@ const debitAccount = ({
 }: z.infer<typeof accountInput>) =>
   kind === 'card' || kind === 'loan' ? debitAccountId : null;
 
+/**
+ * Il valore scritto a mano in un investimento entra nello storico. Quello di un
+ * titolo quotato no: lo decide la Borsa alla prossima lettura.
+ */
+const saveValue = (db: D1Database, id: string) =>
+  db
+    .prepare(
+      `INSERT INTO account_values (account_id, date, amount, source)
+        SELECT id, ?1, opening_balance, 'manual' FROM accounts
+        WHERE id = ?2 AND kind = 'investment'
+          AND (isin IS NULL OR nominal IS NULL)
+        ON CONFLICT (account_id, date) DO UPDATE SET
+          amount = excluded.amount, price = NULL, source = excluded.source`,
+    )
+    .bind(romeDate(), id)
+    .run();
+
 api.post('/accounts', async (c) => {
   const value = await input(c, accountInput);
   const id = crypto.randomUUID();
@@ -538,6 +560,7 @@ api.post('/accounts', async (c) => {
       debitAccount(value),
     )
     .run();
+  await saveValue(c.env.DB, id);
   await settleFamily(c.env.DB);
   return c.json({ id }, 201);
 });
@@ -571,6 +594,7 @@ api.put('/accounts/:id', async (c) => {
       c.req.param('id'),
     ),
   );
+  await saveValue(c.env.DB, c.req.param('id'));
   // Una carta appena abbinata al suo conto sistema anche gli addebiti passati.
   await settleFamily(c.env.DB);
   return c.body(null, 204);
@@ -582,6 +606,128 @@ api.delete('/accounts/:id', async (c) => {
     ),
   );
   return c.body(null, 204);
+});
+
+/** Il conto deve essere un investimento; dice anche se è un titolo quotato. */
+async function investment(db: D1Database, id: string) {
+  const row = await db
+    .prepare(
+      `SELECT nominal, isin IS NOT NULL AND nominal IS NOT NULL AS quoted
+        FROM accounts WHERE id = ? AND kind = 'investment'`,
+    )
+    .bind(id)
+    .first<{ nominal: number | null; quoted: number }>();
+  return row ?? missing();
+}
+api.put('/accounts/:id/investment', async (c) => {
+  const { purchases, incomeMatch } = await input(c, investmentInput);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  await investment(db, id);
+  await db.batch([
+    db
+      .prepare('UPDATE accounts SET income_match = ? WHERE id = ?')
+      .bind(incomeMatch, id),
+    db
+      .prepare('DELETE FROM investment_purchases WHERE account_id = ?')
+      .bind(id),
+    db
+      .prepare(
+        `INSERT INTO investment_purchases (id, account_id, date, nominal, amount)
+          SELECT value ->> 'id', ?1, value ->> 'date', value ->> 'nominal',
+            value ->> 'amount' FROM json_each(?2)`,
+      )
+      .bind(
+        id,
+        JSON.stringify(
+          purchases.map((item) => ({ ...item, id: crypto.randomUUID() })),
+        ),
+      ),
+  ]);
+  return c.body(null, 204);
+});
+/** Sostituisce i valori ricostruiti; quelli letti o scritti quel giorno restano. */
+api.put('/accounts/:id/past-values', async (c) => {
+  const { rows } = await input(c, pastValuesInput);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const { quoted } = await investment(db, id);
+  const today = romeDate();
+  if (rows.some((item) => item.date > today))
+    fail(400, 'Un valore passato non può avere una data futura.');
+  if (quoted && rows.some((item) => item.value >= 1000))
+    fail(400, 'Scrivi il prezzo per 100 € di nominale, non il valore in euro.');
+  await db.batch([
+    db
+      .prepare(
+        "DELETE FROM account_values WHERE account_id = ? AND source = 'past'",
+      )
+      .bind(id),
+    quoted
+      ? // Il nominale di allora: quello di oggi senza gli acquisti successivi.
+        db
+          .prepare(
+            `INSERT INTO account_values (account_id, date, amount, price, source)
+              SELECT a.id, r.value ->> 'date',
+                CAST(round((a.nominal - ifnull((SELECT sum(p.nominal)
+                  FROM investment_purchases p WHERE p.account_id = a.id
+                    AND p.date > r.value ->> 'date'), 0))
+                  * (r.value ->> 'value') / 100.0) AS INTEGER),
+                CAST(r.value ->> 'value' AS REAL), 'past'
+              FROM json_each(?2) r JOIN accounts a ON a.id = ?1
+              WHERE true ON CONFLICT DO NOTHING`,
+          )
+          .bind(id, JSON.stringify(rows))
+      : db
+          .prepare(
+            `INSERT INTO account_values (account_id, date, amount, source)
+              SELECT ?1, r.value ->> 'date',
+                CAST(round((r.value ->> 'value') * 100) AS INTEGER)
+                  - (SELECT ifnull(sum(amount), 0) FROM transactions
+                    WHERE account_id = ?1 AND date <= r.value ->> 'date'),
+                'past'
+              FROM json_each(?2) r WHERE true ON CONFLICT DO NOTHING`,
+          )
+          .bind(id, JSON.stringify(rows)),
+  ]);
+  return c.body(null, 204);
+});
+
+/** La storia di tutti i conti: si legge solo nella sezione Patrimonio. */
+api.get('/wealth', async (c) => {
+  const db = c.env.DB;
+  const [values, purchases, coupons, moves, created] = (await db.batch([
+    db.prepare(`SELECT account_id AS accountId, date, amount, price, source
+      FROM account_values ORDER BY date`),
+    db.prepare(`SELECT account_id AS accountId, date, nominal, amount
+      FROM investment_purchases ORDER BY date IS NULL, date`),
+    db.prepare(`SELECT account_id AS accountId, date, amount,
+        description || ' ' || notes AS text
+      FROM transactions WHERE amount > 0 AND transfer_id IS NULL
+        AND (description || ' ' || notes LIKE '%cedol%'
+          OR description || ' ' || notes LIKE '%dividend%'
+          OR description || ' ' || notes LIKE '%provent%')
+      ORDER BY date`),
+    db.prepare(`SELECT account_id AS accountId, date, sum(amount) AS amount,
+        sum(iif(transfer_id IS NULL, 0, amount)) AS transferred
+      FROM transactions GROUP BY account_id, date ORDER BY date`),
+    db.prepare('SELECT id, date(created_at) AS date FROM accounts'),
+  ])) as unknown as [
+    D1Result<Wealth['values'][number]>,
+    D1Result<Wealth['purchases'][number]>,
+    D1Result<Wealth['coupons'][number]>,
+    D1Result<Wealth['moves'][number]>,
+    D1Result<{ id: string; date: string }>,
+  ];
+  return c.json({
+    values: values.results,
+    purchases: purchases.results,
+    coupons: coupons.results,
+    moves: moves.results,
+    created: Object.fromEntries(
+      created.results.map((row) => [row.id, row.date]),
+    ),
+  } satisfies Wealth);
 });
 
 /** Le categorie hanno due livelli: principale e sottocategoria. */

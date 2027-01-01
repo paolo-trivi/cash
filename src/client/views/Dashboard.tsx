@@ -206,9 +206,16 @@ export function Dashboard() {
               'Tutti i conti'
             )
           ) : (
-            <>
-              Patrimonio: <Amount cents={net} />
-            </>
+            <a
+              href="/patrimonio"
+              className="underline-offset-4 hover:underline max-md:-my-2 max-md:inline-block max-md:py-2"
+              onClick={(event) => {
+                event.preventDefault();
+                navigate('/patrimonio');
+              }}
+            >
+              Patrimonio: <Amount cents={net} /> ›
+            </a>
           )}
         </StatCard>
         <StatCard

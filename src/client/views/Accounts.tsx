@@ -60,7 +60,7 @@ const KIND_ICONS = {
 };
 const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
   investment:
-    'Scrivi il valore di mercato. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
+    'Scrivi il valore di mercato: ogni volta che lo cambi, resta nello storico. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
   loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
 };
 /** I colori delle carte originali per le banche note, toni caldi per il resto. */
@@ -380,7 +380,7 @@ function CardChip() {
   );
 }
 
-/** Un conto come carta di pagamento; toccandola si aprono i suoi movimenti. */
+/** Un conto come carta di pagamento; toccandola si aprono i suoi movimenti o l'andamento. */
 function AccountCard({
   account,
   owner,
@@ -442,11 +442,19 @@ function AccountCard({
           <button
             type="button"
             data-open-account=""
-            aria-label={`${account.name}: ${movements(account.count)}`}
+            aria-label={`${account.name}: ${account.kind === 'investment' ? 'andamento' : movements(account.count)}`}
             className="flex items-center text-sm opacity-75 outline-none after:absolute after:inset-0 after:cursor-pointer"
-            onClick={() => navigate(`/movimenti?conto=${account.id}`)}
+            onClick={() =>
+              navigate(
+                account.kind === 'investment'
+                  ? '/patrimonio'
+                  : `/movimenti?conto=${account.id}`,
+              )
+            }
           >
-            {movements(account.count)}
+            {account.kind === 'investment'
+              ? 'Andamento'
+              : movements(account.count)}
             <ChevronRight aria-hidden="true" className="-mr-1 size-4" />
           </button>
         </div>
