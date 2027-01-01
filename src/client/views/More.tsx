@@ -3,6 +3,7 @@ import {
   ChartColumn,
   ChevronRight,
   Gauge,
+  ReceiptEuro,
   Tags,
   TrendingUp,
   Users,
@@ -41,6 +42,12 @@ export function More() {
         : over === 1
           ? '1 budget superato'
           : `${over} budget superati`,
+    ],
+    [
+      '/rimborsi',
+      'Rimborsi',
+      ReceiptEuro,
+      'Le rate del 730 ancora da ricevere',
     ],
     ['/categorie', 'Categorie', Tags, 'Categorie e regole automatiche'],
     ['/notifiche', 'Promemoria', Bell, 'Cosa ricordarti, quando e come'],

@@ -38,6 +38,7 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Movimenti:** ricerca, filtri, modifiche a più movimenti insieme e trasferimenti fra conti, che non contano come spese. Di ognuno si sa chi l'ha inserito e chi ha pagato.
 - **Scontrini:** fotografi lo scontrino e Cash compila importo, data e negozio; tu controlli e salvi. Se la stessa spesa arriva anche dalla banca, conta una volta sola.
 - **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
+- **Rimborsi:** carichi il 730 e Cash calcola quanto deve ancora tornare dalle spese a rate, come ristrutturazioni e mobili, anno per anno. Il PDF si legge sul dispositivo.
 - **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
 - **Patrimonio:** quanto valgono insieme conti, investimenti e debiti, giorno per giorno. Di ogni investimento mostra andamento, guadagno o perdita e cedole.
 - **Spese eccezionali:** un acquisto grande o una festa restano nel saldo, ma fuori da medie, confronti e budget. Cash chiede da solo se una spesa insolita tornerà, e un evento unisce le spese della stessa occasione.
