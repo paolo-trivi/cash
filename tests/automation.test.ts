@@ -967,7 +967,7 @@ describe('sincronizzazione', () => {
       expect(side(ago(1))).toBe(blue);
     });
 
-    it('alla prima lettura prende il saldo della banca, se non è scritto', async () => {
+    it('alla prima lettura prende sempre il saldo della banca', async () => {
       const opening = async (id: string) =>
         (await call<Bootstrap>('GET', '/bootstrap')).body.accounts.find(
           (item) => item.id === id,
@@ -995,7 +995,7 @@ describe('sincronizzazione', () => {
       });
       consent = [BRUNO_ACCOUNT];
       await connect(written);
-      expect(await opening(written)).toMatchObject({ openingBalance: 50_00 });
+      expect(await opening(written)).toMatchObject({ balance: 123_45 });
       expect(await opening(card)).toMatchObject({ openingBalance: 0 });
       // Dopo la prima lettura Cash non nasconde più una differenza.
       await byHand(empty, -1_00);

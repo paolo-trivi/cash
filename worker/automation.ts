@@ -371,9 +371,10 @@ async function syncAccount(
 }
 
 /**
- * La banca dà solo i movimenti recenti: alla prima lettura il saldo di partenza,
- * se nessuno l'ha scritto, si ricava dal suo. Una carta dà invece il credito
- * disponibile, che non è un saldo.
+ * La banca dà solo i movimenti recenti: alla prima lettura il saldo di partenza
+ * si ricava dal suo, qualunque cosa ci fosse già nel conto. Dopo, una differenza
+ * si mostra invece di coprirla: può indicare un movimento doppio o mancante.
+ * Una carta dà il credito disponibile, che non è un saldo.
  */
 async function openingFromBank(
   db: D1Database,
@@ -387,8 +388,7 @@ async function openingFromBank(
         FROM bank_login_accounts b
         WHERE b.id = ? AND b.account_id = accounts.id
           AND b.balance IS NOT NULL
-          AND accounts.kind IN ('bank', 'savings')
-          AND accounts.opening_balance = 0`,
+          AND accounts.kind IN ('bank', 'savings')`,
     )
     .bind(bankAccountId)
     .run();
