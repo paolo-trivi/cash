@@ -26,7 +26,7 @@ Poi ognuno apre **Conti → Collega la tua banca** e segue la procedura guidata:
 2. **Scegli i conti.** Nel pannello premi **Activate by linking accounts** e collega i tuoi conti e le tue carte. Quelli non collegati qui non arrivano in Cash.
 3. **Autorizza la banca.** Scegli il conto di Cash, o creane uno nuovo, e dai il consenso sul sito della banca.
 
-Si può chiudere e riprendere in qualsiasi momento. Se la banca restituisce altri conti o carte, abbina ciascuno al conto giusto di Cash. Un conto creato dalla procedura prende il saldo dalla banca.
+Si può chiudere e riprendere in qualsiasi momento. Se la banca restituisce altri conti o carte, abbina ciascuno al conto giusto di Cash. Alla prima lettura un conto senza saldo iniziale prende quello della banca. Se più avanti i due saldi non coincidono, in **Conti** compare **Usa il saldo della banca**.
 
 L'accesso al pannello e la scelta dei conti restano sul sito di Enable Banking: servono la tua email e il consenso della banca, che nessun'app può dare al posto tuo.
 

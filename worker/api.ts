@@ -49,7 +49,6 @@ import {
   redirectUrl,
   disconnect,
   finishConnection,
-  openingFromBank,
   romeDate,
   startConnection,
   syncBanks,
@@ -1207,18 +1206,8 @@ api.get('/bank/callback', async (c) => {
   const state = c.req.query('state');
   if (!code || !state) return back('Autorizzazione annullata.');
   try {
-    const accountId = await finishConnection(c.env, c.get('me'), state, code);
-    const empty =
-      accountId &&
-      (await c.env.DB.prepare(
-        `SELECT 1 FROM accounts WHERE id = ?1 AND kind IN ('bank', 'savings')
-          AND opening_balance = 0
-          AND NOT EXISTS (SELECT 1 FROM transactions WHERE account_id = ?1)`,
-      )
-        .bind(accountId)
-        .first());
+    await finishConnection(c.env, c.get('me'), state, code);
     await syncBanks(c.env, present(c));
-    if (empty) await openingFromBank(c.env.DB, accountId);
   } catch (cause) {
     if (cause instanceof BankError) return back(cause.message);
     throw cause;

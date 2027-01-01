@@ -365,8 +365,33 @@ async function syncAccount(
         target.bankAccountId,
       ),
   ]);
+  if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
   return results[1]!.meta.changes;
+}
+
+/**
+ * La banca dà solo i movimenti recenti: alla prima lettura il saldo di partenza,
+ * se nessuno l'ha scritto, si ricava dal suo. Una carta dà invece il credito
+ * disponibile, che non è un saldo.
+ */
+async function openingFromBank(
+  db: D1Database,
+  bankAccountId: string,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE accounts SET opening_balance = b.balance - (
+            SELECT ifnull(sum(amount), 0) FROM transactions
+              WHERE account_id = accounts.id)
+        FROM bank_login_accounts b
+        WHERE b.id = ? AND b.account_id = accounts.id
+          AND b.balance IS NOT NULL
+          AND accounts.kind IN ('bank', 'savings')
+          AND accounts.opening_balance = 0`,
+    )
+    .bind(bankAccountId)
+    .run();
 }
 
 /** Allunga il periodo coperto, se la lettura non ha lasciato giorni scoperti. */
@@ -714,7 +739,7 @@ export async function finishConnection(
   me: Member,
   state: string,
   code: string,
-): Promise<string | null> {
+): Promise<void> {
   const db = env.DB;
   const request = await db
     .prepare(
@@ -848,28 +873,6 @@ export async function finishConnection(
       )
       .bind(request.accountId, same[0]!.identification_hash)
       .run();
-  return request.accountId;
-}
-
-/**
- * Il saldo di partenza di un conto appena creato per collegarlo: si ricava da
- * quello della banca, tolti i movimenti letti.
- */
-export async function openingFromBank(
-  db: D1Database,
-  accountId: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE accounts SET opening_balance = b.balance - (
-            SELECT ifnull(sum(amount), 0) FROM transactions
-              WHERE account_id = accounts.id)
-        FROM bank_login_accounts b
-        WHERE accounts.id = ? AND b.account_id = accounts.id
-          AND b.balance IS NOT NULL`,
-    )
-    .bind(accountId)
-    .run();
 }
 
 export async function disconnect(env: Env, id: string): Promise<boolean> {

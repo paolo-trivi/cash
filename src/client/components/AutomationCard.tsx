@@ -6,7 +6,7 @@ import {
   TriangleAlert,
   Unlink,
 } from 'lucide-react';
-import type { BankConnection } from '@domain/model';
+import type { AccountInput, BankAccount, BankConnection } from '@domain/model';
 import { Amount } from '@/components/Amount';
 import { authorizeBank, BankWizard } from '@/components/BankWizard';
 import { ChoiceField, ConfirmDialog } from '@/components/shared';
@@ -73,6 +73,48 @@ export function AutomationAlert() {
         Vai ai conti
       </Button>
     </div>
+  );
+}
+
+/** Se il saldo di Cash è diverso da quello della banca, lo fa combaciare. */
+function AlignBalance({ row }: { row: BankAccount }) {
+  const { accounts, act } = useStore();
+  const account = accounts.find((item) => item.id === row.accountId);
+  if (
+    !account ||
+    (account.kind !== 'bank' && account.kind !== 'savings') ||
+    account.balance === row.balance
+  )
+    return null;
+  const difference = row.balance! - account.balance;
+  const align = () => {
+    const input: AccountInput = {
+      name: account.name,
+      kind: account.kind,
+      bank: account.bank,
+      ownerId: account.ownerId,
+      openingBalance: account.openingBalance + difference,
+      archived: account.archived,
+      isin: account.isin,
+      nominal: account.nominal,
+      debitAccountId: account.debitAccountId,
+    };
+    return api('PUT', `/accounts/${account.id}`, input);
+  };
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-2">
+      <span>
+        In Cash <Amount cents={account.balance} />, differenza{' '}
+        <Amount cents={difference} />.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void act(align, 'Saldo allineato alla banca')}
+      >
+        Usa il saldo della banca
+      </Button>
+    </span>
   );
 }
 
@@ -258,6 +300,7 @@ export function AutomationCard() {
                         <>
                           Per la banca <Amount cents={item.balance} /> al{' '}
                           {dateIt(item.balanceDate!)}
+                          <AlignBalance row={item} />
                         </>
                       )}
                     </p>
