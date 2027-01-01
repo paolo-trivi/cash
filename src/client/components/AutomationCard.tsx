@@ -1,12 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { cn } from 'cn';
 import {
+  ChevronRight,
+  CornerDownRight,
+  CreditCard,
   History,
   KeyRound,
+  Landmark,
   Link2,
+  Plus,
   RefreshCw,
   TriangleAlert,
   Unlink,
+  type LucideIcon,
 } from 'lucide-react';
+import { localDate, shiftDays } from '@domain/dates';
 import {
   canReceive,
   type Account,
@@ -16,31 +24,35 @@ import {
 } from '@domain/model';
 import { Amount } from '@/components/Amount';
 import { authorizeBank, BankWizard } from '@/components/BankWizard';
-import { ChoiceField, ConfirmDialog } from '@/components/shared';
+import { ChoiceField, ConfirmDialog, FormDialog } from '@/components/shared';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { dateIt, movements } from '@/lib/format';
+import { dateIt, dateShort, movements } from '@/lib/format';
 import { navigate, useLocation } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
 const RENEW_DAYS = 14;
 const daysLeft = (connection: BankConnection) =>
   Math.floor((Date.parse(connection.validUntil) - Date.now()) / 86_400_000);
-/** D1 scrive l'ora UTC senza fuso. */
-const moment = (value: string) =>
-  new Date(`${value.replace(' ', 'T')}Z`).toLocaleString('it-IT', {
-    dateStyle: 'short',
-    timeStyle: 'short',
+/** «oggi alle 15:32». D1 scrive l'ora UTC senza fuso. */
+function moment(value: string) {
+  const date = new Date(`${value.replace(' ', 'T')}Z`);
+  const today = localDate();
+  const day = localDate(date);
+  const time = date.toLocaleTimeString('it-IT', {
+    hour: '2-digit',
+    minute: '2-digit',
   });
+  const when =
+    day === today
+      ? 'oggi'
+      : day === shiftDays(today, -1)
+        ? 'ieri'
+        : `il ${dateShort(day, today)}`;
+  return `${when} alle ${time}`;
+}
 
 /** Il nome dell'accesso, con la persona se nella stessa banca ce n'è più d'uno. */
 function useConnectionName() {
@@ -144,13 +156,187 @@ function AlignBalance({ row }: { row: BankAccount }) {
   );
 }
 
-export function AutomationCard() {
-  const { accounts, automation, me, reload, act } = useStore();
+/** Che cosa c'è da fare per un collegamento, se c'è qualcosa. */
+function problemOf(connection: BankConnection) {
+  if (connection.lastError) return connection.lastError;
+  const left = daysLeft(connection);
+  if (left < 0) return 'L’autorizzazione è scaduta: va rinnovata.';
+  return left < RENEW_DAYS
+    ? `L’autorizzazione scade il ${dateIt(connection.validUntil.slice(0, 10))}: va rinnovata.`
+    : undefined;
+}
+
+/** Sulla carta di un conto: da dove arrivano i movimenti e quando. */
+export function SourceNote({ account }: { account: Account }) {
+  const { automation, members } = useStore();
+  const row = automation.bankAccounts.find(
+    (item) => item.accountId === account.id,
+  );
+  const connection = automation.connections.find(
+    (item) => item.id === row?.connectionId,
+  );
+  if (!row || !connection)
+    return account.kind === 'bank' || account.kind === 'card' ? (
+      <SourceLine icon={Unlink}>
+        Non collegato a una banca: si aggiorna con gli estratti conto.
+      </SourceLine>
+    ) : null;
+  const problem =
+    !row.available || problemOf(connection) ? 'da controllare' : undefined;
+  const owner = members.find((item) => item.id === connection.memberId)?.name;
+  return (
+    <SourceLine icon={problem ? TriangleAlert : Link2}>
+      <span className="block">
+        {connection.bank} · {row.name}
+      </span>
+      <span className="block opacity-75">
+        Accesso di {owner} ·{' '}
+        {problem ??
+          (connection.lastSyncAt
+            ? `aggiornato ${moment(connection.lastSyncAt)}`
+            : 'mai aggiornato')}
+      </span>
+    </SourceLine>
+  );
+}
+
+function SourceLine({
+  icon: Icon,
+  children,
+}: {
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
+    <div className="mt-1 flex items-start gap-2 border-t border-current/15 pt-2.5 text-xs">
+      <Icon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">{children}</span>
+    </div>
+  );
+}
+
+/** Sceglie in quale conto di Cash finiscono i movimenti di un conto della banca. */
+function TargetDialog({
+  row,
+  bank,
+  onClose,
+}: {
+  row: BankAccount;
+  bank: string;
+  onClose: () => void;
+}) {
+  const { accounts, automation, me, reload } = useStore();
+  const [target, setTarget] = useState(row.accountId ?? '');
+  const options = accounts.filter(
+    (account) =>
+      account.id === row.accountId ||
+      (canReceive(row.kind, account.kind) &&
+        (!account.ownerId || account.ownerId === me.id) &&
+        !automation.bankAccounts.some((item) => item.accountId === account.id)),
+  );
+  return (
+    <FormDialog
+      title={row.name}
+      description={`I movimenti che ${bank} registra qui finiscono nel conto di Cash che scegli.`}
+      disabled={target === (row.accountId ?? '')}
+      onSubmit={async () => {
+        await api('PUT', `/bank/accounts/${row.id}`, {
+          accountId: target || null,
+        });
+        await reload();
+      }}
+      onClose={onClose}
+    >
+      <ChoiceField
+        label="Conto in Cash"
+        options={[
+          { value: '', label: 'Nessuno, non importare' },
+          ...options.map(({ id, name }) => ({ value: id, label: name })),
+        ]}
+        value={target}
+        onChange={setTarget}
+      />
+      <p className="text-xs text-muted-foreground">
+        Se manca quello giusto, crealo prima da Conti → Nuovo conto.
+      </p>
+    </FormDialog>
+  );
+}
+
+/** Un conto della banca e, sotto, il conto di Cash a cui è agganciato. */
+function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
+  const { accounts } = useStore();
+  const account = accounts.find((item) => item.id === row.accountId);
+  const Icon = row.kind === 'CARD' ? CreditCard : Landmark;
+  const content = (
+    <>
+      <Icon
+        aria-hidden="true"
+        className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{row.name}</span>
+        <span className="flex items-center gap-1.5 text-muted-foreground">
+          <CornerDownRight aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">
+            {account ? (
+              <>
+                In Cash è <b className="text-foreground">{account.name}</b>
+              </>
+            ) : (
+              'Non importato in Cash'
+            )}
+          </span>
+        </span>
+        {row.available ? null : (
+          <span className="block text-xs text-destructive">
+            Non compreso nell’ultima autorizzazione.
+          </span>
+        )}
+      </span>
+      {onPick ? (
+        <span className="flex shrink-0 items-center self-center text-muted-foreground">
+          {account ? null : 'Scegli'}
+          <ChevronRight aria-hidden="true" className="size-4" />
+        </span>
+      ) : null}
+    </>
+  );
+  const layout = 'flex w-full items-start gap-3 px-4 py-3 text-left';
+  return (
+    <li>
+      {onPick ? (
+        <button
+          type="button"
+          className={`${layout} outline-none hover:bg-muted/50 focus-visible:bg-muted`}
+          onClick={onPick}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className={layout}>{content}</div>
+      )}
+      {sameBalance(accounts, row) &&
+      sameBalance(accounts, row)!.balance !== row.balance ? (
+        <div className="pr-4 pb-3 pl-12 text-xs text-muted-foreground">
+          Per la banca <Amount cents={row.balance!} /> al{' '}
+          {dateIt(row.balanceDate!)}.
+          <AlignBalance row={row} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** Le banche collegate: di chi sono, che cosa leggono e dove finisce in Cash. */
+export function BankConnections() {
+  const { accounts, automation, me, members, reload, act } = useStore();
   const nameOf = useConnectionName();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<BankConnection>();
   const [recovering, setRecovering] = useState<BankConnection>();
+  const [picking, setPicking] = useState<BankAccount>();
   const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
   /** Conti di cui la banca può dare altro, ma solo dopo un nuovo consenso. */
   const missing = (connection: BankConnection) =>
@@ -229,51 +415,98 @@ export function AutomationCard() {
       );
     });
 
+  // Prima le proprie: sono le uniche su cui si può agire.
+  const connections = [...automation.connections].sort(
+    (a, b) => Number(b.memberId === me.id) - Number(a.memberId === me.id),
+  );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Aggiornamenti automatici</CardTitle>
-        <CardDescription>
-          Cash legge i nuovi movimenti di tutti quattro volte al giorno e le
-          quotazioni ogni mattina. «Aggiorna ora» legge solo le tue banche.
-          L’accesso alla banca è in sola lettura.
-        </CardDescription>
+    <section aria-labelledby="banche" className="grid gap-3 md:gap-5">
+      <div className="flex items-end gap-3 pt-2">
+        <div className="min-w-0 flex-1">
+          <h2 id="banche" className="text-lg font-semibold">
+            Banche collegate
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {automation.connections.length
+              ? 'Si aggiornano da sole quattro volte al giorno. Cash può solo leggere.'
+              : 'Collega la banca e i movimenti arrivano da soli. Cash può solo leggere.'}
+          </p>
+        </div>
         {mine || quoted ? (
-          <CardAction>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => void sync()}
-            >
-              <RefreshCw aria-hidden="true" />
-              Aggiorna ora
-            </Button>
-          </CardAction>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void sync()}
+          >
+            <RefreshCw
+              aria-hidden="true"
+              className={cn(busy && 'animate-spin')}
+            />
+            Aggiorna ora
+          </Button>
         ) : null}
-      </CardHeader>
-      <CardContent className="grid gap-5 divide-y [&>*:not(:last-child)]:pb-5">
-        {automation.connections.map((connection) => {
-          const name = nameOf(connection);
+      </div>
+      <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 md:gap-5">
+        {connections.map((connection) => {
+          const own = connection.memberId === me.id;
+          const problem = problemOf(connection);
+          const owner = members.find(
+            (item) => item.id === connection.memberId,
+          )?.name;
           return (
-            <section key={connection.id} className="grid gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-48 flex-1">
-                  <h3 className="font-medium">{name}</h3>
-                  <p className="text-xs text-muted-foreground">
-                    {connection.lastSyncAt
-                      ? `Aggiornata il ${moment(connection.lastSyncAt)}`
-                      : 'Mai aggiornata'}{' '}
-                    · autorizzata fino al{' '}
-                    {dateIt(connection.validUntil.slice(0, 10))}
+            <Card key={connection.id} className="gap-0 py-0">
+              <div className="flex items-start gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-semibold">{connection.bank}</h3>
+                  <p className="text-muted-foreground">
+                    {own ? 'Il tuo accesso' : `Accesso di ${owner}`}
                   </p>
-                  {connection.lastError ? (
-                    <p role="alert" className="text-xs text-destructive">
-                      {connection.lastError}
-                    </p>
-                  ) : null}
                 </div>
-                {missing(connection) ? (
+                <p className="shrink-0 text-right text-xs text-muted-foreground">
+                  {connection.lastSyncAt ? (
+                    <>
+                      Aggiornata
+                      <span className="block text-foreground">
+                        {moment(connection.lastSyncAt)}
+                      </span>
+                    </>
+                  ) : (
+                    'Mai aggiornata'
+                  )}
+                </p>
+              </div>
+              {problem ? (
+                <p
+                  role="alert"
+                  className="flex items-start gap-2 border-t px-4 py-3 text-destructive"
+                >
+                  <TriangleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>
+                    {problem}
+                    {own ? '' : ` Può farlo solo ${owner}, dal suo accesso.`}
+                  </span>
+                </p>
+              ) : null}
+              <ul className="divide-y border-t">
+                {automation.bankAccounts
+                  .filter((item) => item.connectionId === connection.id)
+                  .map((item) => (
+                    <BankRow
+                      key={item.id}
+                      row={item}
+                      {...(own ? { onPick: () => setPicking(item) } : {})}
+                    />
+                  ))}
+              </ul>
+              {missing(connection) ? (
+                <div className="flex items-center gap-3 border-t px-4 py-3">
+                  <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                    La banca può dare anche i movimenti più vecchi.
+                  </p>
                   <Button
                     size="sm"
                     disabled={busy || !automation.bankApp}
@@ -282,194 +515,146 @@ export function AutomationCard() {
                     <History aria-hidden="true" />
                     Recupera storico
                   </Button>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-4 py-3">
+                <p className="flex-1 text-xs text-muted-foreground max-md:basis-full">
+                  Tramite Enable Banking, fino al{' '}
+                  {dateIt(connection.validUntil.slice(0, 10))}
+                </p>
+                {own ? (
+                  <>
+                    <Button
+                      variant={problem ? 'default' : 'outline'}
+                      size="sm"
+                      disabled={busy || !automation.bankApp}
+                      onClick={() =>
+                        void run(() =>
+                          authorizeBank({ connectionId: connection.id }),
+                        )
+                      }
+                    >
+                      Rinnova
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setRemoving(connection)}
+                    >
+                      Scollega
+                    </Button>
+                  </>
                 ) : null}
-                {connection.memberId === me.id ? (
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      {undecided.length ? (
+        <p role="status" className="text-sm">
+          Per non contare due volte le spese delle carte, modifica{' '}
+          {undecided.map((item) => `«${item.name}»`).join(' e ')} e scegli il
+          conto in «Addebito su».
+        </p>
+      ) : null}
+
+      <Button
+        variant="outline"
+        className="justify-self-start max-md:w-full"
+        disabled={busy}
+        onClick={() => setWizard({})}
+      >
+        <Plus aria-hidden="true" />
+        {automation.bankAppDraft?.appId
+          ? 'Riprendi il collegamento della banca'
+          : mine
+            ? 'Collega un’altra tua banca'
+            : 'Collega la tua banca'}
+      </Button>
+      {automation.receiptsAddress ||
+      (automation.canStoreKeys && automation.bankApp) ? (
+        <Card>
+          <CardContent className="grid gap-4 divide-y [&>*:not(:last-child)]:pb-4">
+            {automation.receiptsAddress ? (
+              <section className="grid gap-1 text-sm">
+                <h3 className="font-medium">Ricevute PayPal</h3>
+                <p className="text-xs text-muted-foreground">
+                  {automation.lastReceiptAt
+                    ? `Ultima ricevuta letta il ${moment(automation.lastReceiptAt)}.`
+                    : 'Nessuna ricevuta ancora. In Gmail crea un filtro per le email di PayPal che le inoltri a questo indirizzo:'}
+                </p>
+                <code className="text-xs break-all select-all">
+                  {automation.receiptsAddress}
+                </code>
+                {automation.forwardingConfirmation ? (
+                  <a
+                    className="text-sm underline"
+                    href={automation.forwardingConfirmation}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Conferma l’inoltro richiesto da Gmail
+                  </a>
+                ) : null}
+              </section>
+            ) : null}
+
+            {automation.canStoreKeys && automation.bankApp ? (
+              <section className="flex flex-wrap items-center gap-2">
+                <div className="min-w-48 flex-1">
+                  <h3 className="font-medium">
+                    La tua chiave di Enable Banking
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    {automation.bankApp === 'own'
+                      ? 'Salvata e cifrata.'
+                      : 'È nei segreti del Worker.'}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setWizard({ replaceKey: true })}
+                >
+                  <KeyRound aria-hidden="true" />
+                  Cambia
+                </Button>
+                {automation.bankApp === 'own' &&
+                !automation.connections.some(
+                  (item) => item.memberId === me.id,
+                ) ? (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
-                    disabled={busy || !automation.bankApp}
+                    disabled={busy}
                     onClick={() =>
-                      void run(() =>
-                        authorizeBank({ connectionId: connection.id }),
+                      void act(
+                        () => api('DELETE', '/bank/app'),
+                        'Chiave eliminata',
                       )
                     }
                   >
-                    <Link2 aria-hidden="true" />
-                    Rinnova
+                    Elimina
                   </Button>
                 ) : null}
-                {connection.memberId === me.id ? (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Scollega ${name}`}
-                    disabled={busy}
-                    onClick={() => setRemoving(connection)}
-                  >
-                    <Unlink aria-hidden="true" />
-                  </Button>
-                ) : null}
-              </div>
-              {automation.bankAccounts
-                .filter((item) => item.connectionId === connection.id)
-                .map((item) => (
-                  <div
-                    key={item.id}
-                    className="grid items-end gap-3 sm:grid-cols-2"
-                  >
-                    {connection.memberId === me.id ? (
-                      <ChoiceField
-                        label={`${item.name}${item.kind === 'CARD' ? ' (carta)' : ''}`}
-                        options={[
-                          { value: '', label: 'Non importare' },
-                          ...accounts
-                            .filter(
-                              (account) =>
-                                account.id === item.accountId ||
-                                (canReceive(item.kind, account.kind) &&
-                                  (!account.ownerId ||
-                                    account.ownerId === me.id) &&
-                                  !automation.bankAccounts.some(
-                                    (row) => row.accountId === account.id,
-                                  )),
-                            )
-                            .map((account) => ({
-                              value: account.id,
-                              label: account.name,
-                            })),
-                        ]}
-                        value={item.accountId ?? ''}
-                        onChange={(value) =>
-                          void act(
-                            () =>
-                              api('PUT', `/bank/accounts/${item.id}`, {
-                                accountId: value || null,
-                              }),
-                            'Conto abbinato',
-                          )
-                        }
-                      />
-                    ) : (
-                      <p className="text-sm">
-                        {accounts.find(
-                          (account) => account.id === item.accountId,
-                        )?.name ?? `${item.name}: non importato`}
-                      </p>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {!item.available ? (
-                        'Non compreso nell’ultima autorizzazione.'
-                      ) : item.balance === null ? (
-                        'Saldo della banca non ancora letto.'
-                      ) : (
-                        <>
-                          Per la banca <Amount cents={item.balance} /> al{' '}
-                          {dateIt(item.balanceDate!)}
-                          <AlignBalance row={item} />
-                        </>
-                      )}
-                      {item.historyFrom ? (
-                        <span className="block">
-                          Storico recuperato dal {dateIt(item.historyFrom)}:{' '}
-                          {item.historyAdded
-                            ? `${movements(item.historyAdded)} in più.`
-                            : 'la banca non ne ha di più vecchi.'}
-                        </span>
-                      ) : null}
-                    </p>
-                  </div>
-                ))}
-            </section>
-          );
-        })}
-        <section className="flex flex-wrap items-center gap-2">
-          <div className="min-w-48 flex-1">
-            <h3 className="font-medium">
-              {automation.connections.length
-                ? 'Collega un’altra banca'
-                : 'Collega la tua banca'}
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {automation.bankAppDraft?.appId
-                ? 'La registrazione è iniziata: manca l’attivazione.'
-                : 'Ognuno collega i propri conti. Cash ti guida passo per passo.'}
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => setWizard({})}
-          >
-            <Link2 aria-hidden="true" />
-            {automation.bankAppDraft?.appId ? 'Riprendi' : 'Collega'}
-          </Button>
-        </section>
-        {automation.canStoreKeys && automation.bankApp ? (
-          <section className="flex flex-wrap items-center gap-2">
-            <div className="min-w-48 flex-1">
-              <h3 className="font-medium">La tua chiave di Enable Banking</h3>
-              <p className="text-xs text-muted-foreground">
-                {automation.bankApp === 'own'
-                  ? 'Salvata e cifrata.'
-                  : 'È nei segreti del Worker.'}
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => setWizard({ replaceKey: true })}
-            >
-              <KeyRound aria-hidden="true" />
-              Cambia
-            </Button>
-            {automation.bankApp === 'own' &&
-            !automation.connections.some((item) => item.memberId === me.id) ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  void act(() => api('DELETE', '/bank/app'), 'Chiave eliminata')
-                }
-              >
-                Elimina
-              </Button>
+              </section>
             ) : null}
-          </section>
-        ) : null}
-        {undecided.length ? (
-          <p role="status" className="text-sm">
-            Per non contare due volte le spese delle carte, modifica{' '}
-            {undecided.map((item) => `«${item.name}»`).join(' e ')} e scegli il
-            conto in «Addebito su».
-          </p>
-        ) : null}
-        {automation.receiptsAddress ? (
-          <section className="grid gap-1 text-sm">
-            <h3 className="font-medium">Ricevute PayPal</h3>
-            <p className="text-xs text-muted-foreground">
-              {automation.lastReceiptAt
-                ? `Ultima ricevuta letta il ${moment(automation.lastReceiptAt)}.`
-                : 'Nessuna ricevuta ancora. In Gmail crea un filtro per le email di PayPal che le inoltri a questo indirizzo:'}
-            </p>
-            <code className="text-xs break-all select-all">
-              {automation.receiptsAddress}
-            </code>
-            {automation.forwardingConfirmation ? (
-              <a
-                className="text-sm underline"
-                href={automation.forwardingConfirmation}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Conferma l’inoltro richiesto da Gmail
-              </a>
-            ) : null}
-          </section>
-        ) : null}
-      </CardContent>
+          </CardContent>
+        </Card>
+      ) : null}
+      {picking ? (
+        <TargetDialog
+          row={picking}
+          bank={
+            automation.connections.find(
+              (item) => item.id === picking.connectionId,
+            )!.bank
+          }
+          onClose={() => setPicking(undefined)}
+        />
+      ) : null}
       {removing ? (
         <ConfirmDialog
           title={`Scollegare ${nameOf(removing)}?`}
@@ -499,6 +684,6 @@ export function AutomationCard() {
       {wizard ? (
         <BankWizard {...wizard} onClose={() => setWizard(undefined)} />
       ) : null}
-    </Card>
+    </section>
   );
 }

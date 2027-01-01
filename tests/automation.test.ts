@@ -26,7 +26,12 @@ import { parsePaypalReceipt } from '../src/domain/paypal';
 import { reconcile } from '../src/domain/reconcile';
 import { pairTransfers, type Movable } from '../src/domain/transfers';
 import { createApp } from '../worker/app';
-import { romeDate, runDaily, syncBanks } from '../worker/automation';
+import {
+  bankAccountName,
+  romeDate,
+  runDaily,
+  syncBanks,
+} from '../worker/automation';
 import type { Env } from '../worker/env';
 import { receive } from '../worker/inbox';
 import { shiftDays } from '../src/domain/dates';
@@ -228,6 +233,23 @@ describe('descrizioni della banca', () => {
     expect(bank('Commissione addebito PayPal')).toBe('tasse');
     expect(bank('PayPal')).toBeNull();
   });
+});
+
+it('riconosce un conto della banca anche se ha solo l’intestatario', () => {
+  const row = { name: 'DEMO ANNA', holder: 'DEMO ANNA', iban: null };
+  expect(
+    [
+      { ...row, kind: 'CACC', iban: 'XX00DEMO1234' },
+      { ...row, kind: 'CARD' },
+      { ...row, kind: '', name: 'Conto' },
+      { ...row, kind: 'CACC', name: 'Conto Giovani', iban: 'XX00DEMO5678' },
+    ].map(bankAccountName),
+  ).toEqual([
+    'Conto corrente ••1234',
+    'Carta',
+    'Conto',
+    'Conto Giovani ••5678',
+  ]);
 });
 
 describe('ricevute PayPal', () => {
