@@ -108,7 +108,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             if (categoryId === undefined) unknownCategories.add(category);
             const member = paidBy
               ? members.find(
-                  (item) => same(item.email, paidBy) || same(item.name, paidBy),
+                  (item) =>
+                    same(item.email ?? '', paidBy) || same(item.name, paidBy),
                 )?.id
               : null;
             if (member === undefined) unknownMembers.add(paidBy);

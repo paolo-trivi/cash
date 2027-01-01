@@ -227,7 +227,7 @@ export function TextField({
   description?: string;
   value: string;
   onChange: (value: string) => void;
-  type?: 'text' | 'date' | 'month';
+  type?: 'text' | 'date' | 'month' | 'email';
   required?: boolean;
   maxLength?: number;
   placeholder?: string;

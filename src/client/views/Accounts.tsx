@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { cn } from 'cn';
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
+  ArrowUpDown,
   Banknote,
   ChevronRight,
   CreditCard,
@@ -231,6 +234,67 @@ function AccountDialog({
   );
 }
 
+/** L'ordine vale anche nei menu in cui si sceglie un conto. */
+function OrderDialog({ onClose }: { onClose: () => void }) {
+  const { accounts, reload } = useStore();
+  const [order, setOrder] = useState(() =>
+    accounts.filter((item) => !item.archived),
+  );
+  const move = (index: number, step: -1 | 1) => {
+    const next = [...order];
+    [next[index], next[index + step]] = [next[index + step]!, next[index]!];
+    setOrder(next);
+  };
+  return (
+    <FormDialog
+      title="Ordina conti e carte"
+      description="Vale qui e ogni volta che scegli un conto."
+      onSubmit={async () => {
+        await api('PUT', '/accounts/order', {
+          ids: order.map((item) => item.id),
+        });
+        await reload();
+      }}
+      onClose={onClose}
+    >
+      <ol className="divide-y">
+        {order.map((item, index) => {
+          const Icon = KIND_ICONS[item.kind];
+          return (
+            <li key={item.id} className="flex items-center gap-3 py-1.5">
+              <Icon
+                aria-hidden="true"
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={`Sposta su ${item.name}`}
+                disabled={index === 0}
+                onClick={() => move(index, -1)}
+              >
+                <ArrowUp aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={`Sposta giù ${item.name}`}
+                disabled={index === order.length - 1}
+                onClick={() => move(index, 1)}
+              >
+                <ArrowDown aria-hidden="true" />
+              </Button>
+            </li>
+          );
+        })}
+      </ol>
+    </FormDialog>
+  );
+}
+
 function Coverage({ accountId }: { accountId: string }) {
   const { imports } = useStore();
   const ranges = mergeRanges(
@@ -349,6 +413,7 @@ export function Accounts() {
   const { available, net } = balances(accounts);
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
+  const [ordering, setOrdering] = useState(false);
   return (
     <>
       <PageHeader
@@ -364,6 +429,12 @@ export function Accounts() {
             icon: ArrowLeftRight,
             disabled: accounts.length < 2,
             onClick: () => setTransferring(true),
+          },
+          {
+            label: 'Ordina',
+            icon: ArrowUpDown,
+            disabled: accounts.filter((item) => !item.archived).length < 2,
+            onClick: () => setOrdering(true),
           },
         ]}
       />
@@ -423,6 +494,7 @@ export function Accounts() {
       {transferring ? (
         <TransferDialog onClose={() => setTransferring(false)} />
       ) : null}
+      {ordering ? <OrderDialog onClose={() => setOrdering(false)} /> : null}
     </>
   );
 }

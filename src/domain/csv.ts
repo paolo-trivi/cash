@@ -62,7 +62,9 @@ export function exportCsv(
   refs: { accounts: Account[]; categories: Category[]; members: Member[] },
 ): string {
   const accounts = new Map(refs.accounts.map((item) => [item.id, item.name]));
-  const members = new Map(refs.members.map((item) => [item.id, item.email]));
+  const members = new Map(
+    refs.members.map((item) => [item.id, item.email ?? item.name]),
+  );
   const rows = transactions.map((item) => [
     item.date,
     item.time ?? '',

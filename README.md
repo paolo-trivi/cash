@@ -39,7 +39,7 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
 - **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite.
 - **Budget:** un limite mensile per categoria, con quanto resta da spendere.
-- **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
+- **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
 - **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.
 - **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
 - **Aggiornamenti automatici:** ogni mattina i movimenti delle banche collegate e il valore dei BTP; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
