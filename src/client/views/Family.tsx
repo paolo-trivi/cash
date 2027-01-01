@@ -8,11 +8,18 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
-import type { AccessState, HolderInput, Member } from '@domain/model';
-import { scopeOf } from '@domain/owners';
+import { ageText, localDate } from '@domain/dates';
+import type {
+  AccessState,
+  HolderInput,
+  Member,
+  MemberInput,
+} from '@domain/model';
+import { FAMILY, scopeOf, scopes } from '@domain/owners';
 import { balances, totals } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import {
+  ChoiceField,
   ConfirmDialog,
   FormDialog,
   PageHeader,
@@ -35,15 +42,55 @@ import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 import { AccountDialog } from './Accounts';
 
-function NameDialog({ onClose }: { onClose: () => void }) {
-  const { me, reload } = useStore();
+/** Facoltativa: chi non la scrive non perde nulla. */
+function BirthDateField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <TextField
+      label="Data di nascita (facoltativa)"
+      description="Serve a mostrare l’età. La vede chi entra in Cash."
+      type="date"
+      min="1900-01-01"
+      max={localDate()}
+      value={value}
+      onChange={onChange}
+    />
+  );
+}
+
+function ProfileDialog({ onClose }: { onClose: () => void }) {
+  const { accounts, me, members, reload, setScope } = useStore();
   const [name, setName] = useState(me.name);
+  const [birthDate, setBirthDate] = useState(me.birthDate ?? '');
+  const people = scopes(accounts, members);
+  const mine = scopeOf(me.id);
+  const options = [
+    { value: FAMILY, label: 'Famiglia' },
+    ...people.map((item) =>
+      item.value === mine ? { ...item, label: 'I miei conti' } : item,
+    ),
+  ];
+  const before = options.some((item) => item.value === me.home)
+    ? me.home
+    : FAMILY;
+  const [home, setHome] = useState(before);
   return (
     <FormDialog
-      title="Il tuo nome"
+      title="Il tuo profilo"
       onSubmit={async () => {
-        await api('PUT', '/me', { name });
+        const changed = home !== before;
+        await api('PUT', '/me', {
+          name,
+          birthDate: birthDate || null,
+          ...(changed ? { home } : {}),
+        } satisfies MemberInput);
         await reload();
+        if (changed) setScope(home);
       }}
       onClose={onClose}
     >
@@ -54,6 +101,20 @@ function NameDialog({ onClose }: { onClose: () => void }) {
         maxLength={80}
         required
       />
+      <BirthDateField value={birthDate} onChange={setBirthDate} />
+      {people.length ? (
+        <ChoiceField
+          label="Apri Cash su"
+          description={
+            home
+              ? 'Vale per te, su ogni dispositivo. I budget si vedono scegliendo Famiglia.'
+              : 'Vale per te, su ogni dispositivo.'
+          }
+          options={options}
+          value={home}
+          onChange={setHome}
+        />
+      ) : null}
     </FormDialog>
   );
 }
@@ -117,6 +178,7 @@ function HolderDialog({
   const { accounts, act, members, reload } = useStore();
   const [name, setName] = useState(member?.name ?? '');
   const [child, setChild] = useState(member?.child ?? false);
+  const [birthDate, setBirthDate] = useState(member?.birthDate ?? '');
   const [email, setEmail] = useState(member?.pendingEmail ?? '');
   const [accountIds, setAccountIds] = useState(() =>
     member
@@ -158,6 +220,7 @@ function HolderDialog({
           email: typed || null,
           merge: Boolean(twin),
           child,
+          birthDate: birthDate || null,
           accountIds,
         };
         const { id } = member
@@ -200,6 +263,7 @@ function HolderDialog({
         required
         autoFocus={!member}
       />
+      <BirthDateField value={birthDate} onChange={setBirthDate} />
       {child ? null : (
         <TextField
           label="Email con cui entrerà (facoltativa)"
@@ -324,7 +388,7 @@ export function Family() {
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label="Modifica il tuo nome"
+                              aria-label="Modifica il tuo profilo"
                               onClick={() => setEditing(true)}
                             >
                               <Pencil aria-hidden="true" />
@@ -352,6 +416,11 @@ export function Family() {
                           ? ' · accesso tolto'
                           : ''}
                       </span>
+                      {member.birthDate ? (
+                        <span className="block text-xs text-muted-foreground">
+                          {ageText(member.birthDate, localDate())}
+                        </span>
+                      ) : null}
                       {accounts.some((item) => item.ownerId === member.id) ? (
                         <span className="block text-xs text-muted-foreground">
                           {accounts
@@ -452,7 +521,7 @@ export function Family() {
           </Button>
         </CardContent>
       </Card>
-      {editing ? <NameDialog onClose={() => setEditing(false)} /> : null}
+      {editing ? <ProfileDialog onClose={() => setEditing(false)} /> : null}
       {holder ? (
         <HolderDialog
           {...holder}

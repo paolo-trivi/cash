@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
 import {
+  ageText,
   isIsoDate,
   mergeRanges,
   nextOccurrence,
@@ -100,6 +101,14 @@ describe('importi', () => {
 });
 
 describe('date', () => {
+  it('calcola l’età, in mesi fino ai due anni', () => {
+    expect(ageText('2026-03-10', '2026-04-09')).toBe('0 mesi');
+    expect(ageText('2026-03-10', '2026-04-10')).toBe('1 mese');
+    expect(ageText('2024-03-10', '2026-03-09')).toBe('23 mesi');
+    expect(ageText('2024-03-10', '2026-03-10')).toBe('2 anni');
+    expect(ageText('2008-12-31', '2026-12-30')).toBe('17 anni');
+  });
+
   it('riconosce solo giorni esistenti', () =>
     expect(['2026-02-28', '2026-02-29', '2026-2-1'].map(isIsoDate)).toEqual([
       true,

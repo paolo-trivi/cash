@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { FREQUENCIES, type Frequency, isIsoDate } from './dates';
+import {
+  FREQUENCIES,
+  type Frequency,
+  isIsoDate,
+  localDate,
+  shiftDays,
+} from './dates';
 import { MAX_CENTS } from './money';
 import { NEVER, REMINDER_DAYS } from './reminders';
 
@@ -30,7 +36,26 @@ const signed = cents.refine((value) => value !== 0, 'Inserisci un importo.');
 const positive = z.int().min(1, 'Inserisci un importo.').max(MAX_CENTS);
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
-export const memberInput = z.strictObject({ name });
+/** Facoltativa. Il server può essere ancora al giorno prima. */
+const birthDate = date
+  .refine(
+    (value) => value >= '1900-01-01' && value <= shiftDays(localDate(), 1),
+    'Controlla la data di nascita.',
+  )
+  .nullable()
+  .optional();
+
+/** Il proprio profilo. Ciò che manca non cambia. */
+export const memberInput = z.strictObject({
+  name,
+  birthDate,
+  /** I conti da vedere all'apertura, come in `Scope`. */
+  home: z
+    .string()
+    .max(80)
+    .regex(/^(di:.*)?$/)
+    .optional(),
+});
 /** Chi non è ancora entrato: il nome e i conti intestati, che sono tutti e soli questi. */
 export const holderInput = z
   .strictObject({
@@ -47,6 +72,7 @@ export const holderInput = z
     merge: z.boolean().default(false),
     /** Il suo denaro resta fuori dai totali della famiglia. Se manca, non cambia. */
     child: z.boolean().optional(),
+    birthDate,
     accountIds: z.array(id).max(500),
   })
   .refine((value) => !(value.child && value.email), {
@@ -354,6 +380,7 @@ export type InvestmentInput = z.infer<typeof investmentInput>;
 export type PastValuesInput = z.infer<typeof pastValuesInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;
 export type RuleInput = z.infer<typeof ruleInput>;
+export type MemberInput = z.input<typeof memberInput>;
 export type HolderInput = z.input<typeof holderInput>;
 export type TransactionInput = z.infer<typeof transactionInput>;
 export type BulkInput = z.infer<typeof bulkInput>;
@@ -371,6 +398,12 @@ export interface Member {
   pendingEmail: string | null;
   name: string;
   child: boolean;
+  birthDate: string | null;
+}
+/** Chi sta usando Cash, con le preferenze che vede solo chi le ha scelte. */
+export interface Me extends Member {
+  /** I conti da vedere all'apertura, come in `Scope`. */
+  home: string;
 }
 /** Chi può entrare in Cash, letto dalla policy di Access. */
 export interface AccessState {
@@ -558,7 +591,7 @@ export interface Automation {
 
 /** Tutto tranne i movimenti, che si leggono per periodo. */
 export interface Bootstrap {
-  me: Member;
+  me: Me;
   members: Member[];
   accounts: Account[];
   categories: Category[];

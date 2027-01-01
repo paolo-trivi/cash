@@ -46,6 +46,7 @@ import {
   type EventTotal,
   type ImportInput,
   type ImportResult,
+  type Me,
   type Member,
   type PushState,
   type Recurring,
@@ -94,7 +95,7 @@ import {
 
 z.config(z.locales.it());
 
-type ApiEnv = { Bindings: Env; Variables: { email: string; me: Member } };
+type ApiEnv = { Bindings: Env; Variables: { email: string; me: Me } };
 type C = Context<ApiEnv>;
 
 const fail = (
@@ -162,18 +163,20 @@ const HOLDER = 'senza-accesso:';
 const IS_HOLDER = `email LIKE '${HOLDER}%'`;
 const MEMBER_COLUMNS = `id, name, iif(${IS_HOLDER}, NULL, email) AS email,
   iif(${IS_HOLDER} AND instr(email, '@'), substr(email, ${HOLDER.length + 1}),
-    NULL) AS pendingEmail, child`;
+    NULL) AS pendingEmail, child, birth_date AS birthDate`;
 
 /**
  * Il primo accesso di un'email ammessa da Access crea il membro, o riconosce
  * quello già aggiunto in Famiglia con la stessa email.
  */
-async function memberFor(db: D1Database, email: string): Promise<Member> {
+async function memberFor(db: D1Database, email: string): Promise<Me> {
   const find = db
-    .prepare(`SELECT ${MEMBER_COLUMNS}, blocked FROM members WHERE email = ?`)
+    .prepare(
+      `SELECT ${MEMBER_COLUMNS}, home, blocked FROM members WHERE email = ?`,
+    )
     .bind(email);
   const read = async () => {
-    const row = await find.first<Member & { blocked: number }>();
+    const row = await find.first<Me & { blocked: number }>();
     if (!row) return undefined;
     const { blocked, ...member } = row;
     // La sessione di Access resta valida anche dopo che l'email è stata tolta.
@@ -357,12 +360,19 @@ api.get('/bootstrap', async (c) =>
   } satisfies Bootstrap),
 );
 
-// Ognuno può cambiare solo il proprio nome; l'email arriva da Access.
+// Ognuno può cambiare solo il proprio profilo; l'email arriva da Access.
 api.put('/me', async (c) => {
-  const { name } = await input(c, memberInput);
+  const { name, birthDate, home } = await input(c, memberInput);
   await run(
-    c.env.DB.prepare('UPDATE members SET name = ? WHERE id = ?').bind(
+    c.env.DB.prepare(
+      `UPDATE members SET name = ?1, home = ifnull(?2, home),
+          birth_date = iif(?3, ?4, birth_date)
+        WHERE id = ?5`,
+    ).bind(
       name,
+      home ?? null,
+      Number(birthDate !== undefined),
+      birthDate ?? null,
       c.get('me').id,
     ),
   );
@@ -533,7 +543,10 @@ api.post('/members/:id/access/revoke', async (c) => {
 });
 
 api.post('/members', async (c) => {
-  const { name, email, child, accountIds } = await input(c, holderInput);
+  const { name, email, child, birthDate, accountIds } = await input(
+    c,
+    holderInput,
+  );
   const db = c.env.DB;
   await checkName(db, name);
   if (await memberWith(db, email))
@@ -542,15 +555,25 @@ api.post('/members', async (c) => {
   await db.batch([
     db
       .prepare(
-        'INSERT INTO members (id, email, name, child) VALUES (?, ?, ?, ?)',
+        `INSERT INTO members (id, email, name, child, birth_date)
+          VALUES (?, ?, ?, ?, ?)`,
       )
-      .bind(id, HOLDER + (email ?? id), name, Number(child ?? false)),
+      .bind(
+        id,
+        HOLDER + (email ?? id),
+        name,
+        Number(child ?? false),
+        birthDate ?? null,
+      ),
     assignAccounts(db, id, accountIds),
   ]);
   return c.json({ id }, 201);
 });
 api.put('/members/:id', async (c) => {
-  const { name, email, merge, child, accountIds } = await input(c, holderInput);
+  const { name, email, merge, child, birthDate, accountIds } = await input(
+    c,
+    holderInput,
+  );
   const db = c.env.DB;
   const id = c.req.param('id');
   await checkHolder(db, id);
@@ -567,7 +590,14 @@ api.put('/members/:id', async (c) => {
         'UPDATE transactions SET paid_by = ?1 WHERE paid_by = ?2',
         'UPDATE recurring SET paid_by = ?1 WHERE paid_by = ?2',
         'UPDATE paypal_receipts SET member_id = ?1 WHERE member_id = ?2',
+        "UPDATE members SET home = 'di:' || ?1 WHERE home = 'di:' || ?2",
       ].map((sql) => db.prepare(sql).bind(existing, id)),
+      // Quella scritta da lei vale più di quella indicata da altri.
+      db
+        .prepare(
+          'UPDATE members SET birth_date = ifnull(birth_date, ?1) WHERE id = ?2',
+        )
+        .bind(birthDate ?? null, existing),
       db.prepare('DELETE FROM members WHERE id = ?').bind(id),
     ]);
     return c.body(null, 204);
@@ -577,7 +607,8 @@ api.put('/members/:id', async (c) => {
   await db.batch([
     db
       .prepare(
-        `UPDATE members SET name = ?1, email = ?2, child = ifnull(?3, child)
+        `UPDATE members SET name = ?1, email = ?2, child = ifnull(?3, child),
+            birth_date = iif(?5, ?6, birth_date)
           WHERE id = ?4`,
       )
       .bind(
@@ -586,6 +617,8 @@ api.put('/members/:id', async (c) => {
         // Chi entrerà con un'email non è più un figlio da gestire.
         email ? 0 : child === undefined ? null : Number(child),
         id,
+        Number(birthDate !== undefined),
+        birthDate ?? null,
       ),
     assignAccounts(db, id, accountIds),
   ]);

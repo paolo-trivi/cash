@@ -95,6 +95,13 @@ npx wrangler secret put ACCESS_ADMINS       # la tua email; più indirizzi separ
 
 Solo gli indirizzi in `ACCESS_ADMINS` possono far entrare qualcuno o toglierlo. Lascia i tuoi nella policy originale: Cash non li modifica.
 
+## Il tuo profilo
+
+In **Famiglia** tocca la matita accanto al tuo nome:
+
+- **Apri Cash su** sceglie la vista iniziale: i tuoi conti, tutta la famiglia o un'altra persona. Vale solo per te, su ogni dispositivo. Panoramica, Analisi e Patrimonio partono da lì; puoi cambiare vista quando vuoi, e il giorno dopo ritrovi la tua. Compare quando i conti hanno almeno due intestatari.
+- **Data di nascita** è facoltativa e serve a mostrare l'età. Si può indicare anche per i figli e per chi non entra in Cash. La vede chiunque entri in Cash.
+
 ## Aggiungere i figli
 
 In **Famiglia** tocca **Aggiungi persona** e scegli **Figlio**. Poi **Aggiungi soldi** crea un suo conto: contanti, risparmi, un conto in banca o un investimento. Il saldo di oggi basta, anche se i risparmi sono nati prima di usare Cash.

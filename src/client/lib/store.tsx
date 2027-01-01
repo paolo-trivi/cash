@@ -80,7 +80,8 @@ function reloadPage() {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState(() => localDate().slice(0, 7));
-  const [chosenScope, setScope] = useState(FAMILY);
+  // Finché non si sceglie, vale la vista preferita del proprio profilo.
+  const [chosenScope, setScope] = useState<Scope>();
   const [state, setState] = useState<Awaited<ReturnType<typeof load>>>();
   const [error, setError] = useState<Error>();
   const month = periodMonth(period, localDate());
@@ -91,7 +92,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const to = `${periodRange(period).to.slice(0, 4)}-12-31`;
   // Solo l'ultima richiesta partita può aggiornare la pagina.
   const latest = useRef(0);
-  const loaded = useRef({ at: 0, month });
+  const loaded = useRef({ at: 0, month, day: localDate() });
 
   const reload = useCallback(async () => {
     const request = ++latest.current;
@@ -119,7 +120,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         Date.now() - loaded.current.at < STALE_MS
       )
         return;
-      const today = localDate().slice(0, 7);
+      const day = localDate();
+      const today = day.slice(0, 7);
+      if (day !== loaded.current.day) {
+        // Un giorno nuovo comincia dalla vista preferita, come all'apertura.
+        loaded.current.day = day;
+        setScope(undefined);
+      }
       const before = loaded.current.month;
       if (today !== before) {
         loaded.current.month = today;
@@ -169,6 +176,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const family = new Set(
       inScope(state.data.accounts, FAMILY).map((item) => item.id),
     );
+    const scope = chosenScope ?? state.data.me.home;
     return {
       ...state.data,
       period,
@@ -177,9 +185,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       year,
       // Se non ha più conti, si torna a tutta la famiglia.
       scope: scopes(state.data.accounts, state.data.members).some(
-        (item) => item.value === chosenScope,
+        (item) => item.value === scope,
       )
-        ? chosenScope
+        ? scope
         : FAMILY,
       setScope,
       loaded,

@@ -24,6 +24,7 @@ L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`,
 | Dato                                               | Dove si trova                                                 |
 | -------------------------------------------------- | ------------------------------------------------------------- |
 | Conti, movimenti, budget, scadenze                 | Database D1, nel tuo account Cloudflare                       |
+| Nomi, email e date di nascita, se indicate         | Database D1, nel tuo account Cloudflare                       |
 | Estratti conto                                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
 | Foto degli scontrini                               | Le legge Workers AI di Cloudflare; Cash non le conserva       |
 | Chiavi e indirizzi riservati                       | Segreti del Worker                                            |
