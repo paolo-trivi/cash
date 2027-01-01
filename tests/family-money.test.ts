@@ -526,6 +526,85 @@ describe('soldi che girano in famiglia', () => {
     });
   });
 
+  describe('scontrini', () => {
+    const receipt = (accountId: string, days: number, extra = {}) => ({
+      ...manual(accountId, days, -25_96),
+      description: 'Conad Centro',
+      categoryId: 'spesa',
+      notes: 'Cena di sabato',
+      ...extra,
+    });
+    const BANK = 'PAGAMENTO POS CONAD CITTA';
+    const pair = async () => {
+      const a = await account('Conto');
+      const b = await account('Carta', { kind: 'card' });
+      await link(a);
+      await link(b, '', 'CARD');
+      return { a, b };
+    };
+    it('la banca arriva dopo: resta un solo movimento, con il nome scelto', async () => {
+      const a = await account('Conto');
+      await link(a);
+      await call('POST', '/transactions', receipt(a, 4));
+      rows = { [a]: [tx('1', 1, -25_96, BANK)] };
+      await sync();
+      const list = await all();
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        description: 'Conad Centro',
+        categoryId: 'spesa',
+        synced: true,
+      });
+    });
+    it('segnato sul conto sbagliato: si unisce al movimento vero', async () => {
+      const { a, b } = await pair();
+      await call('POST', '/transactions', receipt(a, 12));
+      rows = { [b]: [tx('1', 11, -25_96, BANK)] };
+      await sync();
+      const list = await all();
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        accountId: b,
+        description: 'Conad Centro',
+        categoryId: 'spesa',
+        synced: true,
+      });
+      expect(list[0]!.notes).toContain('Cena di sabato');
+      await sync();
+      expect(await all()).toHaveLength(1);
+    });
+    it('aspetta che la banca del conto abbia avuto il tempo di portarlo', async () => {
+      const { a, b } = await pair();
+      await call('POST', '/transactions', receipt(a, 3));
+      rows = { [b]: [tx('1', 3, -25_96, BANK)] };
+      await sync();
+      expect(await all()).toHaveLength(2);
+    });
+    it('un altro negozio, i contanti e i conti non collegati restano', async () => {
+      const { a, b } = await pair();
+      const cash = await account('Contanti', { kind: 'cash', bank: null });
+      const free = await account('Altra banca', { bank: null });
+      await call(
+        'POST',
+        '/transactions',
+        receipt(a, 12, { description: 'Libreria Blu' }),
+      );
+      await call('POST', '/transactions', receipt(cash, 12));
+      await call('POST', '/transactions', receipt(free, 12));
+      rows = { [b]: [tx('1', 12, -25_96, BANK)] };
+      await sync();
+      expect(await all()).toHaveLength(4);
+    });
+    it('due scontrini uguali e un solo movimento: se ne unisce uno', async () => {
+      const { a, b } = await pair();
+      await call('POST', '/transactions', receipt(a, 12));
+      await call('POST', '/transactions', receipt(a, 12));
+      rows = { [b]: [tx('1', 12, -25_96, BANK)] };
+      await sync();
+      expect(await all()).toHaveLength(2);
+    });
+  });
+
   describe('file e automatico insieme', () => {
     it('un estratto riconosce i movimenti scritti a mano', async () => {
       const a = await account('Conto');

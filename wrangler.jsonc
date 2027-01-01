@@ -26,6 +26,8 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Legge le foto degli scontrini. Le foto non si conservano.
+  "ai": { "binding": "AI" },
   // Quattro letture delle banche al giorno, il massimo che ammettono senza il
   // titolare. La prima aggiorna anche le quotazioni, le altre tre sono
   // BANKS_CRON in worker/automation.ts. Alle

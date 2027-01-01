@@ -27,6 +27,7 @@ import {
   pushDeviceInput,
   pushEndpointInput,
   pushStateInput,
+  receiptInput,
   recurringConfirmInput,
   recurringInput,
   recurringSkipInput,
@@ -77,8 +78,9 @@ import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
 import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
-import { otherSide, settleFamily } from './family-money';
+import { mergeMisplaced, otherSide, settleFamily } from './family-money';
 import { pushState, removeDevice, saveDevice, sendTest } from './notifications';
+import { scanReceipt } from './receipts';
 import {
   acceptSuggestion,
   deleteRecurring,
@@ -276,6 +278,7 @@ export async function readState(
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
+    canScan: Boolean(env.AI),
     automation: await automationState(env, me),
   };
 }
@@ -921,6 +924,14 @@ api.post('/transactions', async (c) => {
     .run();
   return c.json({ id }, 201);
 });
+api.post('/receipts/scan', async (c) => {
+  const { image } = await input(c, receiptInput);
+  if (!c.env.AI) return missing();
+  return c.json(
+    (await scanReceipt(c.env.AI, image, romeDate())) ??
+      fail(502, 'Ora non riesco a leggere le foto. Scrivi la spesa a mano.'),
+  );
+});
 api.put('/transactions/:id', async (c) => {
   const value = await input(c, transactionInput);
   const { meta } = await c.env.DB.prepare(
@@ -1505,6 +1516,7 @@ api.post('/imports', async (c) => {
     db,
     rows.map((row) => row.id),
   );
+  await mergeMisplaced(db);
   await settleFamily(db);
   await updateRecurring(db, romeDate());
   return c.json({

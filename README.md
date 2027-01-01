@@ -36,6 +36,7 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 
 - **Panoramica:** saldo di oggi, entrate, uscite e risparmio del mese, prossime scadenze, budget e ultimi movimenti. Si sceglie di chi sono i conti (tutta la famiglia o una persona) e il periodo: un mese, un anno o due date.
 - **Movimenti:** ricerca, filtri, modifiche a più movimenti insieme e trasferimenti fra conti, che non contano come spese. Di ognuno si sa chi l'ha inserito e chi ha pagato.
+- **Scontrini:** fotografi lo scontrino e Cash compila importo, data e negozio; tu controlli e salvi. Se la stessa spesa arriva anche dalla banca, conta una volta sola.
 - **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
 - **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
 - **Patrimonio:** quanto valgono insieme conti, investimenti e debiti, giorno per giorno. Di ogni investimento mostra andamento, guadagno o perdita e cedole.
