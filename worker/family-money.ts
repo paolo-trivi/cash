@@ -302,6 +302,8 @@ export async function mergeMisplaced(db: D1Database): Promise<void> {
               category_id = ifnull(m.category_id, transactions.category_id),
               paid_by = ifnull(m.paid_by, transactions.paid_by),
               recurring_id = ifnull(transactions.recurring_id, m.recurring_id),
+              exceptional = ifnull(transactions.exceptional, m.exceptional),
+              event = ifnull(transactions.event, m.event),
               notes = substr(iif(m.notes = '', '', m.notes || '. ')
                 || transactions.notes, 1, 1000),
               updated_at = datetime('now')

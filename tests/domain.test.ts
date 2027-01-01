@@ -28,6 +28,7 @@ import {
   balances,
   budgetProgress,
   countedTransactions,
+  exceptionalTransactions,
   dailyProgress,
   EMPTY_FILTER,
   expenseFlow,
@@ -69,6 +70,8 @@ const movement = (
   paidBy: null,
   notes: '',
   excluded: false,
+  exceptional: null,
+  event: null,
   createdBy: 'm1',
   transferId: null,
   imported: false,
@@ -307,6 +310,27 @@ describe('riepiloghi', () => {
       expense: 30_00,
     });
   });
+  it('tiene a parte ciò che è eccezionale, anche solo in parte', () => {
+    const items = [
+      movement(-800_00, { exceptional: 800_00 }),
+      movement(3000_00, { exceptional: 1000_00 }),
+      movement(-10_00, { exceptional: 0 }),
+      // La banca ha poi corretto l'importo.
+      movement(-90_00, { exceptional: 95_00 }),
+      movement(-70_00, { exceptional: 70_00, transferId: 't' }),
+      movement(-80_00, { exceptional: 80_00, excluded: true }),
+    ];
+    const usual = countedTransactions(items, categories);
+    const apart = exceptionalTransactions(items, categories);
+    expect(usual.map((item) => item.amount)).toEqual([2000_00, -10_00]);
+    expect(apart.map((item) => item.amount)).toEqual([
+      -800_00, 1000_00, -90_00,
+    ]);
+    // Insieme tornano con il totale vero.
+    expect(totals(countedTransactions(items, categories, true)).net).toBe(
+      totals(usual).net + totals(apart).net,
+    );
+  });
   it('accumula entrate e uscite giorno per giorno', () => {
     const items = [
       { amount: -10_00, date: '2026-05-01' },
@@ -413,6 +437,8 @@ describe('CSV', () => {
       categoryId: 'Luce',
       paidBy: 'm1',
       excluded: true,
+      exceptional: 1000_00,
+      event: '+Trasloco',
     });
     const text = exportCsv([item], refs);
     expect(text).toContain(";'=SOMMA(A1);");
@@ -428,6 +454,8 @@ describe('CSV', () => {
         paidBy: 'anna@example.com',
         notes: item.notes,
         excluded: true,
+        exceptional: 1000_00,
+        event: '+Trasloco',
         transferId: null,
       },
     ]);

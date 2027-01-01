@@ -26,6 +26,7 @@ import { parsePeriod } from '@domain/periods';
 import {
   countedTransactions,
   EMPTY_FILTER,
+  exceptionalTransactions,
   filterTransactions,
   totals,
   UNCATEGORIZED,
@@ -34,6 +35,7 @@ import {
 import { Amount } from '@/components/Amount';
 import { BottomSheet } from '@/components/BottomSheet';
 import { CategorySelect } from '@/components/CategorySelect';
+import { ExceptionalDialog } from '@/components/Exceptional';
 import { ImportDialog } from '@/components/ImportDialog';
 import {
   ConfirmDialog,
@@ -64,7 +66,7 @@ import { useStore } from '@/lib/store';
 const PAGE = 100;
 type Dialog =
   | { kind: 'edit'; transaction: Transaction }
-  | { kind: 'transfer' | 'import' | 'delete' };
+  | { kind: 'transfer' | 'import' | 'delete' | 'exceptional' };
 
 function initialFilter(): TransactionFilter {
   const query = new URLSearchParams(location.search);
@@ -75,6 +77,7 @@ function initialFilter(): TransactionFilter {
     categoryId: query.get('categoria') ?? '',
     accountId: query.get('conto') ?? '',
     memberId: query.get('persona') ?? '',
+    direction: query.get('tipo') === 'eccezionali' ? 'exceptional' : '',
   };
 }
 
@@ -116,10 +119,16 @@ export function Transactions() {
     () => filterTransactions(transactions, categories, accounts, deferred),
     [transactions, categories, accounts, deferred],
   );
-  const sum = useMemo(
-    () => totals(countedTransactions(rows, categories)),
-    [rows, categories],
-  );
+  const onlyExceptional = deferred.direction === 'exceptional';
+  const { sum, apart } = useMemo(() => {
+    const exceptional = exceptionalTransactions(rows, categories);
+    return onlyExceptional
+      ? { sum: totals(exceptional), apart: 0 }
+      : {
+          sum: totals(countedTransactions(rows, categories)),
+          apart: totals(exceptional).net,
+        };
+  }, [rows, categories, onlyExceptional]);
   const set = (change: Partial<TransactionFilter>) => {
     setFilter((current) => ({ ...current, ...change }));
     setLimit(PAGE);
@@ -193,6 +202,7 @@ export function Transactions() {
       { value: 'expense', label: 'Uscite' },
       { value: 'income', label: 'Entrate' },
       { value: 'transfer', label: 'Trasferimenti' },
+      { value: 'exceptional', label: 'Eccezionali' },
     ],
     accountId: [
       {
@@ -377,6 +387,11 @@ export function Transactions() {
         <span>
           Differenza <Amount cents={sum.net} />
         </span>
+        {apart ? (
+          <span>
+            Eccezionali, a parte <Amount cents={apart} plus />
+          </span>
+        ) : null}
       </p>
       <dl className="grid grid-cols-3 gap-2 md:hidden">
         {(
@@ -393,6 +408,14 @@ export function Transactions() {
             </dd>
           </div>
         ))}
+        {apart ? (
+          <div className="col-span-3 flex gap-1.5 text-xs text-muted-foreground">
+            <dt>Eccezionali, a parte:</dt>
+            <dd className="tabular-nums">
+              <Amount cents={apart} plus />
+            </dd>
+          </div>
+        ) : null}
       </dl>
       {chosen.length || (isMobile && selecting) ? (
         <div
@@ -467,6 +490,28 @@ export function Transactions() {
                 {chosen.every((item) => item.excluded)
                   ? 'Includi nei totali'
                   : 'Escludi dai totali'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={chosen.every((item) => item.transferId)}
+                onClick={() =>
+                  chosen.every((item) => item.exceptional)
+                    ? void bulk(
+                        {
+                          action: 'exceptional',
+                          ids,
+                          exceptional: false,
+                          event: null,
+                        },
+                        'Di nuovo nei conteggi',
+                      )
+                    : setDialog({ kind: 'exceptional' })
+                }
+              >
+                {chosen.every((item) => item.exceptional)
+                  ? 'Non eccezionali'
+                  : 'Eccezionali…'}
               </Button>
               {linkable ? (
                 <Button
@@ -637,6 +682,15 @@ export function Transactions() {
       ) : null}
       {dialog?.kind === 'import' ? (
         <ImportDialog onClose={() => setDialog(undefined)} />
+      ) : null}
+      {dialog?.kind === 'exceptional' ? (
+        <ExceptionalDialog
+          ids={ids}
+          onClose={() => {
+            setDialog(undefined);
+            stopSelecting();
+          }}
+        />
       ) : null}
       {dialog?.kind === 'delete' ? (
         <ConfirmDialog
