@@ -18,9 +18,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { localDate } from '@domain/dates';
 import { exportCsv } from '@domain/csv';
 import type { BulkInput, Transaction } from '@domain/model';
-import { scopes, SHARED } from '@domain/owners';
+import { inScope, scopes, SHARED } from '@domain/owners';
 import { parsePeriod } from '@domain/periods';
 import {
   countedTransactions,
@@ -42,6 +43,7 @@ import {
   useMemberOptions,
   YearPicker,
 } from '@/components/shared';
+import { PendingPayments } from '@/components/PendingPayments';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
 import { TransferDialog } from '@/components/TransferDialog';
@@ -125,6 +127,15 @@ export function Transactions() {
   };
   const active = Object.values(filter).some(Boolean);
 
+  // I pagamenti in sospeso sono di questi giorni e non hanno una categoria.
+  const thisMonth = localDate().slice(0, 7);
+  const showPending =
+    year === Number(thisMonth.slice(0, 4)) &&
+    (!filter.period || filter.period === thisMonth) &&
+    !filter.query &&
+    !filter.direction &&
+    !filter.categoryId &&
+    !filter.memberId;
   // Solo ciò che si vede può essere selezionato e modificato insieme.
   const visible = rows.slice(0, limit);
   const chosen = visible.filter((item) => selected.has(item.id));
@@ -482,6 +493,9 @@ export function Transactions() {
             </div>
           ) : null}
         </div>
+      ) : null}
+      {showPending ? (
+        <PendingPayments accounts={inScope(accounts, filter.accountId)} />
       ) : null}
       {rows.length ? (
         // `clip` taglia gli angoli senza fermare le date che restano in alto.

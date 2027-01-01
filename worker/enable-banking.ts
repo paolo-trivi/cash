@@ -225,16 +225,23 @@ export async function enableBanking(
       }>('POST', '/sessions', { code }),
     closeSession: (id: string) =>
       call('DELETE', `/sessions/${encodeURIComponent(id)}`),
-    async balance(uid: string): Promise<Balance | undefined> {
+    async balance(uid: string): Promise<{
+      booked: Balance | undefined;
+      spendable: Balance | undefined;
+    }> {
       const { balances } = await read<{ balances: Balance[] }>(
         `/accounts/${encodeURIComponent(uid)}/balances`,
       );
-      // Prima il saldo contabile, poi quello disponibile.
-      for (const type of ['CLBD', 'ITBD', 'CLAV', 'ITAV']) {
-        const found = balances.find((item) => item.balance_type === type);
-        if (found?.balance_amount.currency === 'EUR') return found;
-      }
-      return undefined;
+      const first = (...types: string[]) =>
+        types
+          .map((type) => balances.find((item) => item.balance_type === type))
+          .find((item) => item?.balance_amount.currency === 'EUR');
+      return {
+        // Il saldo contabile, o quello disponibile se la banca dà solo questo.
+        booked: first('CLBD', 'ITBD', 'CLAV', 'ITAV'),
+        // Disponibile adesso, a fine giornata, oppure previsto.
+        spendable: first('ITAV', 'CLAV', 'XPCD'),
+      };
     },
     async transactions(uid: string, from: string): Promise<BankTransaction[]> {
       const all: BankTransaction[] = [];
