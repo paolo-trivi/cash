@@ -527,6 +527,31 @@ describe('sincronizzazione', () => {
     expect(calls.filter((item) => item.path === '/sessions')).toHaveLength(1);
   });
 
+  it('dà la categoria già usata alla commissione di un addebito PayPal', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    await importRows([
+      importRow(id, {
+        date: ago(9),
+        description: 'Commissione addebito PayPal',
+        amount: -80,
+        categoryId: 'tasse',
+      }),
+    ]);
+    bankRows = [
+      tx(
+        'c1',
+        ago(1),
+        -80,
+        'COMM/SP ADUE COD DISP.: 0123456789012345 NOME: PayPal Europe S.a.r.l. et Cie S.C.A MANDATO: X1',
+      ),
+    ];
+    await connect(id);
+    expect((await all()).find((item) => item.date === ago(1))).toMatchObject({
+      description: 'Commissione addebito PayPal',
+      categoryId: 'tasse',
+    });
+  });
+
   it('spiega gli errori e riprende dopo, scollega senza perdere movimenti', async () => {
     const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
     bankRows = [tx('r1', ago(1), -5_00, 'UNO')];
