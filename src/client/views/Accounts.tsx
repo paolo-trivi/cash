@@ -117,9 +117,11 @@ export function AccountDialog({
     account?.nominal ? plainEuro(account.nominal) : '',
   );
   const [archived, setArchived] = useState(account?.archived ?? false);
+  const [inChildName, setInChildName] = useState(account?.inChildName ?? null);
   const [deleting, setDeleting] = useState(false);
 
-  const child = members.find((item) => item.id === ownerId)?.child;
+  const owner = members.find((item) => item.id === ownerId);
+  const child = owner?.child;
   const debited = kind === 'card' || kind === 'loan';
   /** Il saldo lo dà la banca: a mano si può solo sbagliare. */
   const fromBank =
@@ -182,6 +184,7 @@ export function AccountDialog({
           isin: quoted ? isin : null,
           nominal: face,
           debitAccountId: debited ? debitAccountId || null : null,
+          inChildName: child ? inChildName : null,
         };
         if (account) await api('PUT', `/accounts/${account.id}`, input);
         else await api('POST', '/accounts', input);
@@ -247,6 +250,22 @@ export function AccountDialog({
           required
         />
       </div>
+      {child ? (
+        <ChoiceField
+          label="Di chi sono questi soldi?"
+          description="I totali non cambiano. Serve se un giorno li usate."
+          options={[
+            { value: '', label: 'Non indicato' },
+            {
+              value: 'child',
+              label: `Di ${owner.name}: il conto è a suo nome`,
+            },
+            { value: 'parents', label: 'Nostri, messi da parte' },
+          ]}
+          value={inChildName === null ? '' : inChildName ? 'child' : 'parents'}
+          onChange={(value) => setInChildName(value ? value === 'child' : null)}
+        />
+      ) : null}
       {debited ? (
         <ChoiceField
           label="Addebito su"

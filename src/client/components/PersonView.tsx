@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { exchanges, FAMILY, scopeOf, scopes } from '@domain/owners';
+import { childDebts } from '@domain/children';
 import { balances } from '@domain/summary';
 import type { Transaction } from '@domain/model';
 import { Amount } from '@/components/Amount';
@@ -73,10 +74,7 @@ export function ExchangeCard({
                 <span className="truncate font-medium">{label}</span>
                 {(
                   [
-                    [
-                      scope ? 'Ricevuti' : 'Ripresi',
-                      moved.get(value)!.received,
-                    ],
+                    [scope ? 'Ricevuti' : 'Presi', moved.get(value)!.received],
                     ['Dati', moved.get(value)!.given],
                   ] as const
                 ).map(([name, cents]) =>
@@ -104,7 +102,8 @@ export function ExchangeCard({
 
 /** Il denaro dei figli, accanto a quello della famiglia che non lo comprende. */
 export function ChildrenCard() {
-  const { accounts, members, scope, setScope } = useStore();
+  const { accounts, childMoves, members, scope, setScope } = useStore();
+  const debts = childDebts(childMoves, accounts);
   const children = members.filter(
     (member) =>
       member.child && accounts.some((item) => item.ownerId === member.id),
@@ -128,8 +127,16 @@ export function ChildrenCard() {
                   scrollTo({ top: 0 });
                 }}
               >
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {member.name}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">
+                    {member.name}
+                  </span>
+                  {debts.has(member.id) ? (
+                    <span className="block text-xs text-muted-foreground">
+                      Da restituire:{' '}
+                      <Amount cents={debts.get(member.id)!.left} />
+                    </span>
+                  ) : null}
                 </span>
                 <span className="font-medium tabular-nums">
                   <Amount

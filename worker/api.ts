@@ -139,7 +139,7 @@ const LINKED = `EXISTS (SELECT 1 FROM bank_login_accounts b
   WHERE b.account_id = transactions.account_id)`;
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
-  exceptional, event, created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
+  exceptional, event, child_use AS childUse, created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
   (SELECT other.account_id FROM transactions other
     WHERE other.transfer_id = transactions.transfer_id
       AND other.id <> transactions.id) AS transferAccountId,
@@ -224,6 +224,21 @@ const UNUSUAL = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
       LEFT JOIN categories p ON p.id = g.parent_id
       WHERE g.excluded = 1 OR p.excluded = 1)
   ORDER BY date DESC, id LIMIT 50`;
+const CHILD_ACCOUNTS = `SELECT a.id FROM accounts a
+  JOIN members m ON m.id = a.owner_id WHERE m.child = 1`;
+/**
+ * Tutti i prestiti e le restituzioni, più i passaggi fra un figlio e i grandi a
+ * cui nessuno ha ancora dato un senso. Chi non ha mai preso in prestito non
+ * deve spiegare ciò che mette da parte.
+ */
+const CHILD_MOVES = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
+  WHERE account_id IN (${CHILD_ACCOUNTS}) AND (child_use IN ('loan', 'repaid')
+    OR child_use IS NULL AND excluded = 0 AND date >= date('now', '-400 days')
+      AND transfer_id IN (SELECT o.transfer_id FROM transactions o
+        WHERE o.account_id NOT IN (${CHILD_ACCOUNTS}))
+      AND (amount < 0 OR EXISTS (SELECT 1 FROM transactions l
+        WHERE l.child_use = 'loan' AND l.date <= transactions.date)))
+  ORDER BY date DESC, id`;
 const EVENTS = `SELECT max(event) AS name, count(*) AS count,
     sum(iif(amount < 0, -1, 1) * min(exceptional, abs(amount))) AS amount
   FROM transactions
@@ -249,11 +264,13 @@ export async function readState(
     years,
     events,
     unusual,
+    childMoves,
   ] = (await db.batch([
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
     db.prepare(`SELECT a.id, a.name, a.kind,
         ifnull(a.bank_name, a.bank) AS bank, a.owner_id AS ownerId,
         ifnull((SELECT child FROM members WHERE id = a.owner_id), 0) AS child,
+        a.in_child_name AS inChildName,
         a.debit_account_id AS debitAccountId,
         a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
         a.quoted_at AS quotedAt, a.income_match AS incomeMatch,
@@ -297,6 +314,7 @@ export async function readState(
       FROM transactions ORDER BY year DESC`),
     db.prepare(EVENTS),
     db.prepare(UNUSUAL),
+    db.prepare(CHILD_MOVES),
   ])) as unknown as [
     D1Result<Member>,
     D1Result<Account>,
@@ -309,12 +327,16 @@ export async function readState(
     D1Result<{ year: number }>,
     D1Result<EventTotal>,
     D1Result<Transaction>,
+    D1Result<Transaction>,
   ];
   // Un addebito vecchio può non essere collegato alla sua scadenza.
   const known = recurring.results.flatMap((row) => matchKeys(row.matchText));
   return {
     members: members.results.map((row) => flags(row, 'child')),
-    accounts: accounts.results.map((row) => flags(row, 'archived', 'child')),
+    accounts: accounts.results.map((row) => ({
+      ...flags(row, 'archived', 'child'),
+      inChildName: row.inChildName === null ? null : Boolean(row.inChildName),
+    })),
     categories: categories.results.map((row) => flags(row, 'excluded')),
     rules: rules.results,
     recurring: recurring.results.map((row) => flags(row, 'active', 'variable')),
@@ -326,6 +348,9 @@ export async function readState(
         return !known.some((key) => merchant.includes(key));
       })
       .map((row) => flags(row, 'excluded', 'imported', 'synced')),
+    childMoves: childMoves.results.map((row) =>
+      flags(row, 'excluded', 'imported', 'synced'),
+    ),
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
@@ -652,6 +677,9 @@ const debitAccount = ({
  * Il valore scritto a mano in un investimento entra nello storico. Quello di un
  * titolo quotato no: lo decide la Borsa alla prossima lettura.
  */
+/** `null`: non indicato. */
+const flag = (value: boolean | null | undefined) =>
+  value == null ? null : Number(value);
 const saveValue = (db: D1Database, id: string) =>
   db
     .prepare(
@@ -671,8 +699,8 @@ api.post('/accounts', async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO accounts
       (id, name, kind, bank, bank_name, owner_id, opening_balance, archived,
-        isin, nominal, debit_account_id, position)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        isin, nominal, debit_account_id, in_child_name, position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         -- In fondo, se i conti sono già stati riordinati.
         (SELECT ifnull(max(position) + (max(position) > 0), 0) FROM accounts))`,
   )
@@ -687,6 +715,7 @@ api.post('/accounts', async (c) => {
       value.isin,
       value.nominal,
       debitAccount(value),
+      flag(value.inChildName),
     )
     .run();
   await saveValue(c.env.DB, id);
@@ -709,7 +738,8 @@ api.put('/accounts/:id', async (c) => {
     c.env.DB.prepare(
       `UPDATE accounts SET name = ?, kind = ?, bank = ?, bank_name = ?,
         owner_id = ?, opening_balance = ?, archived = ?, isin = ?, nominal = ?,
-        debit_account_id = ? WHERE id = ?`,
+        debit_account_id = ?,
+        in_child_name = iif(?, ?, in_child_name) WHERE id = ?`,
     ).bind(
       value.name,
       value.kind,
@@ -720,6 +750,8 @@ api.put('/accounts/:id', async (c) => {
       value.isin,
       value.nominal,
       debitAccount(value),
+      Number(value.inChildName !== undefined),
+      flag(value.inChildName),
       c.req.param('id'),
     ),
   );
@@ -998,8 +1030,9 @@ api.post('/transactions', async (c) => {
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO transactions (id, date, description, amount, account_id,
-        category_id, paid_by, notes, excluded, exceptional, event, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        category_id, paid_by, notes, excluded, exceptional, event, child_use,
+        created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -1013,6 +1046,7 @@ api.post('/transactions', async (c) => {
       Number(value.excluded),
       value.exceptional ?? null,
       value.exceptional ? (value.event ?? null) : null,
+      value.childUse ?? null,
       c.get('me').id,
     )
     .run();
@@ -1035,7 +1069,8 @@ api.put('/transactions/:id', async (c) => {
         account_id = ?4, category_id = ?5, paid_by = ?6, notes = ?7,
         excluded = ?8, updated_at = datetime('now'),
         exceptional = iif(?10, ?11, exceptional),
-        event = iif(?10, ?12, event)
+        event = iif(?10, ?12, event),
+        child_use = iif(?13, ?14, child_use)
       WHERE id = ?9 AND (amount = ?3 AND account_id = ?4
         OR transfer_id IS NULL AND NOT (bank_ref IS NOT NULL AND ${LINKED}))`,
   )
@@ -1052,6 +1087,8 @@ api.put('/transactions/:id', async (c) => {
       Number(value.exceptional !== undefined),
       value.exceptional ?? null,
       value.exceptional ? (value.event ?? null) : null,
+      Number(value.childUse !== undefined),
+      value.childUse ?? null,
     )
     .run();
   if (!meta.changes) {
@@ -1126,6 +1163,15 @@ api.post('/transactions/bulk', async (c) => {
       .bind(Number(value.exceptional), value.event, ids, value.notes ?? '')
       .run();
     await updateRecurring(db, romeDate());
+  } else if (value.action === 'childUse') {
+    await db
+      .prepare(
+        `UPDATE transactions SET child_use = ?1, updated_at = datetime('now')
+          WHERE id IN (SELECT value FROM json_each(?2))
+            AND account_id IN (${CHILD_ACCOUNTS})`,
+      )
+      .bind(value.childUse, ids)
+      .run();
   } else {
     const [column, next] =
       value.action === 'category'
@@ -1209,6 +1255,15 @@ api.post('/transfers', async (c) => {
           });
     }),
   );
+  if (value.childUse)
+    statements.push(
+      db
+        .prepare(
+          `UPDATE transactions SET child_use = ?
+            WHERE transfer_id = ? AND account_id IN (${CHILD_ACCOUNTS})`,
+        )
+        .bind(value.childUse, transferId),
+    );
   await db.batch(statements);
   return c.json({ id: transferId }, 201);
 });
@@ -1590,12 +1645,12 @@ api.post('/imports', async (c) => {
       .prepare(
         `INSERT INTO transactions (id, date, time, description, amount,
             account_id, category_id, paid_by, notes, excluded, exceptional,
-            event, transfer_id, import_key, created_by)
+            event, child_use, transfer_id, import_key, created_by)
           SELECT value ->> 'id', value ->> 'date', value ->> 'time',
             value ->> 'description', value ->> 'amount',
             value ->> 'accountId', value ->> 'categoryId', value ->> 'paidBy',
             value ->> 'notes', value ->> 'excluded', value ->> 'exceptional',
-            value ->> 'event', value ->> 'transferId',
+            value ->> 'event', value ->> 'childUse', value ->> 'transferId',
             value ->> 'importKey', ?2
           FROM json_each(?1) WHERE true
           ON CONFLICT DO NOTHING`,

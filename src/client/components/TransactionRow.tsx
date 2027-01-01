@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ArrowLeftRight, EyeOff, Sparkles } from 'lucide-react';
 import { cn } from 'cn';
+import { CHILD_USE_LABELS } from '@domain/children';
 import { localDate } from '@domain/dates';
 import type { Transaction } from '@domain/model';
 import { Amount } from '@/components/Amount';
@@ -20,11 +21,15 @@ export function TransactionRow({
   onOpen: () => void;
 }) {
   const { categories, accounts, members } = useStore();
-  const { transferId, excluded, categoryId } = transaction;
+  const { transferId, excluded, categoryId, childUse } = transaction;
   const category = categories.find((item) => item.id === categoryId);
   const details = [
     showDate ? dateShort(transaction.date, localDate()) : null,
-    transferId ? 'Trasferimento' : transaction.event,
+    childUse && childUse !== 'own'
+      ? CHILD_USE_LABELS[childUse]
+      : transferId
+        ? 'Trasferimento'
+        : transaction.event,
     accounts.find((item) => item.id === transaction.accountId)?.name,
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);

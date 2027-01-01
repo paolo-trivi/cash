@@ -17,6 +17,7 @@ const account = (id: string, extra: Partial<Account> = {}): Account => ({
   ownerId: 'anna',
   child: false,
   openingBalance: 0,
+  inChildName: null,
   archived: false,
   isin: null,
   nominal: null,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { childDebts, undecidedUses } from '../src/domain/children';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
 import {
   ageText,
@@ -72,6 +73,7 @@ const movement = (
   notes: '',
   excluded: false,
   exceptional: null,
+  childUse: null,
   event: null,
   createdBy: 'm1',
   transferId: null,
@@ -448,6 +450,7 @@ describe('CSV', () => {
       excluded: true,
       exceptional: 1000_00,
       event: '+Trasloco',
+      childUse: 'loan',
     });
     const text = exportCsv([item], refs);
     expect(text).toContain(";'=SOMMA(A1);");
@@ -465,9 +468,50 @@ describe('CSV', () => {
         excluded: true,
         exceptional: 1000_00,
         event: '+Trasloco',
+        childUse: 'loan',
         transferId: null,
       },
     ]);
+  });
+  it('calcola quanto resta da restituire a ogni figlio', () => {
+    const accounts = [
+      { id: 'a', ownerId: 'ada', child: true },
+      { id: 'b', ownerId: 'bea', child: true },
+      { id: 'c', ownerId: 'p1', child: false },
+    ];
+    const move = (
+      date: string,
+      accountId: string,
+      amount: number,
+      childUse: Transaction['childUse'],
+    ) => ({ date: `2026-${date}`, accountId, amount, childUse });
+    const moves = [
+      // In ordine sparso, come arrivano.
+      move('05-01', 'a', -70_00, 'loan'),
+      move('01-10', 'a', -100_00, 'loan'),
+      move('02-10', 'a', 60_00, 'repaid'),
+      // Più del dovuto: il resto è suo, non un credito.
+      move('03-10', 'a', 90_00, 'repaid'),
+      move('06-01', 'a', 20_00, 'repaid'),
+      move('06-02', 'a', -500_00, 'taken'),
+      move('06-03', 'a', -500_00, 'own'),
+      move('01-01', 'b', -10_00, 'loan'),
+      move('01-01', 'b', 10_00, 'repaid'),
+      move('01-01', 'c', -10_00, 'loan'),
+    ];
+    const debts = childDebts(moves, accounts);
+    expect([...debts.keys()]).toEqual(['ada']);
+    expect(debts.get('ada')).toMatchObject({ left: 50_00 });
+    expect(debts.get('ada')!.moves).toHaveLength(2);
+    const open = [
+      move('04-01', 'a', 5_00, null),
+      move('06-10', 'a', 6_00, null),
+      move('06-10', 'b', 7_00, null),
+      move('06-10', 'b', -8_00, null),
+    ];
+    expect(
+      undecidedUses([...moves, ...open], accounts).map((item) => item.amount),
+    ).toEqual([6_00, -8_00]);
   });
   it('accetta un file scritto a mano e segnala la riga sbagliata', () => {
     expect(

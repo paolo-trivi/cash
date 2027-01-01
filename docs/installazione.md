@@ -108,6 +108,9 @@ In **Famiglia** tocca **Aggiungi persona** e scegli **Figlio**. Poi **Aggiungi s
 
 - **I totali della famiglia non li comprendono.** Panoramica e Patrimonio li mostrano in «Soldi dei figli». Toccando un nome si vede solo la sua situazione.
 - **Dargli dei soldi** è un trasferimento verso un suo conto: non è una spesa, e compare in «Messi da parte per i figli».
+- **Usare i suoi soldi** è un trasferimento da un suo conto. Cash chiede se sono **per lui**, **in prestito** o **ripresi** senza restituirli. Lo stesso vale per una spesa pagata dal suo conto, che resta fra le sue uscite e non compare in quelle della famiglia.
+- **Un prestito** resta in vista come «Da restituire» finché non torna tutto. Per restituire, tocca il nome del figlio e poi **Restituisci**. Se cambi idea, apri il movimento e scegli **Ripresi**. Prestiti e restituzioni non sono entrate né uscite della famiglia, e il suo saldo non comprende quanto gli dovete.
+- **Di chi sono davvero i soldi** si indica nel conto: intestato a lui, oppure vostri e messi da parte. I totali non cambiano. Se il conto è a suo nome, Cash ricorda che quei soldi vanno usati nel suo interesse.
 - **Un regalo ricevuto** si registra come entrata su un suo conto.
 - **Li gestisce chi usa Cash**, che riceve anche i promemoria delle loro scadenze. Per ora i loro conti non si collegano alla banca: si aggiornano a mano o importando un file.
 

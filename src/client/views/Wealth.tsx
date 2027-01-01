@@ -25,6 +25,7 @@ import {
 } from '@domain/wealth';
 import { Amount } from '@/components/Amount';
 import { TrendLine } from '@/components/charts';
+import { ChildLoanCard } from '@/components/ChildUse';
 import { ChildrenCard, PersonPicker } from '@/components/PersonView';
 import {
   EmptyState,
@@ -582,6 +583,7 @@ export function WealthView() {
         </StatCard>
       </StatGroup>
       <ChildrenCard />
+      <ChildLoanCard />
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Patrimonio nel tempo</CardTitle>

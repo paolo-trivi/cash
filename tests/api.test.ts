@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { childDebts, undecidedUses } from '../src/domain/children';
 import type { Bootstrap, Transaction } from '../src/domain/model';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
@@ -187,6 +188,100 @@ describe('conti e movimenti', () => {
     ).toBe(400);
     await call('PUT', `/members/${ada}`, { ...body, child: false, email });
     expect(await children()).toEqual([]);
+  });
+
+  it('ricorda i soldi dei figli presi in prestito', async () => {
+    const mine = await account('Conto', { openingBalance: 500_00 });
+    const lia = await create('/members', {
+      name: 'Lia',
+      child: true,
+      accountIds: [],
+    });
+    const hers = await account('Risparmi Lia', {
+      ownerId: lia,
+      openingBalance: 1000_00,
+      inChildName: true,
+    });
+    const move = (from: string, to: string, amount: number, extra = {}) =>
+      create('/transfers', {
+        // Cash chiede solo dei movimenti recenti.
+        date: new Date().toISOString().slice(0, 10),
+        description: 'Passaggio demo',
+        amount,
+        fromAccountId: from,
+        toAccountId: to,
+        notes: '',
+        ...extra,
+      });
+    const left = async () => {
+      const { childMoves, accounts } = await bootstrap();
+      return {
+        left: childDebts(childMoves, accounts).get(lia)?.left ?? 0,
+        open: undecidedUses(childMoves, accounts).map((item) => item.amount),
+      };
+    };
+    // Mettere da parte non chiede niente; prendere sì.
+    await move(mine, hers, 50_00);
+    expect(await left()).toEqual({ left: 0, open: [] });
+    await move(hers, mine, 300_00);
+    expect(await left()).toEqual({ left: 0, open: [-300_00] });
+    const rows = await all();
+    const taken = rows.find((item) => item.amount === -300_00)!;
+    const received = rows.find((item) => item.amount === 300_00)!;
+    await call('POST', '/transactions/bulk', {
+      action: 'childUse',
+      // Il lato dei grandi non si segna.
+      ids: [taken.id, received.id],
+      childUse: 'loan',
+    });
+    expect(
+      (await all()).find((item) => item.id === received.id)!.childUse,
+    ).toBeNull();
+    await move(mine, hers, 100_00, { childUse: 'repaid' });
+    expect((await left()).left).toBe(200_00);
+
+    // Anche una spesa pagata con i suoi soldi, e una pagina vecchia non la cambia.
+    const spent = await create(
+      '/transactions',
+      movement(hers, -40_00, { childUse: 'loan' }),
+    );
+    const edit = (extra = {}) =>
+      call('PUT', `/transactions/${spent}`, movement(hers, -40_00, extra));
+    await edit();
+    expect((await left()).left).toBe(240_00);
+    await edit({ childUse: 'taken' });
+    expect((await left()).left).toBe(200_00);
+    expect(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          movement(hers, -1, { childUse: 'x' }),
+        )
+      ).status,
+    ).toBe(400);
+
+    // Eliminare il prestito chiude il debito.
+    await call('POST', '/transactions/bulk', {
+      action: 'delete',
+      ids: [taken.id],
+    });
+    expect((await left()).left).toBe(0);
+
+    const owned = async () =>
+      (await bootstrap()).accounts.find((item) => item.id === hers)!;
+    const body = {
+      name: 'Risparmi Lia',
+      kind: 'bank',
+      bank: null,
+      ownerId: lia,
+      openingBalance: 1000_00,
+      archived: false,
+    };
+    await call('PUT', `/accounts/${hers}`, body);
+    expect((await owned()).inChildName).toBe(true);
+    await call('PUT', `/accounts/${hers}`, { ...body, inChildName: null });
+    expect((await owned()).inChildName).toBeNull();
   });
 
   it('al primo accesso ritrova la persona già aggiunta, senza doppioni', async () => {
