@@ -9,6 +9,7 @@ import {
   ChoiceField,
   ConfirmDialog,
   FormDialog,
+  NotesField,
   TextField,
   useAccountOptions,
   useMemberOptions,
@@ -69,6 +70,7 @@ export function RecurringDialog({
   const [reminder, setReminder] = useState(
     start?.remindDays == null ? '' : String(start.remindDays),
   );
+  const [notes, setNotes] = useState(start?.notes ?? '');
   const [deleting, setDeleting] = useState(false);
 
   if (deleting && item)
@@ -101,7 +103,7 @@ export function RecurringDialog({
           frequency,
           nextDate,
           active,
-          notes: item?.notes ?? '',
+          notes,
           matchText: matchText.trim() || null,
           variable,
           lastDate: lastDate || null,
@@ -199,6 +201,7 @@ export function RecurringDialog({
         maxLength={200}
         placeholder="palestra demo"
       />
+      <NotesField value={notes} onChange={setNotes} />
       <CheckField
         label="Importo variabile, come una bolletta"
         checked={variable}

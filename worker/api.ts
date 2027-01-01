@@ -1084,11 +1084,13 @@ api.post('/transactions/bulk', async (c) => {
     await db
       .prepare(
         `UPDATE transactions SET exceptional = iif(?1, abs(amount), 0),
-            event = iif(?1, ?2, NULL), updated_at = datetime('now')
+            event = iif(?1, ?2, NULL), updated_at = datetime('now'),
+            notes = CASE WHEN ?4 = '' THEN notes WHEN notes = '' THEN ?4
+              ELSE substr(?4 || '. ' || notes, 1, 1000) END
           WHERE transfer_id IS NULL
             AND id IN (SELECT value FROM json_each(?3))`,
       )
-      .bind(Number(value.exceptional), value.event, ids)
+      .bind(Number(value.exceptional), value.event, ids, value.notes ?? '')
       .run();
     await updateRecurring(db, romeDate());
   } else {

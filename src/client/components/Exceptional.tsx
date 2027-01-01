@@ -6,7 +6,7 @@ import { exceptionalTransactions } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { EventField } from '@/components/EventField';
 import { RecurringDialog } from '@/components/RecurringDialog';
-import { FormDialog } from '@/components/shared';
+import { FormDialog, NotesField } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,7 @@ export function ExceptionalDialog({
 }) {
   const { act } = useStore();
   const [event, setEvent] = useState('');
+  const [notes, setNotes] = useState('');
   return (
     <FormDialog
       title={ids.length === 1 ? 'Una volta sola' : 'Segna come eccezionali'}
@@ -45,6 +46,7 @@ export function ExceptionalDialog({
               ids,
               exceptional: true,
               event,
+              notes,
             }),
           ids.length === 1
             ? 'Segnato come eccezionale'
@@ -55,6 +57,7 @@ export function ExceptionalDialog({
       onClose={onClose}
     >
       <EventField value={event} onChange={setEvent} />
+      <NotesField value={notes} onChange={setNotes} />
     </FormDialog>
   );
 }
