@@ -30,9 +30,19 @@ const positive = z.int().min(1, 'Inserisci un importo.').max(MAX_CENTS);
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export const memberInput = z.strictObject({ name });
-/** Chi non entra in Cash: il nome e i conti intestati, che sono tutti e soli questi. */
+/** Chi non è ancora entrato: il nome e i conti intestati, che sono tutti e soli questi. */
 export const holderInput = z.strictObject({
   name,
+  /** L'email con cui entrerà: al primo accesso ritrova i suoi conti. */
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email('Email non valida.').max(200))
+    .nullable()
+    .default(null),
+  /** Conferma di passare tutto a chi è già entrato con quell'email. */
+  merge: z.boolean().default(false),
   accountIds: z.array(id).max(500),
 });
 
@@ -186,7 +196,7 @@ export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 export type AccountInput = z.infer<typeof accountInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;
 export type RuleInput = z.infer<typeof ruleInput>;
-export type HolderInput = z.infer<typeof holderInput>;
+export type HolderInput = z.input<typeof holderInput>;
 export type TransactionInput = z.infer<typeof transactionInput>;
 export type BulkInput = z.infer<typeof bulkInput>;
 export type TransferInput = z.infer<typeof transferInput>;
@@ -197,8 +207,10 @@ export type ImportInput = z.infer<typeof importInput>;
 
 export interface Member {
   id: string;
-  /** `null` per chi è solo intestatario di conti e non entra in Cash. */
+  /** `null` finché la persona non entra in Cash. */
   email: string | null;
+  /** L'email con cui entrerà, se è già stata indicata. */
+  pendingEmail: string | null;
   name: string;
 }
 export interface Account extends AccountInput {

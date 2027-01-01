@@ -110,20 +110,30 @@ async function transaction(db: D1Database, id: string): Promise<Transaction> {
 }
 
 /**
- * Chi non entra in Cash ha un segnaposto al posto dell'email. Senza chiocciola,
- * non può coincidere con l'email verificata da Access.
+ * Chi non è ancora entrato ha un segnaposto al posto dell'email: il prefisso e
+ * l'email con cui entrerà, oppure il suo id. Con i due punti, non può
+ * coincidere con l'email verificata da Access.
  */
 const HOLDER = 'senza-accesso:';
 const IS_HOLDER = `email LIKE '${HOLDER}%'`;
-const MEMBER_COLUMNS = `id, iif(${IS_HOLDER}, NULL, email) AS email, name`;
+const MEMBER_COLUMNS = `id, name, iif(${IS_HOLDER}, NULL, email) AS email,
+  iif(${IS_HOLDER} AND instr(email, '@'), substr(email, ${HOLDER.length + 1}),
+    NULL) AS pendingEmail`;
 
-/** Il primo accesso di un'email ammessa da Access crea il membro. */
+/**
+ * Il primo accesso di un'email ammessa da Access crea il membro, o riconosce
+ * quello già aggiunto in Famiglia con la stessa email.
+ */
 async function memberFor(db: D1Database, email: string): Promise<Member> {
   const find = db
     .prepare(`SELECT ${MEMBER_COLUMNS} FROM members WHERE email = ?`)
     .bind(email);
   const existing = await find.first<Member>();
   if (existing) return existing;
+  await db
+    .prepare('UPDATE members SET email = ?1 WHERE email = ?2')
+    .bind(email, HOLDER + email)
+    .run();
   const local = email.split('@')[0]!.split(/[._+-]/)[0] || email;
   await db
     .prepare(
@@ -262,13 +272,26 @@ const assignAccounts = (db: D1Database, id: string, accountIds: string[]) =>
     )
     .bind(id, JSON.stringify(accountIds));
 
-/** Solo chi non entra in Cash si può modificare o togliere da qui. */
+/** Solo chi non è ancora entrato si può modificare o togliere da qui. */
 async function checkHolder(db: D1Database, id: string) {
   const row = await db
     .prepare(`SELECT 1 FROM members WHERE id = ? AND ${IS_HOLDER}`)
     .bind(id)
     .first();
   if (!row) missing();
+}
+/** Chi è già entrato con questa email; rifiuta quelle promesse ad altri. */
+async function memberWith(db: D1Database, email: string | null, id = '') {
+  if (!email) return undefined;
+  const row = await db
+    .prepare(
+      `SELECT id, ${IS_HOLDER} AS holder FROM members
+        WHERE email IN (?1, ?2) AND id <> ?3`,
+    )
+    .bind(email, HOLDER + email, id)
+    .first<{ id: string; holder: number }>();
+  if (row?.holder) fail(409, 'Questa email è già di un’altra persona.');
+  return row?.id;
 }
 /** Negli elenchi e nel CSV la persona si riconosce dal nome. */
 async function checkName(db: D1Database, name: string, id = '') {
@@ -280,26 +303,46 @@ async function checkName(db: D1Database, name: string, id = '') {
 }
 
 api.post('/members', async (c) => {
-  const { name, accountIds } = await input(c, holderInput);
+  const { name, email, accountIds } = await input(c, holderInput);
   const db = c.env.DB;
   await checkName(db, name);
+  if (await memberWith(db, email))
+    fail(409, 'Chi usa questa email è già in Famiglia.');
   const id = crypto.randomUUID();
   await db.batch([
     db
       .prepare('INSERT INTO members (id, email, name) VALUES (?, ?, ?)')
-      .bind(id, HOLDER + id, name),
+      .bind(id, HOLDER + (email ?? id), name),
     assignAccounts(db, id, accountIds),
   ]);
   return c.json({ id }, 201);
 });
 api.put('/members/:id', async (c) => {
-  const { name, accountIds } = await input(c, holderInput);
+  const { name, email, merge, accountIds } = await input(c, holderInput);
   const db = c.env.DB;
   const id = c.req.param('id');
   await checkHolder(db, id);
+  const existing = await memberWith(db, email, id);
+  if (existing) {
+    if (!merge)
+      fail(409, 'Chi usa questa email è già in Famiglia: conferma l’unione.');
+    // È entrata prima che si indicasse l'email: le due voci diventano una.
+    await db.batch([
+      assignAccounts(db, id, accountIds),
+      ...[
+        'UPDATE accounts SET owner_id = ?1 WHERE owner_id = ?2',
+        'UPDATE transactions SET paid_by = ?1 WHERE paid_by = ?2',
+        'UPDATE recurring SET paid_by = ?1 WHERE paid_by = ?2',
+      ].map((sql) => db.prepare(sql).bind(existing, id)),
+      db.prepare('DELETE FROM members WHERE id = ?').bind(id),
+    ]);
+    return c.body(null, 204);
+  }
   await checkName(db, name, id);
   await db.batch([
-    db.prepare('UPDATE members SET name = ? WHERE id = ?').bind(name, id),
+    db
+      .prepare('UPDATE members SET name = ?, email = ? WHERE id = ?')
+      .bind(name, HOLDER + (email ?? id), id),
     assignAccounts(db, id, accountIds),
   ]);
   return c.body(null, 204);

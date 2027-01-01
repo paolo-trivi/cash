@@ -126,6 +126,7 @@ describe('conti e movimenti', () => {
       id: carla,
       name: 'Carla',
       email: null,
+      pendingEmail: null,
     });
     expect(state.me.email).toBe('anna@example.com');
     expect(await owners()).toEqual({ [mine]: null, [card]: carla });
@@ -149,6 +150,58 @@ describe('conti e movimenti', () => {
     await call('POST', '/transactions/bulk', { action: 'delete', ids: [paid] });
     expect((await call('DELETE', `/members/${carla}`)).status).toBe(204);
     expect(await owners()).toEqual({ [mine]: null, [card]: null });
+  });
+
+  it('al primo accesso ritrova la persona già aggiunta, senza doppioni', async () => {
+    const card = await account('Carta');
+    const dina = await create('/members', {
+      name: 'Dina',
+      email: ' Dina@Example.com',
+      accountIds: [card],
+    });
+    const before = await bootstrap();
+    expect(before.members.find((item) => item.id === dina)).toMatchObject({
+      email: null,
+      pendingEmail: 'dina@example.com',
+    });
+    expect(
+      await call('POST', '/members', {
+        name: 'Altra',
+        email: 'dina@example.com',
+        accountIds: [],
+      }),
+    ).toMatchObject({ status: 409 });
+    // La pagina apre più richieste insieme, anche la prima volta.
+    const [after] = await Promise.all([
+      bootstrap('dina@example.com'),
+      bootstrap('dina@example.com'),
+    ]);
+    expect(after.me).toEqual({
+      id: dina,
+      name: 'Dina',
+      email: 'dina@example.com',
+      pendingEmail: null,
+    });
+    expect(after.members).toHaveLength(before.members.length);
+    expect(after.accounts[0]!.ownerId).toBe(dina);
+  });
+
+  it('unisce chi è entrata prima di essere abbinata, solo con conferma', async () => {
+    const card = await account('Carta');
+    const body = { name: 'Elsa R.', accountIds: [card] };
+    const holder = await create('/members', body);
+    await create('/transactions', movement(card, -5_00, { paidBy: holder }));
+    const elsa = (await bootstrap('elsa@example.com')).me;
+    const merge = { ...body, email: 'elsa@example.com' };
+    expect((await call('PUT', `/members/${holder}`, merge)).status).toBe(409);
+    expect(
+      (await call('PUT', `/members/${holder}`, { ...merge, merge: true }))
+        .status,
+    ).toBe(204);
+    const state = await bootstrap();
+    expect(state.members.some((item) => item.id === holder)).toBe(false);
+    expect(state.accounts[0]!.ownerId).toBe(elsa.id);
+    expect((await all())[0]!.paidBy).toBe(elsa.id);
   });
 
   it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {

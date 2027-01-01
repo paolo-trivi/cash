@@ -46,7 +46,7 @@ function NameDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Una persona che non entra in Cash ma ha conti o carte intestati. */
+/** Una persona che non è ancora entrata in Cash ma ha conti o carte intestati. */
 function HolderDialog({
   member,
   onClose,
@@ -56,6 +56,7 @@ function HolderDialog({
 }) {
   const { accounts, act, members, reload } = useStore();
   const [name, setName] = useState(member?.name ?? '');
+  const [email, setEmail] = useState(member?.pendingEmail ?? '');
   const [accountIds, setAccountIds] = useState(() =>
     member
       ? accounts
@@ -64,6 +65,9 @@ function HolderDialog({
       : [],
   );
   const [deleting, setDeleting] = useState(false);
+  const typed = email.trim().toLowerCase();
+  // È entrata prima che si indicasse l'email: le due voci si uniscono.
+  const twin = member && members.find((item) => item.email === typed);
 
   if (deleting && member)
     return (
@@ -80,9 +84,15 @@ function HolderDialog({
   return (
     <FormDialog
       title={member ? 'Modifica persona' : 'Aggiungi persona'}
-      description="Serve a intestarle conti e carte: non potrà entrare in Cash."
+      description="Serve a intestarle conti e carte, anche se non usa Cash."
+      submitLabel={twin ? `Unisci a ${twin.name}` : undefined}
       onSubmit={async () => {
-        const input: HolderInput = { name, accountIds };
+        const input: HolderInput = {
+          name,
+          email: typed || null,
+          merge: Boolean(twin),
+          accountIds,
+        };
         if (member) await api('PUT', `/members/${member.id}`, input);
         else await api('POST', '/members', input);
         await reload();
@@ -109,6 +119,18 @@ function HolderDialog({
         maxLength={80}
         required
         autoFocus={!member}
+      />
+      <TextField
+        label="Email con cui entrerà (facoltativa)"
+        description={
+          twin
+            ? `${twin.name} usa già questa email. Conti e pagamenti di ${member.name} passeranno a ${twin.name}, e resterà una sola voce. Non si può annullare.`
+            : 'Al primo accesso ritroverà i suoi conti. Per farla entrare, autorizza la stessa email anche in Cloudflare Access.'
+        }
+        type="email"
+        value={email}
+        onChange={setEmail}
+        maxLength={200}
       />
       {accounts.length ? (
         <fieldset className="grid gap-4">
@@ -201,7 +223,10 @@ export function Family() {
                     ) : null}
                   </span>
                   <span className="block text-xs break-all text-muted-foreground">
-                    {member.email ?? 'Non entra in Cash'}
+                    {member.email ??
+                      (member.pendingEmail
+                        ? `${member.pendingEmail} · deve ancora entrare`
+                        : 'Non entra in Cash')}
                   </span>
                   {accounts.some((item) => item.ownerId === member.id) ? (
                     <span className="block text-xs text-muted-foreground">
