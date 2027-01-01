@@ -6,6 +6,7 @@ import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
 import { withImportKeys } from '../src/domain/import-keys';
 import {
   BANKS,
+  accessInput,
   accountInput,
   accountOrderInput,
   bankAccountInput,
@@ -28,6 +29,7 @@ import {
   transferFromInput,
   transferInput,
   transferLinkInput,
+  type AccessState,
   type Account,
   type AccountImport,
   type Bootstrap,
@@ -41,6 +43,13 @@ import {
   type Rule,
   type Transaction,
 } from '../src/domain/model';
+import {
+  AccessPolicyError,
+  allowedEmails,
+  isAdmin,
+  managesAccess,
+  setAllowed,
+} from './access-policy';
 import { reconcile } from '../src/domain/reconcile';
 import { matchRule } from '../src/domain/rules';
 import {
@@ -136,9 +145,17 @@ const MEMBER_COLUMNS = `id, name, iif(${IS_HOLDER}, NULL, email) AS email,
  */
 async function memberFor(db: D1Database, email: string): Promise<Member> {
   const find = db
-    .prepare(`SELECT ${MEMBER_COLUMNS} FROM members WHERE email = ?`)
+    .prepare(`SELECT ${MEMBER_COLUMNS}, blocked FROM members WHERE email = ?`)
     .bind(email);
-  const existing = await find.first<Member>();
+  const read = async () => {
+    const row = await find.first<Member & { blocked: number }>();
+    if (!row) return undefined;
+    const { blocked, ...member } = row;
+    // La sessione di Access resta valida anche dopo che l'email è stata tolta.
+    if (blocked) fail(403, 'Il tuo accesso a Cash è stato tolto.');
+    return member;
+  };
+  const existing = await read();
   if (existing) return existing;
   await db
     .prepare('UPDATE members SET email = ?1 WHERE email = ?2')
@@ -155,7 +172,7 @@ async function memberFor(db: D1Database, email: string): Promise<Member> {
       local.charAt(0).toUpperCase() + local.slice(1),
     )
     .run();
-  return (await find.first<Member>())!;
+  return (await read())!;
 }
 
 /** Tutto ciò che l'app legge all'apertura; lo usa anche il controllo di salute. */
@@ -320,6 +337,101 @@ async function checkName(db: D1Database, name: string, id = '') {
   if (row) fail(409, 'Esiste già una persona con questo nome.');
 }
 
+/** Cloudflare irraggiungibile o policy sbagliata: il messaggio arriva a chi usa Cash. */
+async function policyCall<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (cause) {
+    if (cause instanceof AccessPolicyError) return fail(502, cause.message);
+    throw cause;
+  }
+}
+/** Un'email che sparisce da Famiglia non deve poter più entrare. */
+async function releaseEmail(c: C, id: string, next: string | null) {
+  if (!managesAccess(c.env)) return;
+  const old = await c.env.DB.prepare(
+    `SELECT pendingEmail FROM (SELECT ${MEMBER_COLUMNS} FROM members WHERE id = ?)`,
+  )
+    .bind(id)
+    .first<string | null>('pendingEmail');
+  if (!old || old === next) return;
+  if (!(await policyCall(() => allowedEmails(c.env))).includes(old)) return;
+  checkAdmin(c);
+  await policyCall(() => setAllowed(c.env, old, false));
+}
+function checkAdmin(c: C) {
+  if (!managesAccess(c.env))
+    fail(409, 'Cash non è collegato a Cloudflare Access.');
+  if (!isAdmin(c.env, c.get('me').email))
+    fail(403, 'Solo chi amministra Cash può decidere gli accessi.');
+}
+/** La persona a cui cambiare l'accesso, se l'indirizzo è quello confermato. */
+async function accessTarget(c: C) {
+  checkAdmin(c);
+  const { email } = await input(c, accessInput);
+  const row = await c.env.DB.prepare(
+    `SELECT id, coalesce(email, pendingEmail) AS email
+      FROM (SELECT ${MEMBER_COLUMNS} FROM members WHERE id = ?)`,
+  )
+    .bind(c.req.param('id'))
+    .first<{ id: string; email: string | null }>();
+  if (!row) return missing();
+  if (!row.email || row.email !== email)
+    return fail(409, 'L’indirizzo è cambiato. Ricarica la pagina.');
+  if (isAdmin(c.env, row.email))
+    return fail(
+      409,
+      'Chi amministra Cash si aggiunge e si toglie su Cloudflare.',
+    );
+  return { id: row.id, email: row.email };
+}
+const setBlocked = (db: D1Database, id: string, blocked: boolean) =>
+  db
+    .prepare('UPDATE members SET blocked = ? WHERE id = ?')
+    .bind(Number(blocked), id)
+    .run();
+
+api.get('/access', async (c) => {
+  const ready = managesAccess(c.env);
+  const admin = ready && isAdmin(c.env, c.get('me').email);
+  const state: AccessState = { ready, admin, members: {} };
+  if (!admin) return c.json(state);
+  const allowed = await policyCall(() => allowedEmails(c.env));
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${MEMBER_COLUMNS}, blocked FROM members`,
+  ).all<Member & { blocked: number }>();
+  for (const { id, email, pendingEmail, blocked } of results) {
+    const address = email ?? pendingEmail;
+    if (!address || isAdmin(c.env, address)) continue;
+    // Chi è già entrato può essere ammesso da un'altra policy.
+    state.members[id] =
+      !blocked && (email || allowed.includes(address)) ? 'allowed' : 'denied';
+  }
+  return c.json(state);
+});
+api.put('/members/:id/access', async (c) => {
+  const { id, email } = await accessTarget(c);
+  await policyCall(() => setAllowed(c.env, email, true));
+  await setBlocked(c.env.DB, id, false);
+  return c.body(null, 204);
+});
+// Un POST, perché porta l'indirizzo confermato.
+api.post('/members/:id/access/revoke', async (c) => {
+  const { id, email } = await accessTarget(c);
+  // Prima Cash, che vale subito anche se Cloudflare non risponde.
+  await setBlocked(c.env.DB, id, true);
+  try {
+    await setAllowed(c.env, email, false);
+  } catch (cause) {
+    if (!(cause instanceof AccessPolicyError)) throw cause;
+    fail(
+      502,
+      'Cash non la fa più entrare, ma Cloudflare non ha aggiornato l’elenco: togli l’indirizzo anche lì.',
+    );
+  }
+  return c.body(null, 204);
+});
+
 api.post('/members', async (c) => {
   const { name, email, accountIds } = await input(c, holderInput);
   const db = c.env.DB;
@@ -344,6 +456,7 @@ api.put('/members/:id', async (c) => {
   if (existing) {
     if (!merge)
       fail(409, 'Chi usa questa email è già in Famiglia: conferma l’unione.');
+    await releaseEmail(c, id, email);
     // È entrata prima che si indicasse l'email: le due voci diventano una.
     await db.batch([
       assignAccounts(db, id, accountIds),
@@ -357,6 +470,7 @@ api.put('/members/:id', async (c) => {
     return c.body(null, 204);
   }
   await checkName(db, name, id);
+  await releaseEmail(c, id, email);
   await db.batch([
     db
       .prepare('UPDATE members SET name = ?, email = ? WHERE id = ?')
@@ -370,6 +484,7 @@ api.delete('/members/:id', async (c) => {
   const db = c.env.DB;
   const id = c.req.param('id');
   await checkHolder(db, id);
+  await releaseEmail(c, id, null);
   await db.batch([
     assignAccounts(db, id, []),
     db.prepare('DELETE FROM members WHERE id = ?').bind(id),

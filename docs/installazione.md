@@ -76,7 +76,24 @@ L'app va aperta con la connessione attiva. Quando torni su Cash dopo un po', i d
 
 **Solo per intestarle un conto o una carta.** In **Famiglia** tocca **Aggiungi persona**, scrivi il nome e scegli i conti. L'email è facoltativa e da sola non dà l'accesso.
 
-**Per farla entrare in Cash.** Modifica gli indirizzi nella policy di Access. Se la persona è già in **Famiglia**, scrivi lì la stessa email: al primo accesso ritrova i suoi conti. Se è entrata prima, scrivila comunque: Cash propone di unire le due voci. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
+**Per farla entrare in Cash.** Con gli [accessi decisi da Cash](#decidere-gli-accessi-da-cash) basta scrivere la sua email in **Famiglia** e confermare. Altrimenti modifica gli indirizzi nella policy di Access. Se la persona è già in **Famiglia**, scrivi lì la stessa email: al primo accesso ritrova i suoi conti. Se è entrata prima, scrivila comunque: Cash propone di unire le due voci. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
+
+### Decidere gli accessi da Cash
+
+È facoltativo. Cash usa una policy tutta sua, separata da quella con cui entri tu: il token può cambiare soltanto quella, quindi un errore non può chiuderti fuori né toccare le altre applicazioni.
+
+1. In **Zero Trust → Access controls → Policies** crea la policy `Cash: famiglia`, con azione **Allow** e regola **Include → Emails** con il solo indirizzo `nessuno@cash.example`. Aggiungila all'applicazione di Cash, accanto alla tua, e copia il suo identificativo.
+2. In **Manage Account → Account API Tokens** crea un token con ambito **Specified Access Policies**, scegli `Cash: famiglia` e dai il permesso **Individual Access Policy → Admin**. Non aggiungere altro.
+3. Salva quattro segreti:
+
+```sh
+npx wrangler secret put ACCESS_ACCOUNT_ID   # identificativo dell'account Cloudflare
+npx wrangler secret put ACCESS_POLICY_ID    # identificativo della policy
+npx wrangler secret put ACCESS_API_TOKEN    # il token appena creato
+npx wrangler secret put ACCESS_ADMINS       # la tua email; più indirizzi separati da virgole
+```
+
+Solo gli indirizzi in `ACCESS_ADMINS` possono far entrare qualcuno o toglierlo. Lascia i tuoi nella policy originale: Cash non li modifica.
 
 ## Installare una versione nuova
 

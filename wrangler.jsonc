@@ -30,6 +30,8 @@
   "triggers": { "crons": ["15 5 * * *"] },
   // Senza la parte dopo «?»: al ritorno dalla banca contiene un codice.
   "observability": { "enabled": true, "redact_query_string": true },
+  // Anche ACCESS_ACCOUNT_ID, ACCESS_POLICY_ID, ACCESS_API_TOKEN e ACCESS_ADMINS
+  // sono segreti: servono per decidere gli accessi da Famiglia.
   // CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD si impostano con `wrangler secret put`,
   // come EB_APP_ID, EB_PRIVATE_KEY, EB_KEYS_SECRET e PAYPAL_INBOX per gli aggiornamenti automatici.
 }
