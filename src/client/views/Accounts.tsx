@@ -23,7 +23,6 @@ import {
   BANKS,
   type Account,
   type AccountInput,
-  type Bank,
 } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
 import { balances } from '@domain/summary';
@@ -44,6 +43,7 @@ import { StatCard, StatGroup } from '@/components/StatCard';
 import { CheckField } from '@/components/TransactionDialog';
 import { TransferDialog } from '@/components/TransferDialog';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { ACCOUNT_KIND_LABELS, dateIt, movements } from '@/lib/format';
 import { navigate } from '@/lib/router';
@@ -64,7 +64,7 @@ const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
 };
 /** I colori delle carte originali per le banche note, toni caldi per il resto. */
 const BANK_BRANDS: Partial<
-  Record<Bank, { logo: string; card: string; logoClass: string }>
+  Record<string, { logo: string; card: string; logoClass: string }>
 > = {
   Fineco: { logo: finecoLogo, card: 'bg-[#00549f]', logoClass: 'h-8' },
   Revolut: {
@@ -73,6 +73,7 @@ const BANK_BRANDS: Partial<
     logoClass: 'h-4 invert',
   },
 };
+const OTHER_BANKS = '…';
 const KIND_CARDS: Record<AccountInput['kind'], string> = {
   bank: 'from-[#4d6143] to-[#1f2b1b]',
   card: 'from-[#3a3936] to-[#121211]',
@@ -89,13 +90,17 @@ function AccountDialog({
   account?: Account;
   onClose: () => void;
 }) {
-  const { act, reload } = useStore();
+  const { accounts, act, automation, reload } = useStore();
   const memberOptions = useMemberOptions('Tutta la famiglia');
   const [name, setName] = useState(account?.name ?? '');
   const [kind, setKind] = useState<AccountInput['kind']>(
     account?.kind ?? 'bank',
   );
   const [bank, setBank] = useState(account?.bank ?? '');
+  const [otherBanks, setOtherBanks] = useState<string[]>();
+  const [debitAccountId, setDebitAccountId] = useState(
+    account?.debitAccountId ?? '',
+  );
   const [ownerId, setOwnerId] = useState(account?.ownerId ?? '');
   const [balance, setBalance] = useState(
     account ? plainEuro(account.balance) : '0,00',
@@ -106,6 +111,27 @@ function AccountDialog({
   );
   const [archived, setArchived] = useState(account?.archived ?? false);
   const [deleting, setDeleting] = useState(false);
+
+  const debited = kind === 'card' || kind === 'loan';
+  const knownBanks = [
+    ...new Set([...BANKS, ...(otherBanks ?? []), ...(bank ? [bank] : [])]),
+  ];
+  const chooseBank = async (value: string) => {
+    if (value !== OTHER_BANKS) return setBank(value);
+    try {
+      setOtherBanks(await api<string[]>('GET', '/bank/list'));
+      toast.add({
+        type: 'success',
+        title: 'Elenco completo: ora scegli la tua banca',
+      });
+    } catch (cause) {
+      toast.add({
+        type: 'error',
+        title: 'Elenco delle banche non disponibile',
+        description: (cause as Error).message,
+      });
+    }
+  };
 
   if (deleting && account)
     return (
@@ -133,7 +159,7 @@ function AccountDialog({
         const input: AccountInput = {
           name,
           kind,
-          bank: (bank || null) as Bank | null,
+          bank: bank || null,
           ownerId: ownerId || null,
           // Si scrive il saldo di oggi; quello iniziale si ricava dai movimenti.
           openingBalance:
@@ -141,6 +167,7 @@ function AccountDialog({
           archived,
           isin: quoted ? isin : null,
           nominal: face,
+          debitAccountId: debited ? debitAccountId || null : null,
         };
         if (account) await api('PUT', `/accounts/${account.id}`, input);
         else await api('POST', '/accounts', input);
@@ -180,13 +207,16 @@ function AccountDialog({
           onChange={(value) => setKind(value as AccountInput['kind'])}
         />
         <ChoiceField
-          label="Banca per l’importazione"
+          label="Banca"
           options={[
             { value: '', label: 'Nessuna' },
-            ...BANKS.map((value) => ({ value, label: value })),
+            ...knownBanks.map((value) => ({ value, label: value })),
+            ...(automation.bankApp && !otherBanks
+              ? [{ value: OTHER_BANKS, label: 'Mostra altre banche…' }]
+              : []),
           ]}
           value={bank}
-          onChange={setBank}
+          onChange={(value) => void chooseBank(value)}
         />
         <ChoiceField
           label="Intestato a"
@@ -202,6 +232,19 @@ function AccountDialog({
           required
         />
       </div>
+      {debited ? (
+        <ChoiceField
+          label="Addebito su"
+          options={[
+            { value: '', label: 'Non indicato' },
+            ...accounts
+              .filter((item) => item.kind === 'bank' && item.id !== account?.id)
+              .map((item) => ({ value: item.id, label: item.name })),
+          ]}
+          value={debitAccountId}
+          onChange={setDebitAccountId}
+        />
+      ) : null}
       {kind === 'investment' ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField

@@ -1,4 +1,9 @@
-import { exportPKCS8, generateKeyPair, jwtVerify } from 'jose';
+import {
+  decodeProtectedHeader,
+  exportPKCS8,
+  generateKeyPair,
+  jwtVerify,
+} from 'jose';
 import {
   afterAll,
   beforeAll,
@@ -13,6 +18,7 @@ import { categorizer } from '../src/domain/categorize';
 import type { Bootstrap, Transaction } from '../src/domain/model';
 import { parsePaypalReceipt } from '../src/domain/paypal';
 import { reconcile } from '../src/domain/reconcile';
+import { pairTransfers, type Movable } from '../src/domain/transfers';
 import { createApp } from '../worker/app';
 import { romeDate, runDaily } from '../worker/automation';
 import type { Env } from '../worker/env';
@@ -53,6 +59,37 @@ describe('riconciliazione', () => {
         [row('2026-03-16', -5_00), row('2026-03-10', -5_01)],
       ),
     ).toEqual([undefined, undefined]);
+  });
+});
+
+describe('trasferimenti in famiglia', () => {
+  const row = (id: string, amount: number, extra: Partial<Movable> = {}) => ({
+    id,
+    accountId: amount < 0 ? 'a' : 'b',
+    date: '2026-03-10',
+    amount,
+    text: 'Bonifico',
+    fresh: true,
+    ...extra,
+  });
+  it('unisce una coppia unica, o quella con lo stesso codice', () => {
+    expect(pairTransfers([row('1', -5), row('2', 5)])).toEqual([['1', '2']]);
+    const code = { text: 'Bonifico 0123456789012345' };
+    expect(
+      pairTransfers([row('1', -5, code), row('2', 5), row('3', 5, code)]),
+    ).toEqual([['1', '3']]);
+  });
+  it.each([
+    ['ambigua', [row('1', -5), row('2', 5), row('3', 5)]],
+    ['stesso conto', [row('1', -5), row('2', 5, { accountId: 'a' })]],
+    ['lontana', [row('1', -5), row('2', 5, { date: '2026-03-14' })]],
+    ['acquisto', [row('1', -5, { text: 'POS bar' }), row('2', 5)]],
+    [
+      'già vista',
+      [row('1', -5, { fresh: false }), row('2', 5, { fresh: false })],
+    ],
+  ])('non unisce una coppia %s', (_name, rows) => {
+    expect(pairTransfers(rows)).toEqual([]);
   });
 });
 
@@ -204,11 +241,40 @@ describe('ricevute PayPal', () => {
 describe('sincronizzazione', () => {
   let env: Env;
   let dispose: () => Promise<void>;
-  let publicKey: CryptoKey;
-  const app = createApp(async () => 'anna@example.com');
-  const calls: { method: string; path: string; body: unknown }[] = [];
+  const publicKeys = new Map<string, CryptoKey>();
+  const ANNA = 'anna@example.com';
+  const BRUNO = 'bruno@example.com';
+  let who = ANNA;
+  const app = createApp(async () => who);
+  const calls: {
+    kid?: string | undefined;
+    method: string;
+    path: string;
+    body: unknown;
+  }[] = [];
   let bankRows: unknown[] = [];
   let failure: Response | undefined;
+  const BANK_ACCOUNTS = [
+    {
+      uid: 'conto-uid',
+      identification_hash: 'conto-hash',
+      product: 'Conto demo',
+      cash_account_type: 'CACC',
+    },
+    {
+      uid: 'carta-uid',
+      identification_hash: 'carta-hash',
+      product: 'Carta demo',
+      cash_account_type: 'CARD',
+    },
+  ];
+  /** I conti restituiti dal prossimo consenso. */
+  let consent: typeof BANK_ACCOUNTS;
+  /** Movimenti diversi per conto, al posto di `bankRows`. */
+  let rowsByUid: Record<string, unknown[]>;
+  let application: Record<string, unknown>;
+  const OWN_APP = '11111111-2222-4333-8444-555555555555';
+  let ownKey: string;
 
   const tx = (
     ref: string | null,
@@ -297,7 +363,7 @@ describe('sincronizzazione', () => {
       accountId,
     });
     expect(started.body).toEqual({ url: 'https://banca.example/consenso' });
-    const auth = calls.find((item) => item.path === '/auth')!.body as {
+    const auth = calls.findLast((item) => item.path === '/auth')!.body as {
       state: string;
       redirect_url: string;
     };
@@ -308,7 +374,11 @@ describe('sincronizzazione', () => {
   beforeAll(async () => {
     ({ env, dispose } = await testEnv());
     const keys = await generateKeyPair('RS256', { extractable: true });
-    publicKey = keys.publicKey;
+    publicKeys.set('app-demo', keys.publicKey);
+    const own = await generateKeyPair('RS256', { extractable: true });
+    publicKeys.set(OWN_APP, own.publicKey);
+    ownKey = await exportPKCS8(own.privateKey);
+    env.EB_KEYS_SECRET = 'segreto-di-prova-lungo-almeno-32-caratteri';
     // Come arriva da un segreto incollato su una riga sola.
     env.EB_PRIVATE_KEY = (await exportPKCS8(keys.privateKey)).replace(
       /\n/g,
@@ -324,12 +394,13 @@ describe('sincronizzazione', () => {
         );
       expect(url.hostname).toBe('api.enablebanking.com');
       const token = new Headers(init?.headers).get('Authorization')!.slice(7);
-      const { protectedHeader } = await jwtVerify(token, publicKey, {
+      const { kid } = decodeProtectedHeader(token);
+      await jwtVerify(token, publicKeys.get(kid!)!, {
         issuer: 'enablebanking.com',
         audience: 'api.enablebanking.com',
       });
-      expect(protectedHeader.kid).toBe('app-demo');
       calls.push({
+        kid,
         method: init?.method ?? 'GET',
         path: url.pathname + url.search,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
@@ -343,27 +414,16 @@ describe('sincronizzazione', () => {
               country: 'IT',
               maximum_consent_validity: 15_552_000,
             },
+            { name: 'Banca 24 Demo', country: 'IT' },
           ],
         });
+      if (url.pathname === '/application') return Response.json(application);
       if (url.pathname === '/auth')
         return Response.json({ url: 'https://banca.example/consenso' });
       if (url.pathname === '/sessions')
         return Response.json({
           session_id: 'sessione',
-          accounts: [
-            {
-              uid: 'conto-uid',
-              identification_hash: 'conto-hash',
-              product: 'Conto demo',
-              cash_account_type: 'CACC',
-            },
-            {
-              uid: 'carta-uid',
-              identification_hash: 'carta-hash',
-              product: 'Carta demo',
-              cash_account_type: 'CARD',
-            },
-          ],
+          accounts: consent,
         });
       if (url.pathname.endsWith('/balances'))
         return Response.json({
@@ -375,6 +435,9 @@ describe('sincronizzazione', () => {
             },
           ],
         });
+      const uid = url.pathname.split('/')[2]!;
+      if (rowsByUid[uid])
+        return Response.json({ transactions: rowsByUid[uid] });
       // Due pagine: la seconda contiene l'ultima riga.
       const second = url.searchParams.get('continuation_key') === 'p2';
       return Response.json({
@@ -393,13 +456,22 @@ describe('sincronizzazione', () => {
     calls.length = 0;
     bankRows = [];
     failure = undefined;
+    who = ANNA;
+    consent = BANK_ACCOUNTS;
+    rowsByUid = {};
+    application = {
+      active: true,
+      environment: 'PRODUCTION',
+      redirect_urls: [`${ORIGIN}/api/bank/callback`],
+    };
     await env.DB.batch(
       [
         'paypal_receipts',
         'settings',
-        'bank_accounts',
-        'bank_connections',
-        'bank_authorizations',
+        'bank_requests',
+        'bank_login_accounts',
+        'bank_logins',
+        'bank_apps',
         'transactions',
         'account_imports',
         'accounts',
@@ -513,6 +585,237 @@ describe('sincronizzazione', () => {
     });
   });
 
+  describe('in famiglia', () => {
+    const INTESA = { bank: 'Intesa Sanpaolo' };
+    const BRUNO_ACCOUNT = {
+      uid: 'bruno-uid',
+      identification_hash: 'bruno-hash',
+      product: 'Conto demo',
+      cash_account_type: 'CACC',
+    };
+    const saveKey = () =>
+      call<{ error?: string } | undefined>('PUT', '/bank/app', {
+        appId: OWN_APP,
+        privateKey: ownKey,
+      });
+    const meId = async () =>
+      (await call<Bootstrap>('GET', '/bootstrap')).body.me.id;
+
+    it('due persone hanno la stessa banca, ognuna con la propria chiave', async () => {
+      const first = await account('Conto A', INTESA);
+      await connect(first);
+
+      who = BRUNO;
+      const second = await account('Conto B', {
+        ...INTESA,
+        ownerId: await meId(),
+      });
+      // Le chiavi del Worker sono già usate da un'altra persona.
+      expect((await state()).bankApp).toBeNull();
+      const refused = await call<{ error: string }>('POST', '/bank/connect', {
+        accountId: second,
+      });
+      expect(refused.body.error).toMatch(/carica la tua chiave/);
+
+      expect((await saveKey()).status).toBe(204);
+      expect((await state()).bankApp).toBe('own');
+      consent = [BRUNO_ACCOUNT];
+      rowsByUid = {
+        'conto-uid': [tx('a', ago(1), -5_00, 'UNO')],
+        'bruno-uid': [tx('a', ago(1), -7_00, 'DUE')],
+      };
+      calls.length = 0;
+      expect((await connect(second)).location).toBe('/conti?banca=collegata');
+
+      const { connections, bankAccounts } = await state();
+      expect(connections).toHaveLength(2);
+      expect(bankAccounts.map((item) => [item.id, item.accountId])).toEqual(
+        expect.arrayContaining([
+          ['conto-hash', first],
+          ['bruno-hash', second],
+        ]),
+      );
+      expect(
+        (await all()).map((item) => [item.accountId, item.amount]),
+      ).toEqual(
+        expect.arrayContaining([
+          [first, -5_00],
+          [second, -7_00],
+        ]),
+      );
+      // Ogni conto si legge solo con la chiave di chi l'ha collegato.
+      const kids = (uid: string) => [
+        ...new Set(
+          calls
+            .filter((item) => item.path.includes(uid))
+            .map((item) => item.kid),
+        ),
+      ];
+      expect(kids('conto-uid')).toEqual(['app-demo']);
+      expect(kids('bruno-uid')).toEqual([OWN_APP]);
+
+      // Solo il titolare rinnova; il rinnovo non crea un secondo accesso.
+      const renew = (id: string) =>
+        call('POST', '/bank/connect', { connectionId: id });
+      const mine = connections.find(
+        (item) =>
+          item.id ===
+          bankAccounts.find((row) => row.id === 'bruno-hash')!.connectionId,
+      )!;
+      const other = connections.find((item) => item !== mine)!;
+      expect((await renew(other.id)).status).toBe(403);
+      expect((await renew(mine.id)).status).toBe(200);
+      const auth = calls.findLast((item) => item.path === '/auth')!.body as {
+        state: string;
+      };
+      await call('GET', `/bank/callback?code=abc&state=${auth.state}`);
+      expect((await state()).connections).toHaveLength(2);
+
+      // La chiave resta finché serve, e un conto altrui non si collega.
+      expect((await call('DELETE', '/bank/app')).status).toBe(409);
+      who = ANNA;
+      expect(
+        (await call('POST', '/bank/connect', { accountId: second })).status,
+      ).toBe(403);
+      failure = Response.json({}, { status: 429 });
+      const { errors } = (await sync()).body;
+      expect(errors).toHaveLength(2);
+      expect(new Set(errors.map((item) => item.split(':')[0])).size).toBe(2);
+    });
+
+    it('conserva la chiave cifrata e rifiuta un’app non adatta', async () => {
+      application.active = false;
+      expect((await saveKey()).body?.error).toMatch(/non è ancora attiva/);
+      Object.assign(application, { active: true, redirect_urls: [] });
+      expect((await saveKey()).body?.error).toMatch(/redirect/);
+      application.redirect_urls = [`${ORIGIN}/api/bank/callback`];
+      expect((await saveKey()).status).toBe(204);
+      const row = await env.DB.prepare('SELECT * FROM bank_apps').first();
+      expect(JSON.stringify(row)).not.toContain(ownKey.split('\n')[1]);
+      const { body } = await call('GET', '/bootstrap');
+      expect(JSON.stringify(body)).not.toContain(row!.private_key);
+
+      // La riga di una persona non vale per un'altra.
+      who = BRUNO;
+      await env.DB.prepare('UPDATE bank_apps SET member_id = ?')
+        .bind(await meId())
+        .run();
+      const id = await account('Conto', INTESA);
+      expect(
+        (
+          await call<{ error: string }>('POST', '/bank/connect', {
+            accountId: id,
+          })
+        ).body.error,
+      ).toMatch(/non si legge più/);
+      expect((await call('DELETE', '/bank/app')).status).toBe(204);
+
+      const secret = env.EB_KEYS_SECRET;
+      delete env.EB_KEYS_SECRET;
+      expect((await saveKey()).body?.error).toMatch(/EB_KEYS_SECRET/);
+      env.EB_KEYS_SECRET = secret!;
+    });
+
+    it('un conto cointestato resta a chi l’ha collegato per primo', async () => {
+      const joint = await account('Cointestato', INTESA);
+      await connect(joint);
+      who = BRUNO;
+      await saveKey();
+      const mine = await account('Conto B', INTESA);
+      consent = [BANK_ACCOUNTS[0]!];
+      expect(decodeURIComponent((await connect(mine)).location!)).toMatch(
+        /già\+collegati/,
+      );
+      consent = [BANK_ACCOUNTS[0]!, BRUNO_ACCOUNT];
+      await connect(mine);
+      expect(
+        Object.fromEntries(
+          (await state()).bankAccounts.map((item) => [item.id, item.accountId]),
+        ),
+      ).toMatchObject({ 'conto-hash': joint, 'bruno-hash': mine });
+    });
+
+    it('una persona usa più banche, anche fuori dalle tre previste', async () => {
+      await connect(await account('Conto A', INTESA));
+      expect((await call('GET', '/bank/list')).body).toEqual([
+        'Banca 24 Demo',
+        'Intesa Sanpaolo',
+      ]);
+      const other = await account('Conto C', { bank: 'Banca 24 Demo' });
+      consent = [BRUNO_ACCOUNT];
+      await connect(other);
+      expect((await state()).connections.map((item) => item.bank)).toEqual([
+        'Banca 24 Demo',
+        'Intesa Sanpaolo',
+      ]);
+      const { accounts } = (await call<Bootstrap>('GET', '/bootstrap')).body;
+      expect(accounts.find((item) => item.id === other)!.bank).toBe(
+        'Banca 24 Demo',
+      );
+      // Un conto di Cash non riceve i movimenti di due conti della banca.
+      expect(
+        (await call('PUT', '/bank/accounts/conto-hash', { accountId: other }))
+          .status,
+      ).toBe(409);
+    });
+
+    it('assegna l’addebito alla carta giusta, e nel dubbio lo esclude', async () => {
+      const id = await account('Conto', INTESA);
+      const on = { kind: 'card', debitAccountId: id };
+      const gold = await account('Carta oro', on);
+      const blue = await account('Carta blu', on);
+      const settle = (ref: string, days: number, digits: string) =>
+        tx(
+          ref,
+          ago(days),
+          -100_00,
+          `Addebito Saldo E/c Carta Di Credito Carta N. 1234 XXXX XXXX XX${digits}`,
+        );
+      rowsByUid = { 'conto-uid': [settle('s1', 9, '11')] };
+      await connect(id);
+      const [unsure] = await all();
+      expect(unsure).toMatchObject({ transferId: null, excluded: true });
+
+      // Chi collega a mano il primo addebito insegna le cifre della carta.
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE transactions SET transfer_id = 't', excluded = 0 WHERE id = ?",
+        ).bind(unsure!.id),
+        env.DB.prepare(
+          `INSERT INTO transactions (id, date, description, amount, account_id,
+              created_by, transfer_id)
+            SELECT 'lato-carta', date, description, -amount, ?, created_by, 't'
+              FROM transactions WHERE id = ?`,
+        ).bind(gold, unsure!.id),
+      ]);
+      rowsByUid = {
+        'conto-uid': [settle('s2', 2, '11'), settle('s3', 1, '22')],
+      };
+      await sync();
+      const items = await all();
+      const side = (date: string) =>
+        items.find((item) => item.date === date && item.amount > 0)?.accountId;
+      expect(side(ago(2))).toBe(gold);
+      expect(side(ago(1))).toBe(blue);
+    });
+
+    it('un bonifico fra conti della famiglia non è una spesa', async () => {
+      const first = await account('Conto A', INTESA);
+      const second = await account('Conto B', INTESA);
+      rowsByUid = {
+        'conto-uid': [tx('a', ago(2), -50_00, 'Bonifico disposto a B')],
+        'bruno-uid': [tx('b', ago(1), 50_00, 'Bonifico ricevuto da A')],
+      };
+      consent = [BANK_ACCOUNTS[0]!];
+      await connect(first);
+      consent = [BRUNO_ACCOUNT];
+      await connect(second);
+      const [into, out] = await all();
+      expect(into!.transferId).toBeTruthy();
+      expect(into!.transferId).toBe(out!.transferId);
+    });
+  });
+
   it('non accetta un ritorno sconosciuto o già usato', async () => {
     const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
     expect(
@@ -568,7 +871,7 @@ describe('sincronizzazione', () => {
       (
         await call(
           'DELETE',
-          `/bank/connections/${encodeURIComponent('Intesa Sanpaolo')}`,
+          `/bank/connections/${(await state()).connections[0]!.id}`,
         )
       ).status,
     ).toBe(204);

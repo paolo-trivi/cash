@@ -1,5 +1,4 @@
 import { importPKCS8, SignJWT } from 'jose';
-import type { Env } from './env';
 
 const API = 'https://api.enablebanking.com';
 
@@ -43,6 +42,10 @@ interface Balance {
   balance_type: string;
   reference_date?: string | null;
 }
+export interface Credentials {
+  appId: string;
+  privateKey: string;
+}
 interface Aspsp {
   name: string;
   country: string;
@@ -54,7 +57,7 @@ const pem = (value: string) => {
   const text = value.trim().replace(/\\n/g, '\n');
   if (!text.includes('-----BEGIN PRIVATE KEY-----'))
     throw new BankError(
-      'EB_PRIVATE_KEY non è una chiave privata PEM: incolla tutto il file .pem scaricato da Enable Banking.',
+      'La chiave di Enable Banking non è una chiave privata PEM: serve tutto il file .pem scaricato dal loro pannello.',
     );
   return text;
 };
@@ -65,35 +68,30 @@ const friendly = (status: number, code: string) => {
   if (/SESSION|CONSENT/.test(code))
     return 'L’autorizzazione della banca è scaduta o revocata: rinnovala.';
   if (status === 401 || status === 403)
-    return 'Enable Banking non accetta le chiavi di Cash: controlla EB_APP_ID, EB_PRIVATE_KEY e che l’app sia attiva.';
+    return 'Enable Banking non accetta la chiave: controlla il codice dell’app, il file .pem e che l’app sia attiva.';
   return `La banca non ha risposto correttamente${code ? ` (${code})` : ''}. Riprova più tardi.`;
 };
 
-export const bankReady = (env: Env): boolean =>
-  Boolean(env.EB_APP_ID?.trim() && env.EB_PRIVATE_KEY?.trim());
-
 /** Client di sola lettura: non espone alcuna chiamata di pagamento. */
-export async function enableBanking(env: Env) {
-  if (!bankReady(env))
-    throw new BankError(
-      'Mancano le chiavi di Enable Banking: imposta EB_APP_ID e EB_PRIVATE_KEY.',
-    );
+export async function enableBanking({ appId, privateKey }: Credentials) {
   let token: string;
   try {
     token = await new SignJWT()
       .setProtectedHeader({
         typ: 'JWT',
         alg: 'RS256',
-        kid: env.EB_APP_ID!.trim(),
+        kid: appId,
       })
       .setIssuer('enablebanking.com')
       .setAudience('api.enablebanking.com')
       .setIssuedAt()
       .setExpirationTime('10m')
-      .sign(await importPKCS8(pem(env.EB_PRIVATE_KEY!), 'RS256'));
+      .sign(await importPKCS8(pem(privateKey), 'RS256'));
   } catch (cause) {
     if (cause instanceof BankError) throw cause;
-    throw new BankError('EB_PRIVATE_KEY non è leggibile: incollala di nuovo.');
+    throw new BankError(
+      'La chiave di Enable Banking non è leggibile: caricala di nuovo.',
+    );
   }
 
   async function call<T>(
@@ -124,14 +122,26 @@ export async function enableBanking(env: Env) {
     throw new BankError(friendly(response.status, code), code);
   }
 
-  return {
-    async bank(name: string): Promise<Aspsp> {
-      const { aspsps } = await call<{ aspsps: Aspsp[] }>(
+  const banks = async () =>
+    (
+      await call<{ aspsps: Aspsp[] }>(
         'GET',
         '/aspsps?country=IT&psu_type=personal&service=AIS',
-      );
-      const key = (text: string) => text.toLowerCase().replace(/[^a-z]/g, '');
+      )
+    ).aspsps;
+
+  return {
+    application: () =>
+      call<{ active: boolean; environment: string; redirect_urls: string[] }>(
+        'GET',
+        '/application',
+      ),
+    banks,
+    async bank(name: string): Promise<Aspsp> {
+      const aspsps = await banks();
+      const key = (text: string) => text.toLowerCase().replace(/[^a-z\d]/g, '');
       const found =
+        aspsps.find((item) => item.name === name) ??
         aspsps.find((item) => key(item.name) === key(name)) ??
         aspsps.find((item) => key(item.name).startsWith(key(name)));
       if (!found)

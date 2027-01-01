@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link2, RefreshCw, TriangleAlert, Unlink } from 'lucide-react';
+import {
+  KeyRound,
+  Link2,
+  RefreshCw,
+  TriangleAlert,
+  Unlink,
+} from 'lucide-react';
 import type { BankConnection } from '@domain/model';
 import { Amount } from '@/components/Amount';
+import { BankAppDialog } from '@/components/BankAppDialog';
 import { ChoiceField, ConfirmDialog } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,17 +35,29 @@ const moment = (value: string) =>
     timeStyle: 'short',
   });
 
+/** Il nome dell'accesso, con la persona se nella stessa banca ce n'è più d'uno. */
+function useConnectionName() {
+  const { automation, members } = useStore();
+  return ({ bank, memberId }: BankConnection) => {
+    const shared =
+      automation.connections.filter((item) => item.bank === bank).length > 1;
+    const owner = members.find((item) => item.id === memberId)?.name;
+    return shared && owner ? `${bank} di ${owner}` : bank;
+  };
+}
+
 /** Avvisa quando una banca non si aggiorna più o sta per smettere. */
 export function AutomationAlert() {
   const { automation } = useStore();
+  const nameOf = useConnectionName();
   const problems = automation.connections.flatMap((item) => {
-    if (item.lastError) return [`${item.bank}: ${item.lastError}`];
+    if (item.lastError) return [`${nameOf(item)}: ${item.lastError}`];
     const left = daysLeft(item);
     return left < RENEW_DAYS
       ? [
           left < 0
-            ? `${item.bank}: l’autorizzazione è scaduta.`
-            : `${item.bank}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
+            ? `${nameOf(item)}: l’autorizzazione è scaduta.`
+            : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
         ]
       : [];
   });
@@ -58,17 +77,29 @@ export function AutomationAlert() {
 }
 
 export function AutomationCard() {
-  const { accounts, automation, reload, act } = useStore();
+  const { accounts, automation, me, reload, act } = useStore();
+  const nameOf = useConnectionName();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<string>();
-  const banks = [
-    ...new Set(
-      accounts.flatMap((item) =>
-        item.bank && !item.archived ? [item.bank] : [],
-      ),
-    ),
-  ];
+  const [removing, setRemoving] = useState<BankConnection>();
+  const [chosen, setChosen] = useState('');
+  const [keyOpen, setKeyOpen] = useState(false);
+  const active = accounts.filter((item) => !item.archived);
+  // Ognuno collega i conti suoi o di tutta la famiglia, se non arrivano già.
+  const connectable = active.filter(
+    (item) =>
+      item.bank &&
+      (!item.ownerId || item.ownerId === me.id) &&
+      !automation.bankAccounts.some((row) => row.accountId === item.id),
+  );
+  const target =
+    connectable.find((item) => item.id === chosen) ?? connectable[0];
+  // Con più carte, l'addebito mensile va assegnato a quella giusta.
+  const cards = active.filter((item) => item.kind === 'card');
+  const undecided =
+    automation.connections.length && cards.length > 1
+      ? cards.filter((item) => !item.debitAccountId)
+      : [];
   const quoted = accounts.some((item) => item.isin && item.nominal);
 
   // L'esito del consenso arriva nell'indirizzo, al ritorno dalla banca.
@@ -101,14 +132,9 @@ export function AutomationCard() {
       setBusy(false);
     }
   };
-  const connect = (bank: string) =>
+  const connect = (body: { accountId: string } | { connectionId: string }) =>
     run(async () => {
-      const account = accounts.find(
-        (item) => item.bank === bank && !item.archived,
-      )!;
-      const { url } = await api<{ url: string }>('POST', '/bank/connect', {
-        accountId: account.id,
-      });
+      const { url } = await api<{ url: string }>('POST', '/bank/connect', body);
       window.location.assign(url);
     });
   const sync = () =>
@@ -135,7 +161,13 @@ export function AutomationCard() {
       );
     });
 
-  if (!banks.length && !quoted && !automation.receiptsAddress) return null;
+  if (
+    !connectable.length &&
+    !automation.connections.length &&
+    !quoted &&
+    !automation.receiptsAddress
+  )
+    return null;
   return (
     <Card>
       <CardHeader>
@@ -159,55 +191,51 @@ export function AutomationCard() {
         ) : null}
       </CardHeader>
       <CardContent className="grid gap-5 divide-y [&>*:not(:last-child)]:pb-5">
-        {banks.map((bank) => {
-          const connection = automation.connections.find(
-            (item) => item.bank === bank,
-          );
+        {automation.connections.map((connection) => {
+          const name = nameOf(connection);
           return (
-            <section key={bank} className="grid gap-3">
+            <section key={connection.id} className="grid gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-48 flex-1">
-                  <h3 className="font-medium">{bank}</h3>
+                  <h3 className="font-medium">{name}</h3>
                   <p className="text-xs text-muted-foreground">
-                    {connection
-                      ? `${
-                          connection.lastSyncAt
-                            ? `Aggiornata il ${moment(connection.lastSyncAt)}`
-                            : 'Mai aggiornata'
-                        } · autorizzata fino al ${dateIt(connection.validUntil.slice(0, 10))}`
-                      : automation.bankReady
-                        ? 'Non collegata: i movimenti arrivano solo dagli estratti.'
-                        : 'Mancano le chiavi di Enable Banking nel Worker.'}
+                    {connection.lastSyncAt
+                      ? `Aggiornata il ${moment(connection.lastSyncAt)}`
+                      : 'Mai aggiornata'}{' '}
+                    · autorizzata fino al{' '}
+                    {dateIt(connection.validUntil.slice(0, 10))}
                   </p>
-                  {connection?.lastError ? (
+                  {connection.lastError ? (
                     <p role="alert" className="text-xs text-destructive">
                       {connection.lastError}
                     </p>
                   ) : null}
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy || !automation.bankReady}
-                  onClick={() => void connect(bank)}
-                >
-                  <Link2 aria-hidden="true" />
-                  {connection ? 'Rinnova' : 'Collega'}
-                </Button>
-                {connection ? (
+                {connection.memberId === me.id ? (
                   <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Scollega ${bank}`}
-                    disabled={busy}
-                    onClick={() => setRemoving(bank)}
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || !automation.bankApp}
+                    onClick={() =>
+                      void connect({ connectionId: connection.id })
+                    }
                   >
-                    <Unlink aria-hidden="true" />
+                    <Link2 aria-hidden="true" />
+                    Rinnova
                   </Button>
                 ) : null}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Scollega ${name}`}
+                  disabled={busy}
+                  onClick={() => setRemoving(connection)}
+                >
+                  <Unlink aria-hidden="true" />
+                </Button>
               </div>
               {automation.bankAccounts
-                .filter((item) => item.bank === bank)
+                .filter((item) => item.connectionId === connection.id)
                 .map((item) => (
                   <div
                     key={item.id}
@@ -217,10 +245,18 @@ export function AutomationCard() {
                       label={`${item.name}${item.kind === 'CARD' ? ' (carta)' : ''}`}
                       options={[
                         { value: '', label: 'Non importare' },
-                        ...accounts.map((account) => ({
-                          value: account.id,
-                          label: account.name,
-                        })),
+                        ...accounts
+                          .filter(
+                            (account) =>
+                              account.id === item.accountId ||
+                              !automation.bankAccounts.some(
+                                (row) => row.accountId === account.id,
+                              ),
+                          )
+                          .map((account) => ({
+                            value: account.id,
+                            label: account.name,
+                          })),
                       ]}
                       value={item.accountId ?? ''}
                       onChange={(value) =>
@@ -250,6 +286,85 @@ export function AutomationCard() {
             </section>
           );
         })}
+        {target ? (
+          <section className="grid gap-3">
+            <div>
+              <h3 className="font-medium">Collega un conto</h3>
+              <p className="text-xs text-muted-foreground">
+                Ognuno collega i propri conti: l’autorizzazione si dà sul sito
+                della banca.
+              </p>
+            </div>
+            {automation.bankApp ? (
+              <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]">
+                <ChoiceField
+                  label="Conto"
+                  options={connectable.map((item) => ({
+                    value: item.id,
+                    label: `${item.name} · ${item.bank}`,
+                  }))}
+                  value={target.id}
+                  onChange={setChosen}
+                />
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void connect({ accountId: target.id })}
+                >
+                  <Link2 aria-hidden="true" />
+                  Collega
+                </Button>
+              </div>
+            ) : automation.canStoreKeys ? null : (
+              <p className="text-sm">
+                Prima va aggiunto al Worker il segreto EB_KEYS_SECRET, che
+                protegge le chiavi di ciascuno.
+              </p>
+            )}
+          </section>
+        ) : null}
+        {automation.canStoreKeys &&
+        (automation.bankApp === 'own' || (target && !automation.bankApp)) ? (
+          <section className="flex flex-wrap items-center gap-2">
+            <div className="min-w-48 flex-1">
+              <h3 className="font-medium">La tua chiave di Enable Banking</h3>
+              <p className="text-xs text-muted-foreground">
+                {automation.bankApp
+                  ? 'Salvata e cifrata.'
+                  : 'Serve per collegare i tuoi conti. Si carica una volta sola.'}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setKeyOpen(true)}
+            >
+              <KeyRound aria-hidden="true" />
+              {automation.bankApp ? 'Cambia' : 'Carica'}
+            </Button>
+            {automation.bankApp &&
+            !automation.connections.some((item) => item.memberId === me.id) ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => api('DELETE', '/bank/app'), 'Chiave eliminata')
+                }
+              >
+                Elimina
+              </Button>
+            ) : null}
+          </section>
+        ) : null}
+        {undecided.length ? (
+          <p role="status" className="text-sm">
+            Per non contare due volte le spese delle carte, modifica{' '}
+            {undecided.map((item) => `«${item.name}»`).join(' e ')} e scegli il
+            conto in «Addebito su».
+          </p>
+        ) : null}
         {automation.receiptsAddress ? (
           <section className="grid gap-1 text-sm">
             <h3 className="font-medium">Ricevute PayPal</h3>
@@ -276,22 +391,19 @@ export function AutomationCard() {
       </CardContent>
       {removing ? (
         <ConfirmDialog
-          title={`Scollegare ${removing}?`}
+          title={`Scollegare ${nameOf(removing)}?`}
           description="I movimenti già importati restano. Per riprendere gli aggiornamenti dovrai autorizzare di nuovo la banca."
           confirmLabel="Scollega"
           onConfirm={() =>
             act(
-              () =>
-                api(
-                  'DELETE',
-                  `/bank/connections/${encodeURIComponent(removing)}`,
-                ),
+              () => api('DELETE', `/bank/connections/${removing.id}`),
               'Banca scollegata',
             )
           }
           onClose={() => setRemoving(undefined)}
         />
       ) : null}
+      {keyOpen ? <BankAppDialog onClose={() => setKeyOpen(false)} /> : null}
     </Card>
   );
 }

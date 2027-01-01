@@ -49,7 +49,8 @@ export const holderInput = z.strictObject({
 export const accountInput = z.strictObject({
   name,
   kind: z.enum(ACCOUNT_KINDS),
-  bank: z.enum(BANKS).nullable(),
+  /** Una di `BANKS` o, per il solo collegamento, il nome su Enable Banking. */
+  bank: z.string().trim().min(1).max(80).nullable(),
   ownerId: id.nullable(),
   openingBalance: cents,
   archived: z.boolean(),
@@ -62,6 +63,8 @@ export const accountInput = z.strictObject({
     .nullable()
     .default(null),
   nominal: positive.nullable().default(null),
+  /** Carte e mutui: il conto da cui la banca preleva il saldo o la rata. */
+  debitAccountId: id.nullable().default(null),
 });
 
 export const accountOrderInput = z.strictObject({
@@ -190,7 +193,15 @@ export const importInput = z.strictObject({
     .nullable(),
 });
 
-export const bankConnectInput = z.strictObject({ accountId: id });
+/** Un accesso nuovo, per un conto di Cash, oppure il rinnovo di uno esistente. */
+export const bankConnectInput = z.union([
+  z.strictObject({ accountId: id }),
+  z.strictObject({ connectionId: id }),
+]);
+export const bankAppInput = z.strictObject({
+  appId: z.uuid('Il codice dell’app non è valido.'),
+  privateKey: z.string().min(1, 'Scegli il file .pem.').max(10_000),
+});
 export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 
 export type AccountInput = z.infer<typeof accountInput>;
@@ -265,8 +276,12 @@ export interface AccountImport {
   createdAt: string;
 }
 
+/** Un accesso alla banca: una famiglia può averne più d'uno, anche nella stessa. */
 export interface BankConnection {
+  id: string;
   bank: string;
+  /** Chi ha dato il consenso, l'unico che può rinnovarlo. */
+  memberId: string;
   validUntil: string;
   lastSyncAt: string | null;
   lastError: string | null;
@@ -274,7 +289,7 @@ export interface BankConnection {
 /** Un conto visto dalla banca, collegato o no a un conto di Cash. */
 export interface BankAccount {
   id: string;
-  bank: string;
+  connectionId: string;
   name: string;
   kind: string;
   accountId: string | null;
@@ -283,8 +298,10 @@ export interface BankAccount {
   balanceDate: string | null;
 }
 export interface Automation {
-  /** Le chiavi di Enable Banking sono state impostate. */
-  bankReady: boolean;
+  /** Con quali chiavi di Enable Banking collego le mie banche; `null`: nessuna. */
+  bankApp: 'own' | 'worker' | null;
+  /** Il Worker può custodire la chiave di ciascuno. */
+  canStoreKeys: boolean;
   connections: BankConnection[];
   bankAccounts: BankAccount[];
   /** Indirizzo a cui inoltrare le ricevute PayPal. */

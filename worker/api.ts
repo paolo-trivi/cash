@@ -4,9 +4,11 @@ import * as z from 'zod';
 import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
 import { withImportKeys } from '../src/domain/import-keys';
 import {
+  BANKS,
   accountInput,
   accountOrderInput,
   bankAccountInput,
+  bankAppInput,
   bankConnectInput,
   budgetInput,
   bulkInput,
@@ -39,6 +41,8 @@ import { reconcile } from '../src/domain/reconcile';
 import { matchRule } from '../src/domain/rules';
 import {
   automationState,
+  listBanks,
+  redirectUrl,
   disconnect,
   finishConnection,
   romeDate,
@@ -46,6 +50,7 @@ import {
   syncBanks,
   updateQuotes,
 } from './automation';
+import { saveApp } from './bank-keys';
 import { BankError } from './enable-banking';
 import type { Env } from './env';
 import {
@@ -149,7 +154,10 @@ async function memberFor(db: D1Database, email: string): Promise<Member> {
 }
 
 /** Tutto ciò che l'app legge all'apertura; lo usa anche il controllo di salute. */
-export async function readState(env: Env): Promise<Omit<Bootstrap, 'me'>> {
+export async function readState(
+  env: Env,
+  me?: Member,
+): Promise<Omit<Bootstrap, 'me'>> {
   const db = env.DB;
   const [
     members,
@@ -163,7 +171,9 @@ export async function readState(env: Env): Promise<Omit<Bootstrap, 'me'>> {
     years,
   ] = (await db.batch([
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
-    db.prepare(`SELECT a.id, a.name, a.kind, a.bank, a.owner_id AS ownerId,
+    db.prepare(`SELECT a.id, a.name, a.kind,
+        ifnull(a.bank_name, a.bank) AS bank, a.owner_id AS ownerId,
+        a.debit_account_id AS debitAccountId,
         a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
         a.quoted_at AS quotedAt,
         a.opening_balance + ifnull(sum(t.amount), 0) AS balance,
@@ -223,7 +233,7 @@ export async function readState(env: Env): Promise<Omit<Bootstrap, 'me'>> {
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
-    automation: await automationState(env),
+    automation: await automationState(env, me),
   };
 }
 
@@ -247,7 +257,10 @@ api.use(async (c, next) => {
 });
 
 api.get('/bootstrap', async (c) =>
-  c.json({ me: c.get('me'), ...(await readState(c.env)) } satisfies Bootstrap),
+  c.json({
+    me: c.get('me'),
+    ...(await readState(c.env, c.get('me'))),
+  } satisfies Bootstrap),
 );
 
 // Ognuno può cambiare solo il proprio nome; l'email arriva da Access.
@@ -359,14 +372,25 @@ api.delete('/members/:id', async (c) => {
   return c.body(null, 204);
 });
 
+/** La colonna `bank` ammette solo tre banche: le altre stanno in `bank_name`. */
+const bankColumns = (bank: string | null): [string | null, string | null] =>
+  bank === null || (BANKS as readonly string[]).includes(bank)
+    ? [bank, null]
+    : [null, bank];
+const debitAccount = ({
+  kind,
+  debitAccountId,
+}: z.infer<typeof accountInput>) =>
+  kind === 'card' || kind === 'loan' ? debitAccountId : null;
+
 api.post('/accounts', async (c) => {
   const value = await input(c, accountInput);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO accounts
-      (id, name, kind, bank, owner_id, opening_balance, archived, isin, nominal,
-        position)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+      (id, name, kind, bank, bank_name, owner_id, opening_balance, archived,
+        isin, nominal, debit_account_id, position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         -- In fondo, se i conti sono già stati riordinati.
         (SELECT ifnull(max(position) + (max(position) > 0), 0) FROM accounts))`,
   )
@@ -374,12 +398,13 @@ api.post('/accounts', async (c) => {
       id,
       value.name,
       value.kind,
-      value.bank,
+      ...bankColumns(value.bank),
       value.ownerId,
       value.openingBalance,
       Number(value.archived),
       value.isin,
       value.nominal,
+      debitAccount(value),
     )
     .run();
   return c.json({ id }, 201);
@@ -398,17 +423,19 @@ api.put('/accounts/:id', async (c) => {
   const value = await input(c, accountInput);
   await run(
     c.env.DB.prepare(
-      `UPDATE accounts SET name = ?, kind = ?, bank = ?, owner_id = ?,
-        opening_balance = ?, archived = ?, isin = ?, nominal = ? WHERE id = ?`,
+      `UPDATE accounts SET name = ?, kind = ?, bank = ?, bank_name = ?,
+        owner_id = ?, opening_balance = ?, archived = ?, isin = ?, nominal = ?,
+        debit_account_id = ? WHERE id = ?`,
     ).bind(
       value.name,
       value.kind,
-      value.bank,
+      ...bankColumns(value.bank),
       value.ownerId,
       value.openingBalance,
       Number(value.archived),
       value.isin,
       value.nominal,
+      debitAccount(value),
       c.req.param('id'),
     ),
   );
@@ -1049,22 +1076,78 @@ const withBank = async <T>(action: () => Promise<T>): Promise<T> => {
   }
 };
 
-api.post('/bank/connect', async (c) => {
-  const { accountId } = await input(c, bankConnectInput);
-  const account = await c.env.DB.prepare(
-    'SELECT id, bank FROM accounts WHERE id = ?',
+api.get('/bank/list', async (c) =>
+  c.json(await withBank(() => listBanks(c.env, c.get('me')))),
+);
+
+/** La chiave entra soltanto: nessuna risposta la riporta. */
+api.put('/bank/app', async (c) => {
+  const value = await input(c, bankAppInput);
+  await withBank(() =>
+    saveApp(
+      c.env,
+      c.get('me').id,
+      value,
+      redirectUrl(new URL(c.req.url).origin),
+    ),
+  );
+  return c.body(null, 204);
+});
+
+api.delete('/bank/app', async (c) => {
+  const { meta } = await c.env.DB.prepare(
+    `DELETE FROM bank_apps WHERE member_id = ?1 AND NOT EXISTS (
+        SELECT 1 FROM bank_logins WHERE member_id = ?1 AND own_app = 1)`,
   )
-    .bind(accountId)
-    .first<{ id: string; bank: string | null }>();
+    .bind(c.get('me').id)
+    .run();
+  if (!meta.changes) fail(409, 'Prima scollega le banche che usano la chiave.');
+  return c.body(null, 204);
+});
+
+/** Il consenso alla banca può darlo solo chi è titolare del conto. */
+async function connectionTarget(
+  db: D1Database,
+  me: Member,
+  value: z.infer<typeof bankConnectInput>,
+) {
+  if ('connectionId' in value) {
+    const login = await db
+      .prepare(
+        'SELECT bank, member_id AS memberId FROM bank_logins WHERE id = ?',
+      )
+      .bind(value.connectionId)
+      .first<{ bank: string; memberId: string }>();
+    if (!login) return missing();
+    if (login.memberId !== me.id)
+      fail(403, 'Può rinnovarlo solo chi ha collegato la banca.');
+    return { bank: login.bank, loginId: value.connectionId };
+  }
+  const account = await db
+    .prepare(
+      `SELECT ifnull(bank_name, bank) AS bank, owner_id AS ownerId
+        FROM accounts WHERE id = ?`,
+    )
+    .bind(value.accountId)
+    .first<{ bank: string | null; ownerId: string | null }>();
   if (!account) return missing();
+  if (account.ownerId && account.ownerId !== me.id)
+    fail(403, 'Il conto è di un’altra persona: lo collega chi ne è titolare.');
   const { bank } = account;
   if (!bank)
     return fail(409, 'Scegli prima la banca nelle impostazioni del conto.');
+  return { bank, accountId: value.accountId };
+}
+
+api.post('/bank/connect', async (c) => {
+  const me = c.get('me');
+  const target = await connectionTarget(
+    c.env.DB,
+    me,
+    await input(c, bankConnectInput),
+  );
   const url = await withBank(() =>
-    startConnection(c.env, new URL(c.req.url).origin, c.get('me'), {
-      id: account.id,
-      bank,
-    }),
+    startConnection(c.env, new URL(c.req.url).origin, me, target),
   );
   return c.json({ url });
 });
@@ -1095,15 +1178,21 @@ api.post('/bank/sync', async (c) => {
 });
 api.put('/bank/accounts/:id', async (c) => {
   const { accountId } = await input(c, bankAccountInput);
+  const taken = await c.env.DB.prepare(
+    'SELECT 1 FROM bank_login_accounts WHERE account_id = ? AND id <> ?',
+  )
+    .bind(accountId, c.req.param('id'))
+    .first();
+  if (taken) fail(409, 'Questo conto riceve già i movimenti di un altro.');
   // Un conto nuovo riparte dai propri movimenti.
   await run(
     c.env.DB.prepare(
-      'UPDATE bank_accounts SET account_id = ?, synced_to = NULL WHERE id = ?',
+      'UPDATE bank_login_accounts SET account_id = ?, synced_to = NULL WHERE id = ?',
     ).bind(accountId, c.req.param('id')),
   );
   return c.body(null, 204);
 });
-api.delete('/bank/connections/:bank', async (c) => {
-  if (!(await disconnect(c.env, c.req.param('bank')))) missing();
+api.delete('/bank/connections/:id', async (c) => {
+  if (!(await disconnect(c.env, c.req.param('id')))) missing();
   return c.body(null, 204);
 });
