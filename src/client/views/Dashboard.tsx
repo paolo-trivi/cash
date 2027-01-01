@@ -34,7 +34,11 @@ import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
 import { ImportDialog } from '@/components/ImportDialog';
 import { PeriodPicker } from '@/components/PeriodPicker';
-import { ExchangeCard, PersonPicker } from '@/components/PersonView';
+import {
+  ChildrenCard,
+  ExchangeCard,
+  PersonPicker,
+} from '@/components/PersonView';
 import { RecurringActions } from '@/components/RecurringActions';
 import { EmptyState, PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
@@ -202,6 +206,8 @@ export function Dashboard() {
           {net === available ? (
             scope ? (
               'Solo i conti scelti'
+            ) : accounts.some((item) => item.child) ? (
+              'Senza i soldi dei figli'
             ) : (
               'Tutti i conti'
             )
@@ -250,7 +256,8 @@ export function Dashboard() {
         </StatCard>
       </StatGroup>
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
-        <ExchangeCard transactions={latest} />
+        <ChildrenCard />
+        <ExchangeCard transactions={scope ? latest : inRange(loaded, range)} />
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Prossime scadenze</CardTitle>

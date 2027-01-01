@@ -127,6 +127,7 @@ describe('conti e movimenti', () => {
       name: 'Carla',
       email: null,
       pendingEmail: null,
+      child: false,
     });
     expect(state.me.email).toBe('anna@example.com');
     expect(await owners()).toEqual({ [mine]: null, [card]: carla });
@@ -150,6 +151,41 @@ describe('conti e movimenti', () => {
     await call('POST', '/transactions/bulk', { action: 'delete', ids: [paid] });
     expect((await call('DELETE', `/members/${carla}`)).status).toBe(204);
     expect(await owners()).toEqual({ [mine]: null, [card]: null });
+  });
+
+  it('tiene a parte i conti dei figli', async () => {
+    const mine = await account('Conto', { bank: 'Fineco' });
+    const ada = await create('/members', {
+      name: 'Ada',
+      child: true,
+      accountIds: [mine],
+    });
+    const cash = await account('Contanti Ada', {
+      kind: 'cash',
+      ownerId: ada,
+      openingBalance: 150_00,
+    });
+    const children = async () =>
+      (await bootstrap()).accounts
+        .filter((item) => item.child)
+        .map((item) => item.id)
+        .sort();
+    expect(await children()).toEqual([mine, cash].sort());
+    expect(
+      await call('POST', '/bank/connect', { accountId: mine }),
+    ).toMatchObject({ status: 403 });
+
+    const body = { name: 'Ada', accountIds: [cash] };
+    // Una pagina aperta da prima non conosce la scelta: resta com'era.
+    await call('PUT', `/members/${ada}`, body);
+    expect(await children()).toEqual([cash]);
+    const email = 'ada@example.com';
+    expect(
+      (await call('PUT', `/members/${ada}`, { ...body, child: true, email }))
+        .status,
+    ).toBe(400);
+    await call('PUT', `/members/${ada}`, { ...body, child: false, email });
+    expect(await children()).toEqual([]);
   });
 
   it('al primo accesso ritrova la persona già aggiunta, senza doppioni', async () => {
@@ -181,6 +217,7 @@ describe('conti e movimenti', () => {
       name: 'Dina',
       email: 'dina@example.com',
       pendingEmail: null,
+      child: false,
     });
     expect(after.members).toHaveLength(before.members.length);
     expect(after.accounts[0]!.ownerId).toBe(dina);

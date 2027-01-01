@@ -431,13 +431,18 @@ const yearly = (items: Recurring[]) =>
 
 export function RecurringView() {
   const isMobile = useIsMobile();
-  const { categories, recurring, suggestions } = useStore();
+  const { accounts, categories, recurring, suggestions } = useStore();
   const [dialog, setDialog] = useState<{ item?: Recurring }>();
   const [order, setOrder] = useState<Order>(() =>
     isMobile ? 'date' : 'category',
   );
   const today = localDate();
-  const expenses = recurring.filter((item) => item.active && item.amount < 0);
+  const children = new Set(
+    accounts.filter((item) => item.child).map((item) => item.id),
+  );
+  const expenses = recurring.filter(
+    (item) => item.active && item.amount < 0 && !children.has(item.accountId),
+  );
   const soon = expenses.filter((item) => item.nextDate <= shiftDays(today, 30));
   const increase = expenses.reduce(
     (sum, item) =>
@@ -458,7 +463,9 @@ export function RecurringView() {
   for (const item of recurring) {
     const label = !item.active
       ? 'Sospese'
-      : categoryLabel(categories, item.categoryId);
+      : children.has(item.accountId)
+        ? 'Dei figli'
+        : categoryLabel(categories, item.categoryId);
     groups.set(label, [...(groups.get(label) ?? []), item]);
   }
   const sorted = [...groups].sort(

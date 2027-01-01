@@ -1,4 +1,6 @@
-import { exchanges, FAMILY, scopes } from '@domain/owners';
+import { ChevronRight } from 'lucide-react';
+import { exchanges, FAMILY, scopeOf, scopes } from '@domain/owners';
+import { balances } from '@domain/summary';
 import type { Transaction } from '@domain/model';
 import { Amount } from '@/components/Amount';
 import { Segmented } from '@/components/shared';
@@ -47,17 +49,20 @@ export function ExchangeCard({
   transactions: Transaction[];
 }) {
   const { accounts, members, scope } = useStore();
-  if (!scope) return null;
   const moved = new Map(
     exchanges(transactions, accounts, scope).map((item) => [item.scope, item]),
   );
   const people = scopes(accounts, members).filter((item) =>
     moved.has(item.value),
   );
+  // Per tutta la famiglia conta solo ciò che passa ai figli, se ce n'è.
+  if (!scope && !people.length) return null;
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>Passati in famiglia</CardTitle>
+        <CardTitle>
+          {scope ? 'Passati in famiglia' : 'Messi da parte per i figli'}
+        </CardTitle>
         <CardDescription>Non contano in entrate e uscite</CardDescription>
       </CardHeader>
       <CardContent>
@@ -68,7 +73,10 @@ export function ExchangeCard({
                 <span className="truncate font-medium">{label}</span>
                 {(
                   [
-                    ['Ricevuti', moved.get(value)!.received],
+                    [
+                      scope ? 'Ricevuti' : 'Ripresi',
+                      moved.get(value)!.received,
+                    ],
                     ['Dati', moved.get(value)!.given],
                   ] as const
                 ).map(([name, cents]) =>
@@ -89,6 +97,57 @@ export function ExchangeCard({
             Nessun passaggio di denaro nel periodo.
           </p>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Il denaro dei figli, accanto a quello della famiglia che non lo comprende. */
+export function ChildrenCard() {
+  const { accounts, members, scope, setScope } = useStore();
+  const children = members.filter(
+    (member) =>
+      member.child && accounts.some((item) => item.ownerId === member.id),
+  );
+  if (scope || !children.length) return null;
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>Soldi dei figli</CardTitle>
+        <CardDescription>Non sono compresi nei vostri totali</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="grid grid-cols-1 gap-1">
+          {children.map((member) => (
+            <li key={member.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-sm py-1.5 text-left outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  setScope(scopeOf(member.id));
+                  scrollTo({ top: 0 });
+                }}
+              >
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {member.name}
+                </span>
+                <span className="font-medium tabular-nums">
+                  <Amount
+                    cents={
+                      balances(
+                        accounts.filter((item) => item.ownerId === member.id),
+                      ).net
+                    }
+                  />
+                </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-4 text-muted-foreground"
+                />
+              </button>
+            </li>
+          ))}
+        </ul>
       </CardContent>
     </Card>
   );

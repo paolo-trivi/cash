@@ -11,7 +11,7 @@ import {
 import { RotateCw } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import type { Bootstrap, Transaction } from '@domain/model';
-import { FAMILY, scopes, type Scope } from '@domain/owners';
+import { FAMILY, inScope, scopes, type Scope } from '@domain/owners';
 import {
   type Period,
   periodMonth,
@@ -38,7 +38,7 @@ interface Store extends Bootstrap {
   loaded: Transaction[];
   /** Tutti i movimenti dell'anno scelto. */
   transactions: Transaction[];
-  /** Solo quelli che contano nei totali. */
+  /** Solo quelli che contano nei totali della famiglia. */
   counted: Transaction[];
   loading: boolean;
   reload: () => Promise<unknown>;
@@ -166,6 +166,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const loading = state.from > from || state.to < to;
     const loaded = loading ? [] : state.transactions;
     const transactions = inRange(loaded, periodRange(String(year)));
+    const family = new Set(
+      inScope(state.data.accounts, FAMILY).map((item) => item.id),
+    );
     return {
       ...state.data,
       period,
@@ -181,7 +184,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setScope,
       loaded,
       transactions,
-      counted: countedTransactions(transactions, state.data.categories),
+      counted: countedTransactions(
+        transactions.filter((item) => family.has(item.accountId)),
+        state.data.categories,
+      ),
       loading,
       reload,
       act,

@@ -194,7 +194,10 @@ async function notifyAll(
       .prepare(
         `SELECT date, amount, category_id AS categoryId, excluded,
             transfer_id AS transferId
-          FROM transactions WHERE date BETWEEN ?1 || '-01' AND ?1 || '-31'`,
+          FROM transactions WHERE date BETWEEN ?1 || '-01' AND ?1 || '-31'
+            -- I budget sono della famiglia, non dei figli.
+            AND account_id NOT IN (SELECT a.id FROM accounts a
+              JOIN members m ON m.id = a.owner_id WHERE m.child = 1)`,
       )
       .bind(month),
   ])) as unknown as [

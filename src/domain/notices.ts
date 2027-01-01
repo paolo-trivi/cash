@@ -26,7 +26,8 @@ export interface Notice {
 
 export interface NoticeData {
   recurring: Recurring[];
-  accounts: Pick<Account, 'id' | 'ownerId'>[];
+  accounts: (Pick<Account, 'id' | 'ownerId'> &
+    Partial<Pick<Account, 'child'>>)[];
   connections: Automation['connections'];
   /** Del mese in corso. */
   budgets: BudgetProgress[];

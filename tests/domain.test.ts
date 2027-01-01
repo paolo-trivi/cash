@@ -242,6 +242,46 @@ describe('persone', () => {
   });
 });
 
+describe('figli', () => {
+  const accounts = [
+    { id: 'a', ownerId: 'p1' },
+    { id: 'c', ownerId: null },
+    { id: 'f', ownerId: 'f1', child: true },
+  ];
+  it('tiene il loro denaro fuori dalla famiglia', () => {
+    const members = [
+      { id: 'f1', name: 'Ada', child: true },
+      { id: 'p1', name: 'Bruno' },
+    ];
+    expect(scopes(accounts, members).map((item) => item.label)).toEqual([
+      'Bruno',
+      'Comuni',
+      'Ada',
+    ]);
+    expect(inScope(accounts, '').map((item) => item.id)).toEqual(['a', 'c']);
+    expect(inScope(accounts, 'di:f1').map((item) => item.id)).toEqual(['f']);
+  });
+  it('conta per la famiglia solo il denaro passato ai figli', () => {
+    const moved = (accountId: string, to: string, amount: number) => ({
+      accountId,
+      transferAccountId: to,
+      amount,
+    });
+    const list = [
+      moved('a', 'f', -50),
+      moved('f', 'a', 50),
+      moved('f', 'c', -10),
+      moved('c', 'f', 10),
+      moved('a', 'c', -99),
+      moved('c', 'a', 99),
+    ];
+    expect(exchanges(list, accounts, '')).toEqual([
+      { scope: 'di:f1', received: 10, given: 50 },
+    ]);
+    expect(exchanges(list, accounts.slice(0, 2), '')).toEqual([]);
+  });
+});
+
 describe('riepiloghi', () => {
   const list = [
     movement(-100_00, { categoryId: 'Luce' }),

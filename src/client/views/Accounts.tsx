@@ -25,6 +25,7 @@ import {
   type AccountInput,
 } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
+import { FAMILY, inScope } from '@domain/owners';
 import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
@@ -84,25 +85,30 @@ const KIND_CARDS: Record<AccountInput['kind'], string> = {
   loan: 'from-[#604452] to-[#2c1d25]',
 };
 
-function AccountDialog({
+export function AccountDialog({
   account,
+  start,
   onClose,
 }: {
   account?: Account;
+  /** Le prime scelte per un conto nuovo. */
+  start?: Pick<AccountInput, 'name' | 'kind' | 'ownerId'>;
   onClose: () => void;
 }) {
-  const { accounts, act, automation, reload } = useStore();
+  const { accounts, act, automation, members, reload } = useStore();
   const memberOptions = useMemberOptions('Tutta la famiglia');
-  const [name, setName] = useState(account?.name ?? '');
+  const [name, setName] = useState(account?.name ?? start?.name ?? '');
   const [kind, setKind] = useState<AccountInput['kind']>(
-    account?.kind ?? 'bank',
+    account?.kind ?? start?.kind ?? 'bank',
   );
   const [bank, setBank] = useState(account?.bank ?? '');
   const [otherBanks, setOtherBanks] = useState<string[]>();
   const [debitAccountId, setDebitAccountId] = useState(
     account?.debitAccountId ?? '',
   );
-  const [ownerId, setOwnerId] = useState(account?.ownerId ?? '');
+  const [ownerId, setOwnerId] = useState(
+    account?.ownerId ?? start?.ownerId ?? '',
+  );
   const [balance, setBalance] = useState(
     account ? plainEuro(account.balance) : '0,00',
   );
@@ -113,6 +119,7 @@ function AccountDialog({
   const [archived, setArchived] = useState(account?.archived ?? false);
   const [deleting, setDeleting] = useState(false);
 
+  const child = members.find((item) => item.id === ownerId)?.child;
   const debited = kind === 'card' || kind === 'loan';
   /** Il saldo lo dà la banca: a mano si può solo sbagliare. */
   const fromBank =
@@ -275,6 +282,7 @@ function AccountDialog({
           ? 'Il saldo segue quello della banca.'
           : (BALANCE_HINTS[kind] ??
             'Il saldo comprende i movimenti già inseriti. Se importi un periodo passato, controllalo di nuovo dopo l’importazione.')}
+        {child ? ' È di un figlio: resta fuori dai totali della famiglia.' : ''}
       </p>
       {account ? (
         <CheckField
@@ -474,7 +482,13 @@ function AccountCard({
 
 export function Accounts() {
   const { accounts, me, members } = useStore();
-  const groups = [me.id, null, ...members.map((item) => item.id)]
+  const childIds = members.filter((item) => item.child).map((item) => item.id);
+  const groups = [
+    me.id,
+    null,
+    ...members.filter((item) => !item.child).map((item) => item.id),
+    ...childIds,
+  ]
     .filter((id, index, list) => list.indexOf(id) === index)
     .map((id) => ({
       id: id ?? 'famiglia',
@@ -482,7 +496,7 @@ export function Accounts() {
       accounts: accounts.filter((item) => item.ownerId === id),
     }))
     .filter((group) => group.accounts.length);
-  const { available, net } = balances(accounts);
+  const { available, net } = balances(inScope(accounts, FAMILY));
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
   const [ordering, setOrdering] = useState(false);
@@ -546,6 +560,12 @@ export function Accounts() {
                   className="pt-2 pb-2 text-lg font-semibold md:pb-3"
                 >
                   {group.name}
+                  {childIds.includes(group.id) ? (
+                    <span className="block text-sm font-normal text-muted-foreground">
+                      <Amount cents={balances(group.accounts).net} />, non
+                      compresi nei vostri totali
+                    </span>
+                  ) : null}
                 </h2>
               ) : null}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">

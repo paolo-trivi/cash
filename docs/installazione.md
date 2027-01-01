@@ -95,6 +95,15 @@ npx wrangler secret put ACCESS_ADMINS       # la tua email; più indirizzi separ
 
 Solo gli indirizzi in `ACCESS_ADMINS` possono far entrare qualcuno o toglierlo. Lascia i tuoi nella policy originale: Cash non li modifica.
 
+## Aggiungere i figli
+
+In **Famiglia** tocca **Aggiungi persona** e scegli **Figlio**. Poi **Aggiungi soldi** crea un suo conto: contanti, risparmi, un conto in banca o un investimento. Il saldo di oggi basta, anche se i risparmi sono nati prima di usare Cash.
+
+- **I totali della famiglia non li comprendono.** Panoramica e Patrimonio li mostrano in «Soldi dei figli». Toccando un nome si vede solo la sua situazione.
+- **Dargli dei soldi** è un trasferimento verso un suo conto: non è una spesa, e compare in «Messi da parte per i figli».
+- **Un regalo ricevuto** si registra come entrata su un suo conto.
+- **Li gestisce chi usa Cash**, che riceve anche i promemoria delle loro scadenze. Per ora i loro conti non si collegano alla banca: si aggiornano a mano o importando un file.
+
 ## Installare una versione nuova
 
 ```sh
