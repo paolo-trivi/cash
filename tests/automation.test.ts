@@ -967,6 +967,42 @@ describe('sincronizzazione', () => {
       expect(side(ago(1))).toBe(blue);
     });
 
+    it('alla prima lettura prende sempre il saldo della banca', async () => {
+      const opening = async (id: string) =>
+        (await call<Bootstrap>('GET', '/bootstrap')).body.accounts.find(
+          (item) => item.id === id,
+        )!;
+      const byHand = async (accountId: string, amount: number) => {
+        const row = { ...importRow(accountId, { amount }) };
+        Reflect.deleteProperty(row, 'transferId');
+        expect((await call('POST', '/transactions', row)).status).toBe(201);
+      };
+      // Un movimento inserito a mano non deve impedirlo.
+      const empty = await account('Conto A', INTESA);
+      await byHand(empty, 20_00);
+      rowsByUid = {
+        'conto-uid': [tx('a', ago(1), -5_00, 'UNO')],
+        'carta-uid': [],
+        'bruno-uid': [tx('b', ago(1), -5_00, 'DUE')],
+      };
+      await connect(empty);
+      expect(await opening(empty)).toMatchObject({ balance: 123_45 });
+      const card = await account('Carta', { kind: 'card' });
+      await call('PUT', '/bank/accounts/carta-hash', { accountId: card });
+      const written = await account('Conto B', {
+        ...INTESA,
+        openingBalance: 50_00,
+      });
+      consent = [BRUNO_ACCOUNT];
+      await connect(written);
+      expect(await opening(written)).toMatchObject({ balance: 123_45 });
+      expect(await opening(card)).toMatchObject({ openingBalance: 0 });
+      // Dopo la prima lettura Cash non nasconde più una differenza.
+      await byHand(empty, -1_00);
+      await sync();
+      expect(await opening(empty)).toMatchObject({ balance: 122_45 });
+    });
+
     it('un bonifico fra conti della famiglia non è una spesa', async () => {
       const first = await account('Conto A', INTESA);
       const second = await account('Conto B', INTESA);
