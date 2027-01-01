@@ -29,7 +29,7 @@ import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
-import { AutomationCard } from '@/components/AutomationCard';
+import { BankConnections, SourceNote } from '@/components/AutomationCard';
 import { SpendableNote } from '@/components/PendingPayments';
 import {
   ChoiceField,
@@ -67,7 +67,7 @@ const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
 const BANK_BRANDS: Partial<
   Record<string, { logo: string; card: string; logoClass: string }>
 > = {
-  Fineco: { logo: finecoLogo, card: 'bg-[#00549f]', logoClass: 'h-8' },
+  Fineco: { logo: finecoLogo, card: 'bg-[#00549f]', logoClass: 'h-5' },
   Revolut: {
     logo: revolutLogo,
     card: 'from-neutral-700 to-neutral-950',
@@ -357,8 +357,7 @@ function Coverage({ accountId }: { accountId: string }) {
   const gaps = rangeGaps(ranges);
   return (
     <p className="text-xs opacity-75">
-      Estratti importati dal {dateIt(ranges[0]!.from)} al{' '}
-      {dateIt(ranges.at(-1)!.to)}.
+      Movimenti dal {dateIt(ranges[0]!.from)} al {dateIt(ranges.at(-1)!.to)}.
       {gaps.length
         ? ` Mancano: ${gaps
             .map((gap) => `${dateIt(gap.from)} – ${dateIt(gap.to)}`)
@@ -387,7 +386,8 @@ function AccountCard({
   onEdit,
 }: {
   account: Account;
-  owner: string;
+  /** Solo quando non è già nel titolo del gruppo. */
+  owner?: string;
   onEdit: () => void;
 }) {
   const Icon = KIND_ICONS[account.kind];
@@ -411,9 +411,10 @@ function AccountCard({
           <Icon aria-hidden="true" className="size-6 shrink-0 opacity-80" />
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="truncate leading-6 font-semibold">{account.name}</h2>
+          <h3 className="truncate leading-6 font-semibold">{account.name}</h3>
           <p className="truncate text-xs opacity-75">
-            {ACCOUNT_KIND_LABELS[account.kind]} · {owner}
+            {ACCOUNT_KIND_LABELS[account.kind]}
+            {owner ? ` · ${owner}` : ''}
             {account.archived ? ' · Archiviato' : ''}
           </p>
         </div>
@@ -460,6 +461,7 @@ function AccountCard({
         </div>
         <SpendableNote account={account} />
         <Coverage accountId={account.id} />
+        <SourceNote account={account} />
         {account.quotedAt ? (
           <p className="text-xs opacity-75">
             Quotazione letta il {dateIt(account.quotedAt.slice(0, 10))}.
@@ -471,7 +473,15 @@ function AccountCard({
 }
 
 export function Accounts() {
-  const { accounts, members } = useStore();
+  const { accounts, me, members } = useStore();
+  const groups = [me.id, null, ...members.map((item) => item.id)]
+    .filter((id, index, list) => list.indexOf(id) === index)
+    .map((id) => ({
+      id: id ?? 'famiglia',
+      name: members.find((item) => item.id === id)?.name ?? 'Tutta la famiglia',
+      accounts: accounts.filter((item) => item.ownerId === id),
+    }))
+    .filter((group) => group.accounts.length);
   const { available, net } = balances(accounts);
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
@@ -528,19 +538,28 @@ export function Accounts() {
               </>
             )}
           </p>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
-            {accounts.map((account) => {
-              const owner = members.find((item) => item.id === account.ownerId);
-              return (
-                <AccountCard
-                  key={account.id}
-                  account={account}
-                  owner={owner?.name ?? 'Famiglia'}
-                  onEdit={() => setDialog({ account })}
-                />
-              );
-            })}
-          </div>
+          {groups.map((group) => (
+            <section key={group.id} aria-labelledby={`di-${group.id}`}>
+              {groups.length > 1 ? (
+                <h2
+                  id={`di-${group.id}`}
+                  className="pt-2 pb-2 text-lg font-semibold md:pb-3"
+                >
+                  {group.name}
+                </h2>
+              ) : null}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
+                {group.accounts.map((account) => (
+                  <AccountCard
+                    key={account.id}
+                    account={account}
+                    {...(groups.length > 1 ? {} : { owner: group.name })}
+                    onEdit={() => setDialog({ account })}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
         </>
       ) : (
         <EmptyState
@@ -549,7 +568,7 @@ export function Accounts() {
           description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca qui sotto. Tutti i membri vedono tutti i conti."
         />
       )}
-      <AutomationCard />
+      <BankConnections />
       {dialog ? (
         <AccountDialog {...dialog} onClose={() => setDialog(undefined)} />
       ) : null}

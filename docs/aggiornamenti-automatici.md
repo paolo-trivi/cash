@@ -4,7 +4,7 @@ Cash legge i nuovi movimenti delle banche collegate quattro volte al giorno e il
 
 [← Torna al README](../README.md)
 
-Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura.
+Lo stato si vede in **Conti → Banche collegate**, dove **Aggiorna ora** avvia subito una lettura.
 
 Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri non si leggono: userebbero le letture automatiche di chi non è presente.
 
@@ -38,7 +38,7 @@ L'accesso al pannello e la scelta dei conti restano sul sito di Enable Banking: 
 
 Dopo l'autorizzazione Cash recupera da solo tutti i movimenti che la banca conserva. Quanto si va indietro dipende dalla banca: di solito almeno un anno. Molte danno lo storico completo solo nella prima ora, quindi tieni Cash aperto finché non avvisa di aver finito. Se lo chiudi, alla riapertura riprende da dove era arrivato.
 
-- **Chi aveva collegato la banca prima** trova **Recupera storico** in **Conti → Aggiornamenti automatici**. Serve una nuova autorizzazione, e la banca può chiedere una conferma in più.
+- **Chi aveva collegato la banca prima** trova **Recupera storico** in **Conti → Banche collegate**. Serve una nuova autorizzazione, e la banca può chiedere una conferma in più.
 - **Saldi:** non cambiano, perché i movimenti vecchi erano già compresi.
 - **Doppioni:** i movimenti già presenti si riconoscono. Nel periodo di un estratto importato Cash non ne aggiunge altri, perché l'estratto è già completo.
 - **Mutuo:** le vecchie rate non riducono di nuovo il debito, che resta quello di oggi.

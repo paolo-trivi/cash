@@ -230,7 +230,7 @@ async function refuseCopy(
     .bind(target.bankAccountId)
     .run();
   throw new BankError(
-    `I movimenti di questo conto sono già in «${copy.name}». Per non contarli due volte ho tolto l’abbinamento: in Aggiornamenti automatici scegli «${copy.name}».`,
+    `I movimenti di questo conto sono già in «${copy.name}». Per non contarli due volte ho tolto l’abbinamento: in Banche collegate scegli «${copy.name}».`,
   );
 }
 
@@ -974,7 +974,7 @@ async function keysToConnect(env: Env, me: Member) {
   const app = await appOf(env, me.id);
   if (!app)
     throw new BankError(
-      'Prima carica la tua chiave di Enable Banking, in Conti → Aggiornamenti automatici.',
+      'Prima carica la tua chiave di Enable Banking, in Conti → Banche collegate.',
     );
   const own = app === 'own';
   return { own, bank: await enableBanking(await keysFor(env, me.id, own)) };
@@ -1214,6 +1214,30 @@ export async function disconnect(env: Env, id: string): Promise<boolean> {
   return true;
 }
 
+const BANK_ACCOUNT_KINDS: Record<string, string> = {
+  CACC: 'Conto corrente',
+  CARD: 'Carta',
+  SVGS: 'Conto di risparmio',
+  LOAN: 'Finanziamento',
+};
+/**
+ * Come riconoscere un conto della banca. Spesso al posto del nome c'è
+ * l'intestatario, uguale per tutti: allora si dice che cos'è, con le ultime
+ * cifre dell'IBAN.
+ */
+export function bankAccountName(row: {
+  name: string;
+  kind: string;
+  holder: string | null;
+  iban: string | null;
+}): string {
+  const name =
+    row.name === 'Conto' || row.name.trim() === row.holder
+      ? (BANK_ACCOUNT_KINDS[row.kind] ?? 'Conto')
+      : row.name;
+  return row.iban ? `${name} ••${row.iban.slice(-4)}` : name;
+}
+
 /** Senza una persona, come nel controllo di salute, non ci sono chiavi da usare. */
 export async function automationState(
   env: Env,
@@ -1227,6 +1251,7 @@ export async function automationState(
       FROM bank_logins l JOIN members m ON m.id = l.member_id
       ORDER BY l.bank, m.name, l.id`),
     db.prepare(`SELECT b.id, b.login_id AS connectionId, b.name, b.kind,
+        b.holder, b.iban,
         b.account_id AS accountId, b.uid IS NOT NULL AS available, b.balance,
         b.balance_date AS balanceDate, b.spendable, b.pending,
         b.history_from AS historyFrom, b.history_added AS historyAdded,
@@ -1239,7 +1264,13 @@ export async function automationState(
     db.prepare('SELECT max(created_at) AS at FROM paypal_receipts'),
   ])) as unknown as [
     D1Result<Automation['connections'][number]>,
-    D1Result<Omit<BankAccount, 'pending'> & { pending: string }>,
+    D1Result<
+      Omit<BankAccount, 'pending'> & {
+        pending: string;
+        holder: string | null;
+        iban: string | null;
+      }
+    >,
     D1Result<{ value: string }>,
     D1Result<{ at: string | null }>,
   ];
@@ -1248,8 +1279,9 @@ export async function automationState(
     bankAppDraft: me ? await draftOf(db, me.id) : null,
     canStoreKeys: canStoreKeys(env),
     connections: connections.results,
-    bankAccounts: accounts.results.map((row) => ({
+    bankAccounts: accounts.results.map(({ holder, iban, ...row }) => ({
       ...row,
+      name: bankAccountName({ ...row, holder, iban }),
       available: Boolean(row.available),
       historyPending: Boolean(row.historyPending),
       pending: JSON.parse(row.pending) as BankAccount['pending'],
