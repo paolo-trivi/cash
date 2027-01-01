@@ -24,6 +24,7 @@ import {
   CARD_SETTLEMENT,
   completeTransfers,
   debitedOn,
+  mergeMisplaced,
   settleFamily,
   settleHistory,
 } from './family-money';
@@ -671,6 +672,7 @@ export async function syncBanks(
       .bind(error, login.id)
       .run();
   }
+  await mergeMisplaced(db);
   await settleFamily(db);
   await completeTransfers(db, since);
   await matchReceipts(db);

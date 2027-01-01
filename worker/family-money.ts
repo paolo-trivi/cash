@@ -1,4 +1,5 @@
 import { shiftDays } from '../src/domain/dates';
+import { sameShop, TWIN_DAYS } from '../src/domain/receipts';
 import { pairTransfers, party, type Movable } from '../src/domain/transfers';
 
 /**
@@ -259,6 +260,57 @@ async function linkTransfers(db: D1Database): Promise<void> {
           .bind(crypto.randomUUID(), out, into),
       ),
     );
+}
+
+/** Giorni dopo i quali la banca ha di sicuro registrato una spesa. */
+const SETTLED_DAYS = 10;
+
+/**
+ * Una spesa scritta a mano o da uno scontrino sul conto sbagliato: la sua banca
+ * non l'ha mai portata, mentre su un altro conto c'è lo stesso importo, nello
+ * stesso negozio e negli stessi giorni. Resta il movimento vero, con la
+ * descrizione e la categoria scelte da chi l'ha scritta.
+ */
+export async function mergeMisplaced(db: D1Database): Promise<void> {
+  const { results } = await db
+    .prepare(
+      `SELECT m.id, m.description, t.id AS realId,
+          t.description || ' ' || t.notes AS text
+        FROM transactions m
+          JOIN accounts a ON a.id = m.account_id AND a.kind <> 'cash'
+          JOIN transactions t ON t.amount = m.amount
+            AND t.account_id <> m.account_id AND ${open('t')}
+            AND t.date BETWEEN date(m.date, '-${TWIN_DAYS} days')
+              AND date(m.date, '+${TWIN_DAYS} days')
+        WHERE m.amount < 0 AND m.transfer_id IS NULL AND m.excluded = 0
+          AND m.bank_ref IS NULL AND m.import_key IS NULL
+          AND EXISTS (SELECT 1 FROM bank_login_accounts b
+            WHERE b.account_id = m.account_id
+              AND b.synced_to >= date(m.date, '+${SETTLED_DAYS} days'))
+        ORDER BY m.date, m.id, abs(julianday(t.date) - julianday(m.date))`,
+    )
+    .all<{ id: string; description: string; realId: string; text: string }>();
+  const used = new Set<string>();
+  for (const { id, description, realId, text } of results) {
+    if (used.has(id) || used.has(realId) || !sameShop(description, text))
+      continue;
+    used.add(id).add(realId);
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE transactions SET description = m.description,
+              category_id = ifnull(m.category_id, transactions.category_id),
+              paid_by = ifnull(m.paid_by, transactions.paid_by),
+              recurring_id = ifnull(transactions.recurring_id, m.recurring_id),
+              notes = substr(iif(m.notes = '', '', m.notes || '. ')
+                || transactions.notes, 1, 1000),
+              updated_at = datetime('now')
+            FROM transactions m WHERE m.id = ?1 AND transactions.id = ?2`,
+        )
+        .bind(id, realId),
+      db.prepare('DELETE FROM transactions WHERE id = ?').bind(id),
+    ]);
+  }
 }
 
 /** Dopo ogni arrivo di movimenti, da una banca o da un file. */

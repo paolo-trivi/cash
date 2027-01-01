@@ -26,6 +26,8 @@ async function start(entry: string, port: number, ...extra: string[]) {
       'node_modules/wrangler/bin/wrangler.js',
       'dev',
       entry,
+      // Senza account: Workers AI non si può imitare sul computer.
+      '--local',
       '--infer-origin-from-routes=false',
       `--port=${port}`,
       '--inspector-port=0',

@@ -5,7 +5,7 @@
   "description": "Gestione delle spese familiari e personali su Cloudflare",
   "type": "module",
   "scripts": {
-    "dev": "npm run build && npm run db:migrate:local && wrangler dev worker/dev.ts --infer-origin-from-routes=false",
+    "dev": "npm run build && npm run db:migrate:local && wrangler dev worker/dev.ts --local --infer-origin-from-routes=false",
     "dev:ui": "vite build --watch",
     "build": "vite build",
     "db:migrate:local": "wrangler d1 migrations apply cash --local",

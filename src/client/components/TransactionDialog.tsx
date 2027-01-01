@@ -1,16 +1,24 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { cn } from 'cn';
 import { ArrowLeftRight, Trash2, Unlink } from 'lucide-react';
-import { localDate } from '@domain/dates';
-import type { Transaction, TransactionInput } from '@domain/model';
-import { parseEuro, plainEuro } from '@domain/money';
+import { isIsoDate, localDate, shiftDays } from '@domain/dates';
+import type { Account, Transaction, TransactionInput } from '@domain/model';
+import { eur, parseEuro, plainEuro } from '@domain/money';
+import {
+  findTwin,
+  TWIN_DAYS,
+  usualCategory,
+  type Receipt,
+} from '@domain/receipts';
 import { matchRule } from '@domain/rules';
 import { Amount } from '@/components/Amount';
+import { ReceiptScan } from '@/components/ReceiptScan';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import { dateShort } from '@/lib/format';
 import { CategoryIcon, CategoryTag } from '@/lib/icons';
 import { useStore } from '@/lib/store';
 import {
@@ -122,6 +130,56 @@ export const requireCents = (text: string): number => {
   return cents;
 };
 
+/** Cosa resta da controllare dopo aver letto uno scontrino. */
+function ReceiptNotes({
+  receipt,
+  account,
+  linked,
+}: {
+  receipt: Receipt;
+  account: Account | undefined;
+  /** Il conto scelto riceve da solo i movimenti della banca. */
+  linked: boolean;
+}) {
+  const unread = [
+    receipt.amount === null && 'l’importo',
+    receipt.merchant === null && 'il negozio',
+    receipt.date === null && 'la data: ho lasciato oggi',
+  ].filter(Boolean);
+  return (
+    <div
+      role="status"
+      className="grid gap-1 rounded-lg bg-muted p-3 text-sm [&_p+p]:text-muted-foreground"
+    >
+      <p className="font-medium">
+        {unread.length
+          ? `Non ho letto bene ${unread.join(', ')}.`
+          : 'Scontrino letto. Controlla e salva.'}
+      </p>
+      {receipt.vouchers ? (
+        <p>Ho tolto {eur(receipt.vouchers)} pagati con buoni pasto.</p>
+      ) : null}
+      {receipt.payment === 'cash' && account?.kind !== 'cash' ? (
+        <p>
+          È pagato in contanti: scegli un conto di tipo Contanti. Se non c’è,
+          crealo in Conti.
+        </p>
+      ) : receipt.payment !== 'cash' && linked ? (
+        <p>
+          Quando la spesa arriva dalla banca, Cash la unisce a questa: non conta
+          due volte.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const nearby = (date: string) =>
+  api<Transaction[]>(
+    'GET',
+    `/transactions?from=${shiftDays(date, -TWIN_DAYS)}&to=${shiftDays(date, TWIN_DAYS)}`,
+  );
+
 export function TransactionDialog({
   transaction,
   onClose,
@@ -130,7 +188,7 @@ export function TransactionDialog({
   transaction?: Transaction;
   onClose: () => void;
 }) {
-  const { me, rules, accounts, act } = useStore();
+  const { me, rules, accounts, act, canScan, automation, loaded } = useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accountOptions = useAccountOptions(transaction?.accountId);
   const spendable = accounts.filter(
@@ -169,9 +227,65 @@ export function TransactionDialog({
   const [counterpart, setCounterpart] = useState('');
   const [deleting, setDeleting] = useState(false);
   const notesId = useId();
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [near, setNear] = useState<{ date: string; rows: Transaction[] }>();
+  const [answer, setAnswer] = useState<{ id: string; same: boolean }>();
 
   // Finché non si sceglie una categoria vale quella delle regole.
-  const categoryId = chosenCategory ?? matchRule(description, rules) ?? '';
+  const categoryId =
+    chosenCategory ??
+    matchRule(description, rules) ??
+    (receipt ? usualCategory(description, loaded) : null) ??
+    '';
+
+  // Uno scontrino può arrivare dopo il movimento della banca.
+  const scanned = receipt !== undefined;
+  useEffect(() => {
+    if (!scanned || !isIsoDate(date)) return;
+    let current = true;
+    nearby(date).then(
+      (rows) => current && setNear({ date, rows }),
+      // Si riprova al salvataggio.
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [scanned, date]);
+  const twinAmong = (rows: Transaction[]) =>
+    receipt && direction === 'expense'
+      ? findTwin(
+          { amount: parseEuro(amount) ?? 0, date, merchant: description },
+          rows,
+        )
+      : undefined;
+  const twin = near?.date === date ? twinAmong(near.rows) : undefined;
+  const same = twin
+    ? answer?.id === twin.item.id
+      ? answer.same
+      : twin.sure || undefined
+    : false;
+
+  const fill = (read: Receipt) => {
+    setReceipt(read);
+    setDirection('expense');
+    setAmount(read.amount === null ? '' : plainEuro(read.amount));
+    setDescription(read.merchant ?? '');
+    setDate(read.date ?? localDate());
+    // Dai contanti si paga in contanti, da tutti gli altri conti no.
+    const fits = spendable.filter(
+      (item) => (item.kind === 'cash') === (read.payment === 'cash'),
+    );
+    if (read.payment && !fits.some((item) => item.id === accountId))
+      setAccountId(
+        (current) =>
+          (
+            fits.find((item) => item.ownerId === me.id) ??
+            fits.find((item) => item.ownerId === null) ??
+            fits[0]
+          )?.id ?? current,
+      );
+  };
   const linked = transaction?.transferId ?? null;
   // Importo e conto li decide la banca: cambiarli sposterebbe il saldo.
   const synced = transaction?.synced ?? false;
@@ -180,6 +294,32 @@ export function TransactionDialog({
 
   const save = async () => {
     const cents = requireCents(amount);
+    let found = twin;
+    if (receipt && near?.date !== date) {
+      const rows = await nearby(date);
+      setNear({ date, rows });
+      found = twinAmong(rows);
+      if (found)
+        throw new Error('C’è già un movimento uguale: guarda se è questo.');
+    }
+    if (found && same === undefined)
+      throw new Error('Dimmi se è la stessa spesa o un’altra.');
+    if (found && same) {
+      const { item } = found;
+      await api('PUT', `/transactions/${item.id}`, {
+        date: item.date,
+        // Il nome della banca è spesso illeggibile; quello di un familiare no.
+        description: item.imported ? description : item.description,
+        amount: item.amount,
+        accountId: item.accountId,
+        categoryId: categoryId || item.categoryId,
+        paidBy: item.paidBy ?? (paidBy || null),
+        notes: [notes, item.notes].filter(Boolean).join('. ').slice(0, 1000),
+        excluded: item.excluded,
+      } satisfies TransactionInput);
+      await act(async () => {}, 'Movimento completato');
+      return;
+    }
     const input: TransactionInput = {
       date,
       description,
@@ -236,6 +376,7 @@ export function TransactionDialog({
       title={transaction ? 'Modifica movimento' : 'Nuovo movimento'}
       onSubmit={save}
       onClose={onClose}
+      submitLabel={same ? 'Completa' : 'Salva'}
       disabled={!accountId}
       footer={
         transaction && !synced ? (
@@ -254,6 +395,53 @@ export function TransactionDialog({
       {accountOptions.length ? null : (
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
+      {!transaction && canScan && accountOptions.length ? (
+        <ReceiptScan onRead={fill} />
+      ) : null}
+      {receipt && (!twin || receipt.date === null) ? (
+        <ReceiptNotes
+          receipt={receipt}
+          account={accounts.find((item) => item.id === accountId)}
+          linked={automation.bankAccounts.some(
+            (item) => item.accountId === accountId,
+          )}
+        />
+      ) : null}
+      {twin ? (
+        <div className="grid gap-3 rounded-lg border p-3">
+          <div role="status" className="grid gap-1">
+            <p className="text-sm font-medium">In Cash c’è già questa spesa?</p>
+            <p className="flex min-w-0 justify-between gap-3">
+              <span className="min-w-0 truncate">{twin.item.description}</span>
+              <span className="shrink-0 font-semibold tabular-nums">
+                <Amount cents={twin.item.amount} />
+              </span>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {dateShort(twin.item.date, localDate())} ·{' '}
+              {accounts.find((item) => item.id === twin.item.accountId)?.name}
+            </p>
+          </div>
+          <Segmented
+            label="È la stessa spesa?"
+            hideLabel
+            options={[
+              { value: 'same', label: 'Sì, è questa' },
+              { value: 'other', label: 'No, è un’altra' },
+            ]}
+            value={same === undefined ? '' : same ? 'same' : 'other'}
+            onChange={(value) =>
+              setAnswer({ id: twin.item.id, same: value === 'same' })
+            }
+          />
+          {same ? (
+            <p className="text-xs text-muted-foreground">
+              Cash aggiunge nome e categoria a quel movimento, senza crearne un
+              altro.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className="grid grid-cols-2 gap-4">
         {synced ? (
           <div className="col-span-2 rounded-lg bg-muted p-3">
@@ -300,14 +488,16 @@ export function TransactionDialog({
             />
           )}
         </div>
-        <TextField
-          label="Data"
-          type="date"
-          value={date}
-          onChange={setDate}
-          required
-        />
-        {synced ? null : (
+        {same ? null : (
+          <TextField
+            label="Data"
+            type="date"
+            value={date}
+            onChange={setDate}
+            required
+          />
+        )}
+        {synced || same ? null : (
           <ChoiceField
             label="Conto"
             options={accountOptions}

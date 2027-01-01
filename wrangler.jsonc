@@ -26,6 +26,8 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Legge le foto degli scontrini. Le foto non si conservano.
+  "ai": { "binding": "AI" },
   // Ogni mattina: movimenti delle banche e quotazioni.
   "triggers": { "crons": ["15 5 * * *"] },
   // Senza la parte dopo «?»: al ritorno dalla banca contiene un codice.
