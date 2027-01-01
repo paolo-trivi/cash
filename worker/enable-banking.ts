@@ -88,9 +88,12 @@ const pem = (value: string) => {
   return text;
 };
 
+/** Il codice di una lettura rifiutata perché ce ne sono già state troppe. */
+export const RATE_LIMIT = 'RATE_LIMIT';
+
 const friendly = (status: number, code: string) => {
   if (status === 429)
-    return 'La banca ha raggiunto il limite di letture per oggi. Cash riprova domani.';
+    return 'La banca ha raggiunto il limite di letture. I movimenti arrivano con una delle prossime.';
   if (/SESSION|CONSENT/.test(code))
     return 'L’autorizzazione della banca è scaduta o revocata: rinnovala.';
   if (status === 401 || status === 403)
@@ -147,7 +150,12 @@ export async function enableBanking(
     const data: unknown = await response.json().catch(() => undefined);
     if (response.ok) return data as T;
     const raw = (data as { error?: unknown } | undefined)?.error;
-    const code = typeof raw === 'string' ? raw.slice(0, 60) : '';
+    const code =
+      response.status === 429
+        ? RATE_LIMIT
+        : typeof raw === 'string'
+          ? raw.slice(0, 60)
+          : '';
     // Solo stato e codice: il corpo può contenere dati del conto.
     console.error('Enable Banking', method, response.status, code);
     throw new BankError(friendly(response.status, code), code);

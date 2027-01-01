@@ -1,0 +1,332 @@
+import { readFileSync } from 'node:fs';
+import { importJWK, jwtVerify } from 'jose';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import type { PushPrefs, PushState, Recurring } from '../src/domain/model';
+import { notices, type NoticeData } from '../src/domain/notices';
+import { readState } from '../worker/api';
+import { createApp } from '../worker/app';
+import type { Env } from '../worker/env';
+import { NOTIFY_CRON, notifyAll } from '../worker/notifications';
+import { encrypt, fromBase64Url, toBase64Url } from '../worker/web-push';
+import { ORIGIN, testEnv } from './helpers';
+
+const ALL: PushPrefs = {
+  due: true,
+  increase: true,
+  budget: true,
+  bank: true,
+  amounts: false,
+};
+const TODAY = '2027-01-05';
+const expense = (value: Partial<Recurring>): Recurring => ({
+  id: 'r',
+  description: 'Palestra',
+  amount: -3000,
+  accountId: 'comune',
+  categoryId: null,
+  paidBy: null,
+  frequency: 'monthly',
+  nextDate: '2027-02-20',
+  active: true,
+  notes: '',
+  matchText: null,
+  variable: false,
+  lastDate: null,
+  paidDate: null,
+  previousAmount: null,
+  changedDate: null,
+  ...value,
+});
+const data = (value: Partial<NoticeData>): NoticeData => ({
+  recurring: [],
+  accounts: [
+    { id: 'comune', ownerId: null },
+    { id: 'suo', ownerId: 'bruno' },
+  ],
+  connections: [],
+  budgets: [],
+  ...value,
+});
+const forAnna = (
+  value: Partial<NoticeData>,
+  prefs: Partial<PushPrefs> = {},
+  sent: string[] = [],
+) => notices(data(value), 'anna', { ...ALL, ...prefs }, new Set(sent), TODAY);
+
+it('ricorda le scadenze vicine, non quelle dei conti di altri', () => {
+  const recurring = [
+    expense({ id: '1', description: 'Mutuo', nextDate: '2027-01-08' }),
+    expense({ id: '2', description: 'Fibra', nextDate: '2027-01-06' }),
+    expense({ id: '3', nextDate: '2027-01-09' }),
+    expense({ id: '4', nextDate: '2027-01-04' }),
+    expense({ id: '5', nextDate: TODAY, accountId: 'suo' }),
+    expense({ id: '6', nextDate: TODAY, active: false }),
+    expense({ id: '7', nextDate: TODAY, amount: 3000 }),
+  ];
+  const [notice, ...rest] = forAnna({ recurring });
+  expect(rest).toEqual([]);
+  expect(notice).toEqual({
+    kind: 'due',
+    title: '2 scadenze in arrivo',
+    body: 'Fibra: domani\nMutuo: venerdì 8',
+    path: '/scadenze',
+    keys: ['due:2:2027-01-06', 'due:1:2027-01-08'],
+  });
+  expect(forAnna({ recurring }, { amounts: true })[0]!.body).toContain(
+    'Fibra: domani, 30,00\u00a0€',
+  );
+  expect(forAnna({ recurring }, {}, notice!.keys)).toEqual([]);
+  expect(forAnna({ recurring }, { due: false })).toEqual([]);
+});
+
+it('accorcia gli elenchi lunghi ma li considera detti per intero', () => {
+  const recurring = Array.from({ length: 6 }, (_, index) =>
+    expense({ id: String(index), nextDate: TODAY }),
+  );
+  const [notice] = forAnna({ recurring });
+  expect(notice!.body.split('\n')).toHaveLength(4);
+  expect(notice!.body).toMatch(/e altre 3$/);
+  expect(notice!.keys).toHaveLength(6);
+});
+
+it('avvisa dei rincari veri e recenti', () => {
+  const recurring = [
+    expense({
+      amount: -1399,
+      previousAmount: -1299,
+      changedDate: '2027-01-02',
+    }),
+    // Due centesimi di cambio, un ribasso, un rincaro vecchio.
+    expense({ id: 'a', previousAmount: -2998, changedDate: '2027-01-02' }),
+    expense({ id: 'b', previousAmount: -4000, changedDate: '2027-01-02' }),
+    expense({ id: 'c', previousAmount: -2000, changedDate: '2026-12-01' }),
+  ];
+  const [notice] = forAnna({ recurring }, { amounts: true });
+  expect(notice!.keys).toEqual(['increase:r:-1299:-1399']);
+  expect(notice!.body).toBe('Palestra: da 12,99\u00a0€ a 13,99\u00a0€');
+  expect(forAnna({ recurring })[0]!.body).toBe('Palestra');
+});
+
+it('segue i budget dall’80% e non torna indietro dopo averli superati', () => {
+  const budget = (spent: number) => ({
+    budgets: [{ categoryId: 'c', name: 'Ristoranti', budget: 10_000, spent }],
+  });
+  expect(forAnna(budget(7_999))).toEqual([]);
+  const [near] = forAnna(budget(8_500));
+  expect(near!.body).toBe('Ristoranti: 85% speso');
+  const [over] = forAnna(budget(12_000), { amounts: true }, near!.keys);
+  expect(over!.body).toBe('Ristoranti: superato di 20,00\u00a0€');
+  expect(forAnna(budget(9_000), {}, over!.keys)).toEqual([]);
+});
+
+it('avvisa della banca solo chi la può rinnovare, sempre più da vicino', () => {
+  const bank = (validUntil: string, memberId = 'anna') => ({
+    connections: [
+      {
+        id: 'l',
+        bank: 'Banca',
+        memberId,
+        validUntil: `${validUntil}T10:00:00.000Z`,
+        lastSyncAt: null,
+        lastError: null,
+      },
+    ],
+  });
+  expect(forAnna(bank('2027-01-20'))).toEqual([]);
+  expect(forAnna(bank('2027-01-19', 'bruno'))).toEqual([]);
+  const [first] = forAnna(bank('2027-01-19'));
+  expect(first!.body).toBe('Banca: l’autorizzazione scade tra 14 giorni');
+  expect(forAnna(bank('2027-01-19'), {}, first!.keys)).toEqual([]);
+  expect(forAnna(bank('2027-01-06'))[0]!.body).toMatch(/scade domani$/);
+  const [last] = forAnna(bank('2027-01-01'));
+  expect(last!.body).toMatch(/è scaduta$/);
+  expect(last!.keys).toHaveLength(3);
+});
+
+it('cifra come nell’esempio della RFC 8291', async () => {
+  const publicKey =
+    'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
+  const point = fromBase64Url(publicKey);
+  const curve = { name: 'ECDH', namedCurve: 'P-256' };
+  const pair = {
+    publicKey: await crypto.subtle.importKey('raw', point, curve, true, []),
+    privateKey: await crypto.subtle.importKey(
+      'jwk',
+      {
+        kty: 'EC',
+        crv: 'P-256',
+        x: toBase64Url(point.slice(1, 33)),
+        y: toBase64Url(point.slice(33)),
+        d: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw',
+      },
+      curve,
+      true,
+      ['deriveBits'],
+    ),
+  } as CryptoKeyPair;
+  const body = await encrypt(
+    'When I grow up, I want to be a watermelon',
+    {
+      p256dh:
+        'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+      auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+    },
+    fromBase64Url('DGv6ra1nlYgDCS1FRnbzlw'),
+    pair,
+  );
+  expect(toBase64Url(body)).toBe(
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN',
+  );
+});
+
+it('l’orario delle notifiche è quello pubblicato', () => {
+  expect(readFileSync('wrangler.jsonc', 'utf8')).toContain(`"${NOTIFY_CRON}"`);
+});
+
+let env: Env;
+let dispose: () => Promise<void>;
+beforeAll(async () => {
+  ({ env, dispose } = await testEnv());
+});
+afterAll(() => dispose());
+afterEach(() => vi.unstubAllGlobals());
+
+const PHONE = 'https://web.push.apple.com/telefono';
+const keys = {
+  p256dh:
+    'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+  auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+};
+const call = (who: string, method: string, path: string, body: object) =>
+  createApp(async () => `${who}@example.com`).request(
+    `${ORIGIN}/api${path}`,
+    {
+      method,
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    env,
+  );
+const activate = (who: string, endpoint = PHONE) =>
+  call(who, 'PUT', '/push/device', { endpoint, ...keys, prefs: ALL });
+const stateOf = async (who: string, endpoint: string | null = PHONE) =>
+  (
+    await call(who, 'POST', '/push/state', { endpoint })
+  ).json() as Promise<PushState>;
+const answer = (status: number) => {
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () => new Response(status < 300 ? null : 'motivo', { status }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+};
+const devices = () =>
+  env.DB.prepare('SELECT count(*) AS n FROM push_devices').first<number>('n');
+
+it('attiva, prova, cambia persona e disattiva un dispositivo', async () => {
+  const { publicKey, prefs } = await stateOf('anna', null);
+  expect(prefs).toBeNull();
+  expect(fromBase64Url(publicKey)).toHaveLength(65);
+  expect((await stateOf('bruno', null)).publicKey).toBe(publicKey);
+
+  for (const endpoint of [
+    'https://example.com/x',
+    'http://web.push.apple.com/x',
+    'https://push.apple.com.example.com/x',
+  ])
+    expect((await activate('anna', endpoint)).status).toBe(400);
+  expect((await activate('anna')).status).toBe(204);
+  expect((await stateOf('anna')).prefs).toEqual(ALL);
+
+  const fetch = answer(201);
+  expect(
+    (await call('anna', 'POST', '/push/test', { endpoint: PHONE })).status,
+  ).toBe(204);
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(url).toBe(PHONE);
+  const [, token, key] = /^vapid t=(.+), k=(.+)$/.exec(
+    new Headers(init.headers).get('Authorization')!,
+  )!;
+  expect(key).toBe(publicKey);
+  const point = fromBase64Url(publicKey);
+  const { payload } = await jwtVerify(
+    token!,
+    await importJWK(
+      {
+        kty: 'EC',
+        crv: 'P-256',
+        x: toBase64Url(point.slice(1, 33)),
+        y: toBase64Url(point.slice(33)),
+      },
+      'ES256',
+    ),
+    { audience: 'https://web.push.apple.com' },
+  );
+  expect(payload.sub).toBe(ORIGIN);
+
+  // Un'altra persona non vede né usa il dispositivo, finché non lo attiva lei.
+  expect((await stateOf('bruno')).prefs).toBeNull();
+  expect(
+    (await call('bruno', 'POST', '/push/test', { endpoint: PHONE })).status,
+  ).toBe(409);
+  await call('bruno', 'POST', '/push/remove', { endpoint: PHONE });
+  expect(await devices()).toBe(1);
+  await activate('bruno');
+  expect(await devices()).toBe(1);
+  expect((await stateOf('anna')).prefs).toBeNull();
+
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+  answer(500);
+  expect(
+    (await call('bruno', 'POST', '/push/test', { endpoint: PHONE })).status,
+  ).toBe(502);
+  await call('bruno', 'POST', '/push/remove', { endpoint: PHONE });
+  expect(await devices()).toBe(0);
+});
+
+it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
+  await activate('anna');
+  const db = env.DB;
+  await db.batch([
+    db.prepare(
+      "INSERT INTO accounts (id, name, kind) VALUES ('a', 'Conto', 'bank')",
+    ),
+    db.prepare("INSERT INTO categories (id, name) VALUES ('x', 'Prova')"),
+    db.prepare(
+      "INSERT INTO budgets (category_id, month, amount) VALUES ('x', '2027-01', 1000)",
+    ),
+    db.prepare(`INSERT INTO recurring (id, description, amount, account_id,
+        frequency, next_date, anchor_day)
+      VALUES ('r', 'Affitto', -50000, 'a', 'monthly', '2027-01-06', 6)`),
+    db.prepare(`INSERT INTO transactions
+        (id, date, description, amount, account_id, category_id, created_by)
+      SELECT 't', '2027-01-03', 'Cena', -1500, 'a', 'x', id FROM members LIMIT 1`),
+  ]);
+  const morning = async () => notifyAll(db, await readState(env), TODAY);
+
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  answer(500);
+  await morning();
+  // Nei log non finisce l'indirizzo del dispositivo.
+  expect(JSON.stringify(errors.mock.calls)).not.toContain('telefono');
+  errors.mockRestore();
+
+  let fetch = answer(201);
+  await morning();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fetch = answer(201);
+  await morning();
+  expect(fetch).not.toHaveBeenCalled();
+
+  await db.prepare('DELETE FROM push_sent').run();
+  await db.prepare('UPDATE members SET blocked = 1').run();
+  await morning();
+  expect(fetch).not.toHaveBeenCalled();
+  await db.prepare('UPDATE members SET blocked = 0').run();
+
+  // Cash tolto dal telefono: il dispositivo si dimentica al primo rifiuto.
+  fetch = answer(410);
+  await morning();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await devices()).toBe(0);
+});

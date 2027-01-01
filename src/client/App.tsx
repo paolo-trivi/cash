@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowLeftRight,
+  Bell,
   CalendarClock,
   ChartColumn,
   ChevronLeft,
@@ -45,6 +46,7 @@ import { Categories } from '@/views/Categories';
 import { Dashboard } from '@/views/Dashboard';
 import { Family } from '@/views/Family';
 import { More } from '@/views/More';
+import { Notifications } from '@/views/Notifications';
 import { RecurringView } from '@/views/Recurring';
 import { Transactions } from '@/views/Transactions';
 import { WealthView } from '@/views/Wealth';
@@ -59,8 +61,12 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/patrimonio': ['Patrimonio', TrendingUp, WealthView],
   '/categorie': ['Categorie', Tags, Categories],
   '/famiglia': ['Famiglia', Users, Family],
+  '/notifiche': ['Notifiche', Bell, Notifications],
   '/altro': ['Altro', Ellipsis, More],
 };
+
+/** In fondo alla barra laterale. */
+const FOOTER = ['/notifiche', '/famiglia'];
 
 function Navigation({ path }: { path: string }) {
   const { setOpenMobile } = useSidebar();
@@ -99,7 +105,7 @@ function Navigation({ path }: { path: string }) {
         <SidebarGroup>
           <SidebarMenu>
             {Object.keys(VIEWS)
-              .filter((to) => to !== '/famiglia' && to !== '/altro')
+              .filter((to) => !FOOTER.includes(to) && to !== '/altro')
               .map(item)}
           </SidebarMenu>
         </SidebarGroup>
@@ -108,7 +114,7 @@ function Navigation({ path }: { path: string }) {
         <p className="truncate px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
           Ciao {me.name}
         </p>
-        <SidebarMenu>{item('/famiglia')}</SidebarMenu>
+        <SidebarMenu>{FOOTER.map(item)}</SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

@@ -21,15 +21,18 @@ L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`,
 
 ## Dove stanno i dati
 
-| Dato                               | Dove si trova                                                 |
-| ---------------------------------- | ------------------------------------------------------------- |
-| Conti, movimenti, budget, scadenze | Database D1, nel tuo account Cloudflare                       |
-| Estratti conto                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
-| Foto degli scontrini               | Le legge Workers AI di Cloudflare; Cash non le conserva       |
-| Chiavi e indirizzi riservati       | Segreti del Worker                                            |
-| Chiavi di Enable Banking           | Database D1, cifrate con il segreto `EB_KEYS_SECRET`          |
-| Credenziali della banca            | Si scrivono solo sul sito della banca, Cash non le vede       |
-| Movimenti delle banche collegate   | Passano da Enable Banking, con autorizzazione in sola lettura |
+| Dato                                               | Dove si trova                                                 |
+| -------------------------------------------------- | ------------------------------------------------------------- |
+| Conti, movimenti, budget, scadenze                 | Database D1, nel tuo account Cloudflare                       |
+| Estratti conto                                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
+| Foto degli scontrini                               | Le legge Workers AI di Cloudflare; Cash non le conserva       |
+| Chiavi e indirizzi riservati                       | Segreti del Worker                                            |
+| Chiavi di Enable Banking                           | Database D1, cifrate con il segreto `EB_KEYS_SECRET`          |
+| Credenziali della banca                            | Si scrivono solo sul sito della banca, Cash non le vede       |
+| Movimenti delle banche collegate                   | Passano da Enable Banking, con autorizzazione in sola lettura |
+| Indirizzi dei dispositivi e chiavi delle notifiche | Database D1, non cifrati                                      |
+
+Le [notifiche](notifiche.md) passano dal servizio del browser, che non può leggerle. Con una copia del database si potrebbero però inviare avvisi falsi ai dispositivi attivi.
 
 Nella procedura guidata, il testo copiato dal pannello di Enable Banking contiene un codice che per circa un'ora dà accesso a quel profilo. Cash lo invia soltanto a Enable Banking, una volta, e non lo salva né lo scrive nei log.
 

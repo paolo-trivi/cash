@@ -27,6 +27,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { api } from '@/lib/api';
+import { disablePush } from '@/lib/push';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
@@ -255,7 +256,11 @@ export function Family() {
           {
             label: 'Esci',
             icon: LogOut,
-            onClick: () => location.assign('/cdn-cgi/access/logout'),
+            // Chi esce non vuole più gli avvisi su questo dispositivo.
+            onClick: () =>
+              void disablePush()
+                .catch(() => undefined)
+                .then(() => location.assign('/cdn-cgi/access/logout')),
           },
         ]}
       />

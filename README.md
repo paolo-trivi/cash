@@ -44,7 +44,8 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
 - **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.
 - **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
-- **Aggiornamenti automatici:** una procedura guidata collega la banca; poi ogni mattina arrivano i movimenti e il valore dei BTP; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
+- **Aggiornamenti automatici:** una procedura guidata collega la banca; poi i movimenti arrivano quattro volte al giorno e il valore dei BTP ogni mattina; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
+- **Notifiche:** scadenze vicine, rincari, budget quasi finiti e banche da rinnovare, sul telefono e solo quando serve.
 
 ### Sul telefono
 
@@ -97,6 +98,7 @@ L'app si apre su `http://localhost:8787` con un database locale vuoto.
 | [Installazione](docs/installazione.md)                       | Pubblicazione, persone ammesse, telefono, aggiornamenti e copie |
 | [Importare ed esportare](docs/importare-ed-esportare.md)     | File accettati, doppioni, formato CSV                           |
 | [Aggiornamenti automatici](docs/aggiornamenti-automatici.md) | Banche, ricevute PayPal, BTP, mutuo e carta di credito          |
+| [Notifiche](docs/notifiche.md)                               | Come attivarle, cosa arriva e quando                            |
 | [Sicurezza](docs/sicurezza.md)                               | Chi può entrare, dove stanno i dati, cosa resta fuori dal repo  |
 | [Informativa](docs/informativa.md)                           | Dati e condizioni per chi collega una banca                     |
 | [Pubblicazione](docs/pubblicazione.md)                       | Controlli, messa online automatica e ritorno indietro           |

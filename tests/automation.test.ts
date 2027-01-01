@@ -26,7 +26,7 @@ import { parsePaypalReceipt } from '../src/domain/paypal';
 import { reconcile } from '../src/domain/reconcile';
 import { pairTransfers, type Movable } from '../src/domain/transfers';
 import { createApp } from '../worker/app';
-import { romeDate, runDaily } from '../worker/automation';
+import { romeDate, runDaily, syncBanks } from '../worker/automation';
 import type { Env } from '../worker/env';
 import { receive } from '../worker/inbox';
 import { shiftDays } from '../src/domain/dates';
@@ -332,6 +332,9 @@ describe('sincronizzazione', () => {
   let rowsByUid: Record<string, unknown[]>;
   let application: Record<string, unknown>;
   let extraBalances: unknown[];
+  let bankBalance = 123_45;
+  /** La fine del percorso di cui la banca ha raggiunto il limite. */
+  let rateLimited = '';
   /** Le pagine dello storico completo; senza, la banca non ne ha. */
   let history: Record<string, unknown[][]>;
   let historyFailure: ((page: number) => Response | undefined) | undefined;
@@ -502,6 +505,11 @@ describe('sincronizzazione', () => {
           { status: 422 },
         );
       if (failure) return failure.clone();
+      if (rateLimited && url.pathname.endsWith(rateLimited))
+        return Response.json(
+          { error: 'ASPSP_RATE_LIMIT_EXCEEDED' },
+          { status: 429 },
+        );
       if (url.pathname === '/aspsps')
         return Response.json({
           aspsps: [
@@ -526,7 +534,10 @@ describe('sincronizzazione', () => {
           balances: [
             {
               balance_type: 'CLBD',
-              balance_amount: { currency: 'EUR', amount: '123.45' },
+              balance_amount: {
+                currency: 'EUR',
+                amount: (bankBalance / 100).toFixed(2),
+              },
               reference_date: today,
             },
             ...extraBalances,
@@ -570,6 +581,8 @@ describe('sincronizzazione', () => {
     consent = BANK_ACCOUNTS;
     rowsByUid = {};
     extraBalances = [];
+    bankBalance = 123_45;
+    rateLimited = '';
     history = {};
     historyFailure = undefined;
     registered = [];
@@ -1182,6 +1195,7 @@ describe('sincronizzazione', () => {
       };
       calls.length = 0;
       expect((await connect(second)).location).toBe('/conti?banca=collegata');
+      await runDaily(env);
 
       const { connections, bankAccounts } = await state();
       expect(connections).toHaveLength(2);
@@ -1210,13 +1224,13 @@ describe('sincronizzazione', () => {
       expect(kids('conto-uid')).toEqual(['app-demo']);
       expect(kids('bruno-uid')).toEqual([OWN_APP]);
 
-      // Bruno è presente solo per la sua banca: quella di Anna non lo sa.
+      // Bruno è presente solo per la sua banca: quella di Anna non si legge.
       calls.length = 0;
       expect((await sync()).body.errors).toEqual([]);
       const seen = (uid: string) =>
         calls.filter((item) => item.path.includes(uid)).map((item) => item.psu);
       expect(seen('bruno-uid')).toEqual([PRESENT, PRESENT]);
-      expect(seen('conto-uid')).toEqual([{}, {}]);
+      expect(seen('conto-uid')).toEqual([]);
 
       // Solo il titolare rinnova; il rinnovo non crea un secondo accesso.
       const renew = (id: string) =>
@@ -1241,8 +1255,22 @@ describe('sincronizzazione', () => {
       expect(
         (await call('POST', '/bank/connect', { accountId: second })).status,
       ).toBe(403);
+      // «Aggiorna ora» legge solo le banche di chi preme: le letture degli altri
+      // conterebbero nel loro limite. Il lavoro automatico le legge tutte.
+      const readers = () =>
+        new Set(
+          calls
+            .splice(0)
+            .filter((item) => item.path.startsWith('/accounts/'))
+            .map((item) => item.kid),
+        );
+      readers();
+      expect((await sync()).body.errors).toEqual([]);
+      expect(readers().size).toBe(1);
+      await syncBanks(env);
+      expect(readers().size).toBe(2);
       failure = Response.json({}, { status: 429 });
-      const { errors } = (await sync()).body;
+      const { errors } = await syncBanks(env);
       expect(errors).toHaveLength(2);
       expect(new Set(errors.map((item) => item.split(':')[0])).size).toBe(2);
     });
@@ -1600,6 +1628,60 @@ describe('sincronizzazione', () => {
     expect(await all()).toHaveLength(1);
   });
 
+  it('senza il titolare fa una sola richiesta per conto, e segue il saldo', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    rowsByUid = { 'conto-uid': [tx('a', ago(5), -5_00, 'UNO')] };
+    await connect(id);
+    const reads = async (read: () => Promise<unknown>) => {
+      calls.length = 0;
+      await read();
+      return calls
+        .filter((item) => item.path.startsWith('/accounts/'))
+        .map((item) => item.path.split('/')[3]!.split('?')[0]);
+    };
+    const row = async () =>
+      (await state()).bankAccounts.find((item) => item.accountId === id)!;
+
+    // Mattina: i movimenti della notte, con il saldo che ne segue.
+    rowsByUid['conto-uid']!.push(tx('b', today, -3_45, 'DUE'));
+    bankBalance = 120_00;
+    expect(await reads(() => runDaily(env))).toEqual(['transactions']);
+    expect(await row()).toMatchObject({ balance: 120_00 });
+    expect(await balances()).toEqual({ Conto: 120_00 });
+
+    // Poi basta il saldo, finché non cambia.
+    expect(await reads(() => syncBanks(env))).toEqual(['balances']);
+    expect(await reads(() => syncBanks(env))).toEqual(['balances']);
+    bankBalance = 110_00;
+    rowsByUid['conto-uid']!.push(tx('c', today, -10_00, 'TRE'));
+    expect(await reads(() => syncBanks(env))).toEqual([
+      'balances',
+      'transactions',
+    ]);
+    expect(await row()).toMatchObject({ balance: 110_00 });
+    expect(await balances()).toEqual({ Conto: 110_00 });
+
+    // Un limite raggiunto non è un errore, se l'ultima lettura è recente, e un
+    // saldo nuovo senza i suoi movimenti non si mostra.
+    bankBalance = 100_00;
+    rateLimited = '/transactions';
+    await syncBanks(env);
+    expect((await state()).connections[0]!.lastError).toBeNull();
+    expect(await row()).toMatchObject({ balance: 110_00 });
+    await env.DB.prepare(
+      "UPDATE bank_logins SET last_sync_at = datetime('now', '-2 days')",
+    ).run();
+    await syncBanks(env);
+    expect((await state()).connections[0]!.lastError).toMatch(/limite/);
+
+    // Alla lettura dopo torna tutto a posto.
+    rateLimited = '';
+    rowsByUid['conto-uid']!.push(tx('d', today, -10_00, 'QUATTRO'));
+    await syncBanks(env);
+    expect((await state()).connections[0]!.lastError).toBeNull();
+    expect(await balances()).toEqual({ Conto: 100_00 });
+  });
+
   it('dice alla banca che la persona è presente solo quando lo è', async () => {
     const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
     bankRows = [tx('r1', ago(1), -5_00, 'UNO'), tx('r2', ago(1), -6_00, 'DUE')];
@@ -1612,7 +1694,7 @@ describe('sincronizzazione', () => {
       PRESENT,
     ]);
     await runDaily(env);
-    expect(reads().map((item) => item.psu)).toEqual([{}, {}, {}]);
+    expect(reads().map((item) => item.psu)).toEqual([{}, {}]);
 
     // O tutti gli header o nessuno: un solo tentativo in più, poi senza.
     picky = true;

@@ -13,6 +13,7 @@ import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
   enableBanking,
+  RATE_LIMIT,
   type BankTransaction,
   type EnableBanking,
   type Presence,
@@ -45,7 +46,7 @@ export const romeDate = (now = new Date()) =>
 const message = (cause: unknown) =>
   cause instanceof BankError
     ? cause.message
-    : 'Aggiornamento non riuscito. Cash riprova domani.';
+    : 'Aggiornamento non riuscito. Cash riprova alla prossima lettura.';
 
 interface BankRow {
   ref: string;
@@ -179,8 +180,19 @@ interface Target {
   bankAccountId: string;
   uid: string;
   syncedTo: string | null;
+  /** Una carta dà il credito disponibile, che non si confronta con Cash. */
+  compares: number;
   createdBy: string;
 }
+
+/**
+ * Quanto chiedere alla banca. Intesa accetta circa quattro richieste al giorno
+ * per conto senza il titolare, e movimenti e saldo ne sono due.
+ * - `all`: movimenti e saldo, quando il titolare è presente.
+ * - `movements`: solo i movimenti, al mattino, dopo le registrazioni della notte.
+ * - `check`: solo il saldo; i movimenti se non è quello di Cash.
+ */
+type Reading = 'all' | 'movements' | 'check';
 
 /**
  * Un conto della banca abbinato a un altro conto di Cash porterebbe una copia di
@@ -236,7 +248,12 @@ export async function matchRows(
   accountId: string,
   fetched: BankRow[],
   from: string,
-): Promise<{ fresh: BankRow[]; claimed: Claim[] }> {
+): Promise<{
+  fresh: BankRow[];
+  claimed: Claim[];
+  /** La somma dei movimenti che la banca non aveva ancora dato. */
+  arrived: number;
+}> {
   const dates = fetched.flatMap((row) => [row.date, row.bankDate]).sort();
   const { results: stored } = await db
     .prepare(
@@ -295,6 +312,7 @@ export async function matchRows(
     ),
     0,
   );
+  const arrived = rows.reduce((sum, row) => sum + row.amount, 0);
   claim(
     stored.filter((item) => !fromBank(item)),
     5,
@@ -303,7 +321,7 @@ export async function matchRows(
     ...row,
     ref: byRef.has(row.ref) ? `${row.ref}~${row.amount}` : row.ref,
   }));
-  return { fresh, claimed };
+  return { fresh, claimed, arrived };
 }
 
 interface Claim {
@@ -425,8 +443,54 @@ async function syncAccount(
   bank: EnableBanking,
   target: Target,
   today: string,
+  wanted: Reading,
 ): Promise<number> {
-  const { accountId, createdBy } = target;
+  const { accountId, bankAccountId, createdBy } = target;
+  const reading =
+    !target.syncedTo || wanted === 'all'
+      ? 'all'
+      : target.compares
+        ? wanted
+        : 'movements';
+  let money: Awaited<ReturnType<EnableBanking['balance']>> | undefined;
+  const saveBalance = () =>
+    db
+      .prepare(
+        `UPDATE bank_login_accounts SET balance = ?, balance_date = ?,
+            spendable = ? WHERE id = ?`,
+      )
+      .bind(
+        balanceCents(money!.booked),
+        money!.booked ? (money!.booked.reference_date ?? today) : null,
+        balanceCents(money!.spendable),
+        bankAccountId,
+      );
+  const readBalance = async () => {
+    money = await bank.balance(target.uid);
+    await recordFields(
+      db,
+      bankAccountId,
+      'balances',
+      // Il tipo di saldo è un codice: distingue i saldi che la banca dà.
+      money.raw.map((item) => ({ [item.balance_type]: item })),
+    );
+  };
+  if (reading === 'check') {
+    await readBalance();
+    const cash = await db
+      .prepare(
+        `SELECT opening_balance + (SELECT ifnull(sum(amount), 0)
+            FROM transactions WHERE account_id = accounts.id) AS balance
+          FROM accounts WHERE id = ?`,
+      )
+      .bind(accountId)
+      .first<number>('balance');
+    // Stesso saldo: la banca non ha registrato niente di nuovo.
+    if (money!.booked && balanceCents(money!.booked) === cash) {
+      await saveBalance().run();
+      return 0;
+    }
+  }
   const last = await db
     .prepare(
       `SELECT max(date) AS date FROM transactions
@@ -456,14 +520,15 @@ async function syncAccount(
       amount,
       description,
     }));
-  const {
-    booked: balance,
-    spendable,
-    raw: balances,
-  } = await bank.balance(target.uid);
+  if (reading === 'all') await readBalance();
 
   if (!target.syncedTo) await refuseCopy(db, target, fetched);
-  const { fresh, claimed } = await matchRows(db, accountId, fetched, from);
+  const { fresh, claimed, arrived } = await matchRows(
+    db,
+    accountId,
+    fetched,
+    from,
+  );
   const loans = await debitedOn(db, 'loan', accountId);
   // Con due mutui sullo stesso conto non si sa quale rata è stata pagata.
   const loanId = loans.length === 1 ? loans[0] : undefined;
@@ -496,29 +561,28 @@ async function syncAccount(
     ...inserts,
     db
       .prepare(
-        `UPDATE bank_login_accounts SET synced_to = ?, balance = ?,
-            balance_date = ?, spendable = ?, pending = ?
+        `UPDATE bank_login_accounts SET synced_to = ?, pending = ?
           WHERE id = ?`,
       )
-      .bind(
-        today,
-        balanceCents(balance),
-        balance ? (balance.reference_date ?? today) : null,
-        balanceCents(spendable),
-        JSON.stringify(pending),
-        target.bankAccountId,
-      ),
+      .bind(today, JSON.stringify(pending), bankAccountId),
+    // Senza il saldo vero, quello di prima più i movimenti arrivati: il
+    // prossimo controllo dirà se è giusto.
+    ...(money
+      ? [saveBalance()]
+      : target.compares
+        ? [
+            db
+              .prepare(
+                `UPDATE bank_login_accounts SET balance = balance + ?1,
+                    balance_date = ?2 WHERE id = ?3 AND ?1 <> 0`,
+              )
+              .bind(arrived, today, bankAccountId),
+          ]
+        : []),
   ]);
   if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
   await recordFields(db, target.bankAccountId, 'transactions', list);
-  await recordFields(
-    db,
-    target.bankAccountId,
-    'balances',
-    // Il tipo di saldo è un codice: distingue i saldi che la banca dà.
-    balances.map((item) => ({ [item.balance_type]: item })),
-  );
   return results
     .slice(claims.length, claims.length + inserts.length)
     .reduce((sum, result) => sum + result.meta.changes, 0);
@@ -585,14 +649,20 @@ async function recordCoverage(
       .run();
 }
 
+/** Le letture dopo quella del mattino, che è in `runDaily`. */
+export const BANKS_CRON = '15 11,16,20 * * *';
+/** Oltre, anche un limite della banca diventa un problema da mostrare. */
+const QUIET_HOURS = 36;
+
 /**
- * Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre.
- * `present` è chi ha chiesto la lettura: vale solo per le sue banche, perché
- * degli altri titolari non si può dire che siano presenti.
+ * Legge i nuovi movimenti delle banche; un errore non ferma le altre. Con
+ * `present`, chi ha chiesto la lettura, legge solo le sue: gli altri titolari non
+ * sono presenti e per loro conterebbe nel limite giornaliero della banca.
  */
 export async function syncBanks(
   env: Env,
   present?: { memberId: string; presence: Presence },
+  reading: Reading = present ? 'all' : 'check',
 ): Promise<{
   added: number;
   errors: string[];
@@ -608,8 +678,10 @@ export async function syncBanks(
           l.member_id AS memberId, m.name,
           count(*) OVER (PARTITION BY l.bank) AS logins
         FROM bank_logins l JOIN members m ON m.id = l.member_id
+        WHERE ?1 IS NULL OR l.member_id = ?1
         ORDER BY l.bank, m.name`,
     )
+    .bind(present?.memberId ?? null)
     .all<{
       id: string;
       bank: string;
@@ -626,6 +698,7 @@ export async function syncBanks(
   const errors: string[] = [];
   for (const login of logins) {
     let error: string | null = null;
+    let limited = false;
     try {
       if (login.validUntil <= new Date().toISOString())
         throw new BankError(
@@ -633,17 +706,18 @@ export async function syncBanks(
         );
       const { results: accounts } = await db
         .prepare(
-          `SELECT id AS bankAccountId, uid, account_id AS accountId,
-              synced_to AS syncedTo FROM bank_login_accounts
-            WHERE login_id = ? AND uid IS NOT NULL
-              AND account_id IS NOT NULL`,
+          `SELECT b.id AS bankAccountId, b.uid, b.account_id AS accountId,
+              b.synced_to AS syncedTo,
+              a.kind IN ('bank', 'savings') AS compares
+            FROM bank_login_accounts b JOIN accounts a ON a.id = b.account_id
+            WHERE b.login_id = ? AND b.uid IS NOT NULL`,
         )
         .bind(login.id)
         .all<Omit<Target, 'createdBy'>>();
       if (accounts.length) {
         const bank = await enableBanking(
           await keysFor(env, login.memberId, Boolean(login.ownApp)),
-          present?.memberId === login.memberId ? present.presence : undefined,
+          present?.presence,
         );
         for (const account of accounts)
           added += await syncAccount(
@@ -651,25 +725,30 @@ export async function syncBanks(
             bank,
             { ...account, createdBy: login.memberId },
             today,
+            reading,
           );
-        if (present?.memberId === login.memberId)
+        if (present)
           for (const { bankAccountId, uid } of accounts)
             await recordAccount(db, bankAccountId, () => bank.details(uid));
       }
     } catch (cause) {
       if (!(cause instanceof BankError)) console.error(cause);
       error = message(cause);
+      limited = cause instanceof BankError && cause.code === RATE_LIMIT;
       errors.push(
         `${login.bank}${login.logins > 1 ? ` (${login.name})` : ''}: ${error}`,
       );
     }
     await db
       .prepare(
-        `UPDATE bank_logins SET last_error = ?1,
+        // Un limite raggiunto si risolve da solo alla lettura seguente: non è un
+        // errore da mostrare, finché l'ultima riuscita è recente.
+        `UPDATE bank_logins SET last_error = iif(?3 AND last_sync_at >
+              datetime('now', '-${QUIET_HOURS} hours'), NULL, ?1),
           last_sync_at = CASE WHEN ?1 IS NULL THEN datetime('now') ELSE last_sync_at END
           WHERE id = ?2`,
       )
-      .bind(error, login.id)
+      .bind(error, login.id, Number(limited))
       .run();
   }
   await mergeMisplaced(db);
@@ -878,10 +957,10 @@ export async function updateQuotes(db: D1Database): Promise<void> {
   }
 }
 
-/** Il lavoro di ogni mattina. */
+/** Il lavoro di ogni mattina: la prima lettura delle banche e le quotazioni. */
 export async function runDaily(env: Env): Promise<void> {
   const results = await Promise.allSettled([
-    syncBanks(env),
+    syncBanks(env, undefined, 'movements'),
     updateQuotes(env.DB),
   ]);
   for (const result of results)
