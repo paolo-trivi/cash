@@ -471,6 +471,7 @@ api.put('/members/:id', async (c) => {
         'UPDATE accounts SET owner_id = ?1 WHERE owner_id = ?2',
         'UPDATE transactions SET paid_by = ?1 WHERE paid_by = ?2',
         'UPDATE recurring SET paid_by = ?1 WHERE paid_by = ?2',
+        'UPDATE paypal_receipts SET member_id = ?1 WHERE member_id = ?2',
       ].map((sql) => db.prepare(sql).bind(existing, id)),
       db.prepare('DELETE FROM members WHERE id = ?').bind(id),
     ]);

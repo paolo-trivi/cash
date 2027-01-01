@@ -16,4 +16,5 @@ CREATE INDEX transactions_open ON transactions (amount, date)
   WHERE transfer_id IS NULL;
 
 -- Di chi è la ricevuta, dal destinatario dell'email.
-ALTER TABLE paypal_receipts ADD COLUMN member_id TEXT REFERENCES members (id);
+ALTER TABLE paypal_receipts ADD COLUMN member_id TEXT
+  REFERENCES members (id) ON DELETE SET NULL;
