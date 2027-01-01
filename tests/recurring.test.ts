@@ -311,6 +311,134 @@ describe('scadenze imparate', () => {
     expect(data.suggestions).toEqual([]);
   });
 
+  it('chiede delle spese grandi e tiene a parte quelle eccezionali', async () => {
+    const accountId = (await state()).accounts[0]!.id;
+    const list = async () =>
+      (
+        await call<Transaction[]>(
+          'GET',
+          '/transactions?from=2000-01-01&to=2099-12-31',
+        )
+      ).body;
+    const unusual = async () =>
+      (await state()).unusual.map((item) => [item.description, item.amount]);
+    const bulk = (ids: string[], exceptional: boolean, event?: string) =>
+      call('POST', '/transactions/bulk', {
+        action: 'exceptional',
+        ids,
+        exceptional,
+        event: event ?? null,
+      });
+    await importRows(accountId, [
+      [50, -2000_00, 'Traslochi Demo'],
+      [45, -150_00, 'Traslochi Demo'],
+      [44, -40_00, 'Traslochi Demo'],
+      [20, -700_00, 'Divani Demo'],
+      [500, -900_00, 'Molto Vecchia'],
+      [10, 900_00, 'Entrata Demo'],
+    ]);
+    expect(await unusual()).toEqual([
+      ['Divani Demo', -700_00],
+      ['Traslochi Demo', -2000_00],
+    ]);
+    const before = (await state()).accounts[0]!.balance;
+    const find = async (amount: number) =>
+      (await list()).find((item) => item.amount === amount)!;
+
+    // Le altre spese dello stesso evento si propongono anche se più piccole.
+    await bulk([(await find(-2000_00)).id], true, ' Trasloco ');
+    expect(await unusual()).toEqual([
+      ['Divani Demo', -700_00],
+      ['Traslochi Demo', -150_00],
+    ]);
+    await bulk([(await find(-150_00)).id], true, 'trasloco');
+    await bulk([(await find(-700_00)).id], false);
+    expect(await unusual()).toEqual([]);
+    const after = await state();
+    expect(after.accounts[0]!.balance).toBe(before);
+    expect(after.events).toMatchObject([{ amount: -2150_00, count: 2 }]);
+
+    // Una parte sola; se chi salva non ne parla, la scelta resta.
+    const income = await find(900_00);
+    const input = {
+      date: income.date,
+      description: income.description,
+      amount: income.amount,
+      accountId,
+      categoryId: null,
+      paidBy: null,
+      notes: '',
+      excluded: false,
+    };
+    const save = (extra: object) =>
+      call('PUT', `/transactions/${income.id}`, { ...input, ...extra });
+    expect((await save({ exceptional: 300_00, event: '' })).status).toBe(204);
+    expect((await save({ notes: 'premio' })).status).toBe(204);
+    expect(await find(900_00)).toMatchObject({
+      exceptional: 300_00,
+      event: null,
+      notes: 'premio',
+    });
+    expect((await save({ exceptional: 900_01 })).status).toBe(400);
+  });
+
+  it('la parte eccezionale non cambia le scadenze né le proposte', async () => {
+    const accountId = (await state()).accounts[0]!.id;
+    await importRows(accountId, [
+      [92, -30_00, 'Corso Demo'],
+      [62, -30_00, 'Corso Demo'],
+      [31, -30_00, 'Corso Demo'],
+      [92, 1000_00, 'Ditta Demo'],
+      [62, 1000_00, 'Ditta Demo'],
+      [31, 1800_00, 'Ditta Demo'],
+    ]);
+    const { body } = await call<Transaction[]>(
+      'GET',
+      '/transactions?from=2000-01-01&to=2099-12-31',
+    );
+    await call('POST', '/transactions/bulk', {
+      action: 'exceptional',
+      ids: body
+        .filter((item) => item.description === 'Corso Demo')
+        .map((item) => item.id),
+      exceptional: true,
+      event: null,
+    });
+    expect(
+      (await state()).suggestions.map((item) => item.merchant),
+    ).not.toContain('corsodemo');
+
+    const bonus = body.find((item) => item.amount === 1800_00)!;
+    await env.DB.prepare(
+      'UPDATE transactions SET exceptional = 80000 WHERE id = ?',
+    )
+      .bind(bonus.id)
+      .run();
+    await call('POST', '/recurring', {
+      description: 'Stipendio',
+      amount: 1000_00,
+      accountId,
+      categoryId: null,
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: ago(31),
+      active: true,
+      notes: '',
+      matchText: 'ditta demo',
+      variable: false,
+      lastDate: null,
+      remindDays: null,
+    });
+    expect(
+      (await state()).recurring.find((item) => item.matchText === 'ditta demo'),
+    ).toMatchObject({
+      amount: 1000_00,
+      previousAmount: null,
+      paidDate: ago(31),
+    });
+    await env.DB.prepare('DELETE FROM recurring').run();
+  });
+
   it('usa la media per gli importi variabili e rifiuta nomi troppo corti', async () => {
     const accountId = (await state()).accounts[0]!.id;
     await importRows(accountId, [

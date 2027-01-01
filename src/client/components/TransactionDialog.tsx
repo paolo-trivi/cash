@@ -12,6 +12,7 @@ import {
 } from '@domain/receipts';
 import { matchRule } from '@domain/rules';
 import { Amount } from '@/components/Amount';
+import { EventField } from '@/components/EventField';
 import { ReceiptScan } from '@/components/ReceiptScan';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -223,6 +224,17 @@ export function TransactionDialog({
   );
   const [notes, setNotes] = useState(transaction?.notes ?? '');
   const [excluded, setExcluded] = useState(transaction?.excluded ?? false);
+  const [exceptional, setExceptional] = useState(
+    Boolean(transaction?.exceptional),
+  );
+  // Vuoto vuol dire tutto l'importo.
+  const [part, setPart] = useState(
+    transaction?.exceptional &&
+      transaction.exceptional < Math.abs(transaction.amount)
+      ? plainEuro(transaction.exceptional)
+      : '',
+  );
+  const [event, setEvent] = useState(transaction?.event ?? '');
   const [remember, setRemember] = useState(false);
   const [ruleText, setRuleText] = useState<string>();
   const [counterpart, setCounterpart] = useState('');
@@ -331,6 +343,12 @@ export function TransactionDialog({
       paidBy: paidBy || null,
       notes,
       excluded,
+      // Chi non ha mai deciso resta da decidere.
+      ...(exceptional
+        ? { exceptional: part.trim() ? requireCents(part) : cents, event }
+        : transaction?.exceptional
+          ? { exceptional: 0, event: null }
+          : {}),
     };
     if (transaction) await api('PUT', `/transactions/${transaction.id}`, input);
     else await api('POST', '/transactions', input);
@@ -543,6 +561,33 @@ export function TransactionDialog({
           onChange={(event) => setNotes(event.target.value)}
         />
       </Field>
+      {linked || excluded || same ? null : (
+        <div
+          className={cn(
+            'grid gap-4',
+            exceptional && 'rounded-xl border bg-muted/40 p-3',
+          )}
+        >
+          <CheckField
+            label="Eccezionale: resta nel saldo, non in medie e budget"
+            checked={exceptional}
+            onChange={setExceptional}
+          />
+          {exceptional ? (
+            <>
+              <TextField
+                label="Solo una parte (€, facoltativo)"
+                description="Il resto conta come sempre."
+                value={part}
+                onChange={setPart}
+                inputMode="decimal"
+                placeholder={amount || '0,00'}
+              />
+              <EventField value={event} onChange={setEvent} />
+            </>
+          ) : null}
+        </div>
+      )}
       {linked ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
           <span className="flex items-center gap-2">

@@ -193,7 +193,7 @@ async function notifyAll(
     db
       .prepare(
         `SELECT date, amount, category_id AS categoryId, excluded,
-            transfer_id AS transferId
+            exceptional, transfer_id AS transferId
           FROM transactions WHERE date BETWEEN ?1 || '-01' AND ?1 || '-31'
             -- I budget sono della famiglia, non dei figli.
             AND account_id NOT IN (SELECT a.id FROM accounts a

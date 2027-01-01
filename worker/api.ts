@@ -43,6 +43,7 @@ import {
   type Bootstrap,
   type Budget,
   type Category,
+  type EventTotal,
   type ImportInput,
   type ImportResult,
   type Member,
@@ -61,6 +62,7 @@ import {
   setAllowed,
 } from './access-policy';
 import { reconcile } from '../src/domain/reconcile';
+import { matchKeys, merchantKey } from '../src/domain/recurring';
 import { matchRule } from '../src/domain/rules';
 import {
   automationState,
@@ -87,6 +89,7 @@ import {
   deleteRecurring,
   dismissSuggestion,
   updateRecurring,
+  usualAmount,
 } from './recurring';
 
 z.config(z.locales.it());
@@ -135,7 +138,7 @@ const LINKED = `EXISTS (SELECT 1 FROM bank_login_accounts b
   WHERE b.account_id = transactions.account_id)`;
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
-  created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
+  exceptional, event, created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
   (SELECT other.account_id FROM transactions other
     WHERE other.transfer_id = transactions.transfer_id
       AND other.id <> transactions.id) AS transferAccountId,
@@ -197,6 +200,34 @@ async function memberFor(db: D1Database, email: string): Promise<Member> {
   return (await read())!;
 }
 
+/** Da questo importo Cash chiede se una spesa fuori dalle scadenze tornerà. */
+const UNUSUAL_CENTS = 500_00;
+/** Lo stesso nome di una spesa già messa in un evento, in quei giorni. */
+const SAME_EVENT_CENTS = 100_00;
+const SAME_EVENT_DAYS = 90;
+const UNUSUAL = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
+  WHERE exceptional IS NULL AND excluded = 0 AND transfer_id IS NULL
+    AND recurring_id IS NULL AND date >= date('now', '-400 days')
+    AND (amount <= -${UNUSUAL_CENTS} OR amount <= -${SAME_EVENT_CENTS}
+      AND EXISTS (SELECT 1 FROM transactions e
+        WHERE e.event IS NOT NULL AND e.exceptional > 0
+          AND e.description = transactions.description
+          AND abs(julianday(e.date) - julianday(transactions.date))
+            <= ${SAME_EVENT_DAYS}))
+    AND account_id IN (SELECT a.id FROM accounts a
+      LEFT JOIN members m ON m.id = a.owner_id
+      WHERE a.kind NOT IN ('loan', 'investment') AND ifnull(m.child, 0) = 0)
+    AND ifnull(category_id, '') NOT IN (SELECT g.id FROM categories g
+      LEFT JOIN categories p ON p.id = g.parent_id
+      WHERE g.excluded = 1 OR p.excluded = 1)
+  ORDER BY date DESC, id LIMIT 50`;
+const EVENTS = `SELECT max(event) AS name, count(*) AS count,
+    sum(iif(amount < 0, -1, 1) * min(exceptional, abs(amount))) AS amount
+  FROM transactions
+  WHERE event IS NOT NULL AND exceptional > 0 AND excluded = 0
+    AND transfer_id IS NULL
+  GROUP BY event COLLATE NOCASE ORDER BY max(date) DESC`;
+
 /** Tutto ciò che l'app legge all'apertura; lo usa anche il controllo di salute. */
 export async function readState(
   env: Env,
@@ -213,6 +244,8 @@ export async function readState(
     budgets,
     imports,
     years,
+    events,
+    unusual,
   ] = (await db.batch([
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
     db.prepare(`SELECT a.id, a.name, a.kind,
@@ -242,10 +275,10 @@ export async function readState(
       FROM (SELECT *,
           (SELECT max(date) FROM transactions
             WHERE recurring_id = recurring.id) AS paidDate,
-          (SELECT json_object('amount', t.amount, 'date', t.date)
+          (SELECT json_object('amount', ${usualAmount('t')}, 'date', t.date)
             FROM transactions t
             WHERE t.recurring_id = recurring.id AND NOT recurring.variable
-              AND t.amount <> recurring.amount
+              AND ${usualAmount('t')} NOT IN (0, recurring.amount)
             ORDER BY t.date DESC LIMIT 1) AS previous
         FROM recurring) r ORDER BY active DESC, next_date`),
     db.prepare(`SELECT merchant, description, amount, account_id AS accountId,
@@ -259,6 +292,8 @@ export async function readState(
       FROM account_imports ORDER BY created_at DESC`),
     db.prepare(`SELECT DISTINCT CAST(substr(date, 1, 4) AS INTEGER) AS year
       FROM transactions ORDER BY year DESC`),
+    db.prepare(EVENTS),
+    db.prepare(UNUSUAL),
   ])) as unknown as [
     D1Result<Member>,
     D1Result<Account>,
@@ -269,7 +304,11 @@ export async function readState(
     D1Result<Budget>,
     D1Result<AccountImport>,
     D1Result<{ year: number }>,
+    D1Result<EventTotal>,
+    D1Result<Transaction>,
   ];
+  // Un addebito vecchio può non essere collegato alla sua scadenza.
+  const known = recurring.results.flatMap((row) => matchKeys(row.matchText));
   return {
     members: members.results.map((row) => flags(row, 'child')),
     accounts: accounts.results.map((row) => flags(row, 'archived', 'child')),
@@ -277,6 +316,13 @@ export async function readState(
     rules: rules.results,
     recurring: recurring.results.map((row) => flags(row, 'active', 'variable')),
     suggestions: suggestions.results.map((row) => flags(row, 'variable')),
+    events: events.results,
+    unusual: unusual.results
+      .filter((row) => {
+        const merchant = merchantKey(row.description);
+        return !known.some((key) => merchant.includes(key));
+      })
+      .map((row) => flags(row, 'excluded', 'imported', 'synced')),
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
@@ -919,8 +965,8 @@ api.post('/transactions', async (c) => {
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO transactions (id, date, description, amount, account_id,
-        category_id, paid_by, notes, excluded, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        category_id, paid_by, notes, excluded, exceptional, event, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -932,6 +978,8 @@ api.post('/transactions', async (c) => {
       value.paidBy,
       value.notes,
       Number(value.excluded),
+      value.exceptional ?? null,
+      value.exceptional ? (value.event ?? null) : null,
       c.get('me').id,
     )
     .run();
@@ -952,7 +1000,9 @@ api.put('/transactions/:id', async (c) => {
     // cambiano solo dopo averlo scollegato.
     `UPDATE transactions SET date = ?1, description = ?2, amount = ?3,
         account_id = ?4, category_id = ?5, paid_by = ?6, notes = ?7,
-        excluded = ?8, updated_at = datetime('now')
+        excluded = ?8, updated_at = datetime('now'),
+        exceptional = iif(?10, ?11, exceptional),
+        event = iif(?10, ?12, event)
       WHERE id = ?9 AND (amount = ?3 AND account_id = ?4
         OR transfer_id IS NULL AND NOT (bank_ref IS NOT NULL AND ${LINKED}))`,
   )
@@ -966,6 +1016,9 @@ api.put('/transactions/:id', async (c) => {
       value.notes,
       Number(value.excluded),
       c.req.param('id'),
+      Number(value.exceptional !== undefined),
+      value.exceptional ?? null,
+      value.exceptional ? (value.event ?? null) : null,
     )
     .run();
   if (!meta.changes) {
@@ -1027,6 +1080,17 @@ api.post('/transactions/bulk', async (c) => {
           : `${synced} dei movimenti scelti arrivano dalla banca: eliminati, tornerebbero. Se non devono contare, escludili dai totali.`,
       );
     await db.batch(deletion(db, ids));
+  } else if (value.action === 'exceptional') {
+    await db
+      .prepare(
+        `UPDATE transactions SET exceptional = iif(?1, abs(amount), 0),
+            event = iif(?1, ?2, NULL), updated_at = datetime('now')
+          WHERE transfer_id IS NULL
+            AND id IN (SELECT value FROM json_each(?3))`,
+      )
+      .bind(Number(value.exceptional), value.event, ids)
+      .run();
+    await updateRecurring(db, romeDate());
   } else {
     const [column, next] =
       value.action === 'category'
@@ -1490,12 +1554,13 @@ api.post('/imports', async (c) => {
     db
       .prepare(
         `INSERT INTO transactions (id, date, time, description, amount,
-            account_id, category_id, paid_by, notes, excluded, transfer_id,
-            import_key, created_by)
+            account_id, category_id, paid_by, notes, excluded, exceptional,
+            event, transfer_id, import_key, created_by)
           SELECT value ->> 'id', value ->> 'date', value ->> 'time',
             value ->> 'description', value ->> 'amount',
             value ->> 'accountId', value ->> 'categoryId', value ->> 'paidBy',
-            value ->> 'notes', value ->> 'excluded', value ->> 'transferId',
+            value ->> 'notes', value ->> 'excluded', value ->> 'exceptional',
+            value ->> 'event', value ->> 'transferId',
             value ->> 'importKey', ?2
           FROM json_each(?1) WHERE true
           ON CONFLICT DO NOTHING`,

@@ -164,16 +164,34 @@ export const ruleInput = z.strictObject({
   categoryId: id,
 });
 
-export const transactionInput = z.strictObject({
-  date,
-  description,
-  amount: signed,
-  accountId: id,
-  categoryId: id.nullable(),
-  paidBy: id.nullable(),
-  notes,
-  excluded: z.boolean(),
-});
+/** Il nome che unisce più movimenti eccezionali, per esempio «Trasloco». */
+const event = z
+  .string()
+  .trim()
+  .max(80)
+  .transform((text) => text || null)
+  .nullable();
+/** La parte eccezionale, senza segno: `null` non deciso, 0 movimento normale. */
+const exceptional = z.int().min(0).max(MAX_CENTS).nullable();
+
+export const transactionInput = z
+  .strictObject({
+    date,
+    description,
+    amount: signed,
+    accountId: id,
+    categoryId: id.nullable(),
+    paidBy: id.nullable(),
+    notes,
+    excluded: z.boolean(),
+    /** Se mancano, non cambiano. */
+    exceptional: exceptional.optional(),
+    event: event.optional(),
+  })
+  .refine((value) => (value.exceptional ?? 0) <= Math.abs(value.amount), {
+    message: 'La parte eccezionale supera l’importo.',
+    path: ['exceptional'],
+  });
 
 /** La foto di uno scontrino, già rimpicciolita dal telefono. */
 export const receiptInput = z.strictObject({
@@ -195,6 +213,13 @@ export const bulkInput = z.discriminatedUnion('action', [
     action: z.literal('excluded'),
     ids,
     excluded: z.boolean(),
+  }),
+  z.strictObject({
+    action: z.literal('exceptional'),
+    ids,
+    /** Tutto l'importo, oppure niente: il movimento è normale. */
+    exceptional: z.boolean(),
+    event,
   }),
   z.strictObject({ action: z.literal('delete'), ids }),
 ]);
@@ -277,6 +302,8 @@ const importRow = z.strictObject({
   paidBy: id.nullable(),
   notes,
   excluded: z.boolean(),
+  exceptional: exceptional.optional(),
+  event: event.optional(),
   transferId: z.uuid().nullable(),
 });
 export const importInput = z.strictObject({
@@ -416,6 +443,8 @@ export interface Rule extends RuleInput {
 }
 export interface Transaction extends TransactionInput {
   id: string;
+  exceptional: number | null;
+  event: string | null;
   time: string | null;
   createdBy: string;
   transferId: string | null;
@@ -432,6 +461,12 @@ export interface Recurring extends RecurringInput {
   /** L'importo prima dell'ultimo cambio di prezzo, e da quando è cambiato. */
   previousAmount: number | null;
   changedDate: string | null;
+}
+/** La somma dei movimenti eccezionali con lo stesso nome, di ogni periodo. */
+export interface EventTotal {
+  name: string;
+  amount: number;
+  count: number;
 }
 /** Una spesa che si ripete, da confermare o scartare. */
 export interface Suggestion {
@@ -530,6 +565,10 @@ export interface Bootstrap {
   rules: Rule[];
   recurring: Recurring[];
   suggestions: Suggestion[];
+  /** Gli eventi delle spese eccezionali, dal più recente. */
+  events: EventTotal[];
+  /** Spese grandi e insolite: Cash chiede se si ripeteranno. */
+  unusual: Transaction[];
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];

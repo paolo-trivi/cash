@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeftRight, EyeOff } from 'lucide-react';
+import { ArrowLeftRight, EyeOff, Sparkles } from 'lucide-react';
 import { cn } from 'cn';
 import { localDate } from '@domain/dates';
 import type { Transaction } from '@domain/model';
@@ -24,7 +24,7 @@ export function TransactionRow({
   const category = categories.find((item) => item.id === categoryId);
   const details = [
     showDate ? dateShort(transaction.date, localDate()) : null,
-    transferId ? 'Trasferimento' : null,
+    transferId ? 'Trasferimento' : transaction.event,
     accounts.find((item) => item.id === transaction.accountId)?.name,
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);
@@ -70,6 +70,12 @@ export function TransactionRow({
           <EyeOff
             role="img"
             aria-label="Escluso dai totali"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        ) : transaction.exceptional && !transferId ? (
+          <Sparkles
+            role="img"
+            aria-label="Eccezionale"
             className="size-4 shrink-0 text-muted-foreground"
           />
         ) : null}

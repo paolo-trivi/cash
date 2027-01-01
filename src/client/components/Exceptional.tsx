@@ -1,0 +1,222 @@
+import { useState } from 'react';
+import { ChevronRight, Repeat, Sparkles } from 'lucide-react';
+import { localDate, nextOccurrence } from '@domain/dates';
+import type { Transaction } from '@domain/model';
+import { exceptionalTransactions } from '@domain/summary';
+import { Amount } from '@/components/Amount';
+import { EventField } from '@/components/EventField';
+import { RecurringDialog } from '@/components/RecurringDialog';
+import { FormDialog } from '@/components/shared';
+import { TransactionDialog } from '@/components/TransactionDialog';
+import { TransactionRow } from '@/components/TransactionRow';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { api } from '@/lib/api';
+import { movements } from '@/lib/format';
+import { navigate } from '@/lib/router';
+import { useStore } from '@/lib/store';
+
+/** Segna interi movimenti come eccezionali. */
+export function ExceptionalDialog({
+  ids,
+  onClose,
+}: {
+  ids: string[];
+  onClose: () => void;
+}) {
+  const { act } = useStore();
+  const [event, setEvent] = useState('');
+  return (
+    <FormDialog
+      title={ids.length === 1 ? 'Una volta sola' : 'Segna come eccezionali'}
+      description="Resta nel saldo, ma non conta in entrate, uscite, medie e budget."
+      submitLabel="Conferma"
+      onSubmit={async () => {
+        const done = await act(
+          () =>
+            api('POST', '/transactions/bulk', {
+              action: 'exceptional',
+              ids,
+              exceptional: true,
+              event,
+            }),
+          ids.length === 1
+            ? 'Segnato come eccezionale'
+            : 'Segnati come eccezionali',
+        );
+        if (!done) return false;
+      }}
+      onClose={onClose}
+    >
+      <EventField value={event} onChange={setEvent} />
+    </FormDialog>
+  );
+}
+
+/** Una alla volta: «si ripeterà?» per le spese grandi fuori dalle scadenze. */
+export function UnusualCard({ items }: { items: Transaction[] }) {
+  const { act } = useStore();
+  const [dialog, setDialog] = useState<'once' | 'again' | 'edit'>();
+  const item = items[0];
+  if (!item) return null;
+  const close = () => setDialog(undefined);
+  const today = localDate();
+  const day = Number(item.date.slice(8));
+  let nextDate = item.date;
+  while (nextDate <= today) nextDate = nextOccurrence(nextDate, 'yearly', day);
+  return (
+    <Card className="min-w-0 gap-2">
+      <CardHeader>
+        <CardTitle>Questa spesa tornerà?</CardTitle>
+        <CardDescription>
+          Se è stata una volta sola, Cash la toglie dai conteggi.
+          {items.length > 1 ? ` Da decidere: ${items.length}.` : ''}
+        </CardDescription>
+      </CardHeader>
+      <ul>
+        <TransactionRow
+          transaction={item}
+          showDate
+          onOpen={() => setDialog('edit')}
+        />
+      </ul>
+      <CardContent className="grid grid-cols-2 gap-2">
+        <Button variant="secondary" onClick={() => setDialog('once')}>
+          <Sparkles aria-hidden="true" />
+          Una volta sola
+        </Button>
+        <Button variant="secondary" onClick={() => setDialog('again')}>
+          <Repeat aria-hidden="true" />
+          Tornerà
+        </Button>
+        <Button
+          variant="ghost"
+          className="col-span-2 text-muted-foreground"
+          onClick={() =>
+            void act(
+              () =>
+                api('POST', '/transactions/bulk', {
+                  action: 'exceptional',
+                  ids: [item.id],
+                  exceptional: false,
+                  event: null,
+                }),
+              'Resta nei conteggi',
+            )
+          }
+        >
+          È una spesa normale
+        </Button>
+      </CardContent>
+      {dialog === 'once' ? (
+        <ExceptionalDialog ids={[item.id]} onClose={close} />
+      ) : null}
+      {dialog === 'again' ? (
+        <RecurringDialog
+          start={{
+            description: item.description,
+            amount: item.amount,
+            accountId: item.accountId,
+            categoryId: item.categoryId,
+            paidBy: item.paidBy,
+            frequency: 'yearly',
+            nextDate,
+            matchText: item.description.replaceAll(',', ' '),
+          }}
+          paid={item.id}
+          onClose={close}
+        />
+      ) : null}
+      {dialog === 'edit' ? (
+        <TransactionDialog transaction={item} onClose={close} />
+      ) : null}
+    </Card>
+  );
+}
+
+/** Ciò che i totali del periodo non contano, così il conto torna con il saldo. */
+export function ExceptionalCard({
+  transactions,
+  path,
+}: {
+  transactions: Transaction[];
+  /** Dove si vedono questi movimenti. */
+  path: string;
+}) {
+  const { categories, events } = useStore();
+  const items = exceptionalTransactions(transactions, categories);
+  if (!items.length) return null;
+  const groups = new Map<
+    string,
+    { name: string; amount: number; count: number; total?: number }
+  >();
+  for (const item of items) {
+    const key = item.event?.toLowerCase() ?? item.id;
+    const group = groups.get(key) ?? {
+      name: item.event ?? item.description,
+      amount: 0,
+      count: 0,
+      total: events.find((entry) => entry.name.toLowerCase() === key)?.amount,
+    };
+    group.amount += item.amount;
+    group.count++;
+    groups.set(key, group);
+  }
+  const list = [...groups].sort(
+    ([, a], [, b]) => Math.abs(b.amount) - Math.abs(a.amount),
+  );
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>Eccezionali, a parte</CardTitle>
+        <CardDescription>
+          <Amount
+            cents={items.reduce((sum, item) => sum + item.amount, 0)}
+            plus
+          />{' '}
+          nel saldo, non nei conteggi
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-3">
+        <ul className="grid grid-cols-1 gap-3">
+          {list.map(([key, { name, amount, count, total }]) => (
+            <li key={key} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{name}</span>
+                {count > 1 || (total !== undefined && total !== amount) ? (
+                  <span className="block text-xs text-muted-foreground">
+                    {movements(count)}
+                    {total !== undefined && total !== amount ? (
+                      <>
+                        {' '}
+                        · in tutto <Amount cents={total} plus />
+                      </>
+                    ) : null}
+                  </span>
+                ) : null}
+              </span>
+              <span className="shrink-0 font-medium tabular-nums">
+                <Amount cents={amount} plus />
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="justify-self-start max-md:-ml-3"
+          onClick={() => navigate(path)}
+        >
+          Vedi i movimenti
+          <ChevronRight aria-hidden="true" />
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}

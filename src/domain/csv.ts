@@ -46,6 +46,8 @@ const CASH_HEADERS = [
   'Escluso',
   'Trasferimento',
   'ID',
+  'Eccezionale',
+  'Evento',
 ] as const;
 
 // Un testo che inizia così verrebbe eseguito come formula da Excel.
@@ -79,6 +81,8 @@ export function exportCsv(
     item.excluded ? 'Sì' : 'No',
     item.transferId ?? '',
     item.id,
+    item.exceptional === null ? '' : plainEuro(item.exceptional),
+    protect(item.event ?? ''),
   ]);
   return `\uFEFF${[[...CASH_HEADERS], ...rows]
     .map((cells) => cells.map(quote).join(';'))
@@ -96,6 +100,8 @@ export interface CashCsvRow {
   paidBy: string;
   notes: string;
   excluded: boolean;
+  exceptional: number | null;
+  event: string | null;
   transferId: string | null;
 }
 
@@ -115,6 +121,7 @@ export function parseCashCsv(text: string): CashCsvRow[] {
     const date = isIsoDate(rawDate) ? rawDate : italianDate(rawDate);
     const amount = parseEuro(get('Importo'));
     const description = get('Descrizione');
+    const exceptional = parseEuro(get('Eccezionale'));
     if (!date || !amount || !description)
       throw new Error(
         `Riga ${index + 2}: ${!date ? 'data' : !amount ? 'importo' : 'descrizione'} non valida. Nessun movimento importato.`,
@@ -130,6 +137,8 @@ export function parseCashCsv(text: string): CashCsvRow[] {
       paidBy: get('Pagato da'),
       notes: get('Note'),
       excluded: /^s[iì]$/i.test(get('Escluso')),
+      exceptional: exceptional === undefined ? null : Math.abs(exceptional),
+      event: get('Evento') || null,
       transferId: get('Trasferimento') || null,
     };
   });

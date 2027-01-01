@@ -11,9 +11,16 @@ import type { Recurring } from '../src/domain/model';
 /** Poco più di un anno: basta per riconoscere anche una spesa annuale. */
 const HISTORY_DAYS = 400;
 
-const PAYMENTS = `SELECT id, date, description, amount,
+/** L'importo senza la parte eccezionale, che non si ripete. */
+export const usualAmount = (row: string) =>
+  `(${row}.amount - iif(${row}.amount < 0, -1, 1)
+    * min(ifnull(${row}.exceptional, 0), abs(${row}.amount)))`;
+
+const PAYMENTS = `SELECT id, date, description,
+    ${usualAmount('transactions')} AS amount,
     account_id AS accountId, category_id AS categoryId
   FROM transactions WHERE transfer_id IS NULL AND excluded = 0
+    AND ${usualAmount('transactions')} <> 0
     AND recurring_id IS NULL AND date >= ?`;
 
 type Row = Omit<Recurring, 'active' | 'variable'> & {
@@ -71,8 +78,10 @@ export async function updateRecurring(
                 remind_days = CASE WHEN active > ?3 THEN NULL
                   ELSE remind_days END,
                 amount = CASE WHEN variable THEN ifnull((
-                  SELECT CAST(round(avg(amount)) AS INTEGER) FROM transactions
-                  WHERE recurring_id = ?4 AND date > (
+                  SELECT CAST(round(avg(${usualAmount('transactions')}))
+                    AS INTEGER) FROM transactions
+                  WHERE recurring_id = ?4
+                    AND ${usualAmount('transactions')} <> 0 AND date > (
                     SELECT date(max(date), '-1 year') FROM transactions
                     WHERE recurring_id = ?4)), amount) ELSE ?5 END
               WHERE id = ?4 AND next_date = ?6`,

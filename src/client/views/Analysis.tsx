@@ -13,6 +13,7 @@ import { periodMonths } from '@domain/periods';
 import {
   categoryLabel,
   countedTransactions,
+  exceptionalTransactions,
   expenseFlow,
   expensesByCategory,
   monthlyTotals,
@@ -21,7 +22,9 @@ import {
   type Slice,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { CheckField } from '@/components/TransactionDialog';
 import { MonthlyBars, ShareBar } from '@/components/charts';
+import { ExceptionalCard } from '@/components/Exceptional';
 import { MoneyFlowChart } from '@/components/MoneyFlowChart';
 import { ExchangeCard, PersonPicker } from '@/components/PersonView';
 import { EmptyState, PageHeader, YearPicker } from '@/components/shared';
@@ -114,11 +117,16 @@ export function Analysis() {
   const store = useStore();
   const { accounts, categories, members, scope, year } = store;
   const [chosen, setChosen] = useState('');
+  const [everything, setEverything] = useState(false);
   const { own, counted } = useMemo(() => {
     const chosen = new Set(inScope(accounts, scope).map((item) => item.id));
     const own = store.transactions.filter((item) => chosen.has(item.accountId));
-    return { own, counted: countedTransactions(own, categories) };
-  }, [accounts, categories, scope, store.transactions]);
+    return {
+      own,
+      counted: countedTransactions(own, categories, everything),
+    };
+  }, [accounts, categories, everything, scope, store.transactions]);
+  const exceptional = exceptionalTransactions(own, categories).length > 0;
   const data = useMemo(() => {
     const months = monthlyTotals(counted, periodMonths(String(year)));
     const slices = expensesByCategory(counted, categories);
@@ -146,7 +154,7 @@ export function Analysis() {
     </PageHeader>
   );
 
-  if (!counted.length)
+  if (!counted.length && !exceptional)
     return (
       <>
         {header}
@@ -196,12 +204,31 @@ export function Analysis() {
         <StatCard
           title="Media al mese"
           icon={CalendarDays}
-          value={<Amount cents={Math.round(sum.expense / activeMonths)} />}
+          value={
+            <Amount
+              cents={Math.round(sum.expense / Math.max(1, activeMonths))}
+            />
+          }
         >
           Uscite, su {activeMonths === 1 ? '1 mese' : `${activeMonths} mesi`}{' '}
           con movimenti
         </StatCard>
       </StatGroup>
+      {exceptional ? (
+        <>
+          <CheckField
+            label="Conta anche le spese e le entrate eccezionali"
+            checked={everything}
+            onChange={setEverything}
+          />
+          {everything ? null : (
+            <ExceptionalCard
+              transactions={own}
+              path={`/movimenti?periodo=${year}&tipo=eccezionali${scope ? `&conto=${scope}` : ''}`}
+            />
+          )}
+        </>
+      ) : null}
       <ExchangeCard transactions={scope ? own : store.transactions} />
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
         <Card className="min-w-0">
