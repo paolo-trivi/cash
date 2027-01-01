@@ -52,6 +52,28 @@ interface Aspsp {
   maximum_consent_validity?: number | null;
 }
 
+/**
+ * Gli header che dicono alla banca che il titolare è davanti allo schermo. Una
+ * lettura così non conta nel limite giornaliero di quelle automatiche.
+ */
+export type Presence = Record<string, string>;
+const PRESENCE = {
+  'Psu-Ip-Address': 'CF-Connecting-IP',
+  'Psu-User-Agent': 'User-Agent',
+  'Psu-Referer': 'Referer',
+  'Psu-Accept': 'Accept',
+  'Psu-Accept-Charset': 'Accept-Charset',
+  'Psu-Accept-Encoding': 'Accept-Encoding',
+  'Psu-Accept-language': 'Accept-Language',
+};
+export const presenceOf = (headers: Headers): Presence =>
+  Object.fromEntries(
+    Object.entries(PRESENCE).flatMap(([psu, name]) => {
+      const value = headers.get(name);
+      return value ? [[psu, value]] : [];
+    }),
+  );
+
 /** La chiave incollata in un segreto può avere gli a capo scritti come «\n». */
 const pem = (value: string) => {
   const text = value.trim().replace(/\\n/g, '\n');
@@ -73,7 +95,10 @@ const friendly = (status: number, code: string) => {
 };
 
 /** Client di sola lettura: non espone alcuna chiamata di pagamento. */
-export async function enableBanking({ appId, privateKey }: Credentials) {
+export async function enableBanking(
+  { appId, privateKey }: Credentials,
+  presence: Presence = {},
+) {
   let token: string;
   try {
     token = await new SignJWT()
@@ -98,6 +123,7 @@ export async function enableBanking({ appId, privateKey }: Credentials) {
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body?: unknown,
+    extra: Presence = {},
   ): Promise<T> {
     let response: Response;
     try {
@@ -106,6 +132,7 @@ export async function enableBanking({ appId, privateKey }: Credentials) {
         headers: {
           Authorization: `Bearer ${token}`,
           ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...extra,
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(60_000),
@@ -120,6 +147,24 @@ export async function enableBanking({ appId, privateKey }: Credentials) {
     // Solo stato e codice: il corpo può contenere dati del conto.
     console.error('Enable Banking', method, response.status, code);
     throw new BankError(friendly(response.status, code), code);
+  }
+
+  /** Saldi e movimenti: gli unici dati che la banca limita ogni giorno. */
+  async function read<T>(path: string): Promise<T> {
+    try {
+      return await call<T>('GET', path, undefined, presence);
+    } catch (cause) {
+      // La banca vuole un header che il browser non ha mandato: o tutti o
+      // nessuno, quindi da qui in poi si legge come di notte.
+      if (
+        !(cause instanceof BankError) ||
+        cause.code !== 'PSU_HEADER_NOT_PROVIDED' ||
+        !Object.keys(presence).length
+      )
+        throw cause;
+      presence = {};
+      return call<T>('GET', path);
+    }
   }
 
   const banks = async () =>
@@ -177,8 +222,7 @@ export async function enableBanking({ appId, privateKey }: Credentials) {
     closeSession: (id: string) =>
       call('DELETE', `/sessions/${encodeURIComponent(id)}`),
     async balance(uid: string): Promise<Balance | undefined> {
-      const { balances } = await call<{ balances: Balance[] }>(
-        'GET',
+      const { balances } = await read<{ balances: Balance[] }>(
         `/accounts/${encodeURIComponent(uid)}/balances`,
       );
       // Prima il saldo contabile, poi quello disponibile.
@@ -194,10 +238,10 @@ export async function enableBanking({ appId, privateKey }: Credentials) {
       for (let page = 0; page < 40; page += 1) {
         const query = new URLSearchParams({ date_from: from });
         if (key) query.set('continuation_key', key);
-        const data = await call<{
+        const data = await read<{
           transactions: BankTransaction[];
           continuation_key?: string | null;
-        }>('GET', `/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
+        }>(`/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
         all.push(...data.transactions);
         if (!data.continuation_key) return all;
         key = data.continuation_key;

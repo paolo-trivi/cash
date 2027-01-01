@@ -42,7 +42,7 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
 - **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.
 - **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
-- **Aggiornamenti automatici:** ogni mattina i movimenti delle banche collegate e il valore dei BTP; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
+- **Aggiornamenti automatici:** una procedura guidata collega la banca; poi ogni mattina arrivano i movimenti e il valore dei BTP; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
 
 ### Sul telefono
 
@@ -96,6 +96,7 @@ L'app si apre su `http://localhost:8787` con un database locale vuoto.
 | [Importare ed esportare](docs/importare-ed-esportare.md)     | File accettati, doppioni, formato CSV                           |
 | [Aggiornamenti automatici](docs/aggiornamenti-automatici.md) | Banche, ricevute PayPal, BTP, mutuo e carta di credito          |
 | [Sicurezza](docs/sicurezza.md)                               | Chi può entrare, dove stanno i dati, cosa resta fuori dal repo  |
+| [Informativa](docs/informativa.md)                           | Dati e condizioni per chi collega una banca                     |
 | [Pubblicazione](docs/pubblicazione.md)                       | Controlli, messa online automatica e ritorno indietro           |
 | [Sviluppo](docs/sviluppo.md)                                 | Ambiente locale, struttura del codice e controlli               |
 

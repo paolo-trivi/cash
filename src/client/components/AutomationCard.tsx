@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { BankConnection } from '@domain/model';
 import { Amount } from '@/components/Amount';
-import { BankAppDialog } from '@/components/BankAppDialog';
+import { authorizeBank, BankWizard } from '@/components/BankWizard';
 import { ChoiceField, ConfirmDialog } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import {
@@ -82,18 +82,8 @@ export function AutomationCard() {
   const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<BankConnection>();
-  const [chosen, setChosen] = useState('');
-  const [keyOpen, setKeyOpen] = useState(false);
+  const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
   const active = accounts.filter((item) => !item.archived);
-  // Ognuno collega i conti suoi o di tutta la famiglia, se non arrivano già.
-  const connectable = active.filter(
-    (item) =>
-      item.bank &&
-      (!item.ownerId || item.ownerId === me.id) &&
-      !automation.bankAccounts.some((row) => row.accountId === item.id),
-  );
-  const target =
-    connectable.find((item) => item.id === chosen) ?? connectable[0];
   // Con più carte, l'addebito mensile va assegnato a quella giusta.
   const cards = active.filter((item) => item.kind === 'card');
   const undecided =
@@ -132,11 +122,6 @@ export function AutomationCard() {
       setBusy(false);
     }
   };
-  const connect = (body: { accountId: string } | { connectionId: string }) =>
-    run(async () => {
-      const { url } = await api<{ url: string }>('POST', '/bank/connect', body);
-      window.location.assign(url);
-    });
   const sync = () =>
     run(async () => {
       const { added, errors } = await api<{ added: number; errors: string[] }>(
@@ -161,13 +146,6 @@ export function AutomationCard() {
       );
     });
 
-  if (
-    !connectable.length &&
-    !automation.connections.length &&
-    !quoted &&
-    !automation.receiptsAddress
-  )
-    return null;
   return (
     <Card>
       <CardHeader>
@@ -217,7 +195,9 @@ export function AutomationCard() {
                     size="sm"
                     disabled={busy || !automation.bankApp}
                     onClick={() =>
-                      void connect({ connectionId: connection.id })
+                      void run(() =>
+                        authorizeBank({ connectionId: connection.id }),
+                      )
                     }
                   >
                     <Link2 aria-hidden="true" />
@@ -286,64 +266,49 @@ export function AutomationCard() {
             </section>
           );
         })}
-        {target ? (
-          <section className="grid gap-3">
-            <div>
-              <h3 className="font-medium">Collega un conto</h3>
-              <p className="text-xs text-muted-foreground">
-                Ognuno collega i propri conti: l’autorizzazione si dà sul sito
-                della banca.
-              </p>
-            </div>
-            {automation.bankApp ? (
-              <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]">
-                <ChoiceField
-                  label="Conto"
-                  options={connectable.map((item) => ({
-                    value: item.id,
-                    label: `${item.name} · ${item.bank}`,
-                  }))}
-                  value={target.id}
-                  onChange={setChosen}
-                />
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void connect({ accountId: target.id })}
-                >
-                  <Link2 aria-hidden="true" />
-                  Collega
-                </Button>
-              </div>
-            ) : automation.canStoreKeys ? null : (
-              <p className="text-sm">
-                Prima va aggiunto al Worker il segreto EB_KEYS_SECRET, che
-                protegge le chiavi di ciascuno.
-              </p>
-            )}
-          </section>
-        ) : null}
-        {automation.canStoreKeys &&
-        (automation.bankApp === 'own' || (target && !automation.bankApp)) ? (
+        <section className="flex flex-wrap items-center gap-2">
+          <div className="min-w-48 flex-1">
+            <h3 className="font-medium">
+              {automation.connections.length
+                ? 'Collega un’altra banca'
+                : 'Collega la tua banca'}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {automation.bankAppDraft?.appId
+                ? 'La registrazione è iniziata: manca l’attivazione.'
+                : 'Ognuno collega i propri conti. Cash ti guida passo per passo.'}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => setWizard({})}
+          >
+            <Link2 aria-hidden="true" />
+            {automation.bankAppDraft?.appId ? 'Riprendi' : 'Collega'}
+          </Button>
+        </section>
+        {automation.canStoreKeys && automation.bankApp ? (
           <section className="flex flex-wrap items-center gap-2">
             <div className="min-w-48 flex-1">
               <h3 className="font-medium">La tua chiave di Enable Banking</h3>
               <p className="text-xs text-muted-foreground">
-                {automation.bankApp
+                {automation.bankApp === 'own'
                   ? 'Salvata e cifrata.'
-                  : 'Serve per collegare i tuoi conti. Si carica una volta sola.'}
+                  : 'È nei segreti del Worker.'}
               </p>
             </div>
             <Button
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => setKeyOpen(true)}
+              onClick={() => setWizard({ replaceKey: true })}
             >
               <KeyRound aria-hidden="true" />
-              {automation.bankApp ? 'Cambia' : 'Carica'}
+              Cambia
             </Button>
-            {automation.bankApp &&
+            {automation.bankApp === 'own' &&
             !automation.connections.some((item) => item.memberId === me.id) ? (
               <Button
                 variant="ghost"
@@ -403,7 +368,9 @@ export function AutomationCard() {
           onClose={() => setRemoving(undefined)}
         />
       ) : null}
-      {keyOpen ? <BankAppDialog onClose={() => setKeyOpen(false)} /> : null}
+      {wizard ? (
+        <BankWizard {...wizard} onClose={() => setWizard(undefined)} />
+      ) : null}
     </Card>
   );
 }

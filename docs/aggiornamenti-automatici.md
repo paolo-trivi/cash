@@ -4,41 +4,43 @@ Ogni mattina Cash legge i nuovi movimenti delle banche collegate e il valore dei
 
 [← Torna al README](../README.md)
 
-Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura. L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
+Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura.
+
+Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri si leggono come ogni mattina, e per quelli il limite vale.
+
+L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
 
 ## Banche
 
 Il collegamento passa da [Enable Banking](https://enablebanking.com/docs/), un intermediario di open banking. Cash può solo **leggere** saldi e movimenti. Si possono collegare tutte le banche italiane che Enable Banking supporta. Gli estratti conto si importano invece solo da Fineco, Intesa Sanpaolo e Revolut.
 
-1. Nel [pannello di Enable Banking](https://enablebanking.com/cp/applications) registra un'app **Production** con redirect `https://cash.example.com/api/bank/callback`, usando il tuo indirizzo.
-2. Attivala con **Activate by linking accounts**. In questo modo si usa per i propri conti senza un contratto, e si leggono solo i conti collegati lì.
-3. Salva le chiavi nel Worker:
+Una sola volta, chi gestisce Cash aggiunge il segreto che cifra le chiavi di tutti:
 
-   ```sh
-   npx wrangler secret put EB_APP_ID
-   npx wrangler secret put EB_PRIVATE_KEY < chiave.pem
-   ```
+```sh
+openssl rand -base64 48 | npx wrangler secret put EB_KEYS_SECRET
+```
 
-4. In **Conti**, modifica il conto e scegli la banca. Poi, in **Collega un conto**, premi **Collega** e autorizza l'accesso sul sito della banca.
-5. Se la banca restituisce più conti o carte, abbina ciascuno al conto giusto di Cash.
+Poi ognuno apre **Conti → Collega la tua banca** e segue la procedura guidata:
+
+1. **Registrati.** Entra nel pannello di Enable Banking con la tua email, apri **command line interface** in fondo alla pagina delle app, copia il testo e incollalo in Cash. Cash crea le chiavi e registra l'app al posto tuo. In alternativa si può compilare il modulo **A mano**, con i valori già pronti da copiare, o caricare una chiave che hai già.
+2. **Scegli i conti.** Nel pannello premi **Activate by linking accounts** e collega i tuoi conti e le tue carte. Quelli non collegati qui non arrivano in Cash.
+3. **Autorizza la banca.** Scegli il conto di Cash, o creane uno nuovo, e dai il consenso sul sito della banca.
+
+Si può chiudere e riprendere in qualsiasi momento. Se la banca restituisce altri conti o carte, abbina ciascuno al conto giusto di Cash. Un conto creato dalla procedura prende il saldo dalla banca.
+
+L'accesso al pannello e la scelta dei conti restano sul sito di Enable Banking: servono la tua email e il consenso della banca, che nessun'app può dare al posto tuo.
 
 L'autorizzazione dura quanto permette la banca, al massimo 180 giorni. Cash avvisa due settimane prima della scadenza: basta premere **Rinnova**.
 
 ### Più persone in famiglia
 
-Le [condizioni di Enable Banking](https://enablebanking.com/terms/) ammettono l'uso gratuito solo per i conti di chi ha registrato l'app. Perciò ognuno collega i propri conti, con una registrazione sua:
+Le [condizioni di Enable Banking](https://enablebanking.com/terms/) ammettono l'uso gratuito solo per i conti di chi ha registrato l'app. Perciò ognuno collega i propri conti, con una registrazione sua e dal proprio accesso a Cash.
 
-1. Chi gestisce Cash aggiunge una volta sola un segreto che protegge le chiavi di tutti:
+La chiave resta nel database, cifrata, e Cash non la mostra più a nessuno. Se `EB_KEYS_SECRET` cambia, ognuno deve ripetere la registrazione.
 
-   ```sh
-   openssl rand -base64 48 | npx wrangler secret put EB_KEYS_SECRET
-   ```
+Per sostituire una chiave, premi **Cambia** in **La tua chiave di Enable Banking**. Quella in uso funziona finché la nuova app non è attiva; poi si rinnovano le banche e si elimina la vecchia app dal pannello.
 
-2. La persona entra in Cash con la propria email e crea il conto, intestato a sé, con la sua banca.
-3. Registra la propria app su Enable Banking, come nei passi 1 e 2 qui sopra.
-4. In **Conti → La tua chiave di Enable Banking** carica il codice dell'app e il file `.pem`. Poi preme **Collega**.
-
-La chiave resta nel database, cifrata, e Cash non la mostra più a nessuno. Se `EB_KEYS_SECRET` cambia, ognuno deve caricarla di nuovo.
+Chi ha installato Cash prima della procedura guidata può avere la chiave nei segreti `EB_APP_ID` ed `EB_PRIVATE_KEY`: continua a funzionare, per una sola persona.
 
 - **Stessa banca:** ogni persona ha il proprio accesso, che solo lei può rinnovare.
 - **Più banche:** ogni persona può collegarne quante ne vuole con la stessa chiave.

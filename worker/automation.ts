@@ -11,8 +11,9 @@ import {
   enableBanking,
   type BankTransaction,
   type EnableBanking,
+  type Presence,
 } from './enable-banking';
-import { appOf, canStoreKeys, keysFor } from './bank-keys';
+import { appOf, canStoreKeys, draftOf, keysFor } from './bank-keys';
 import type { Env } from './env';
 import { updateRecurring } from './recurring';
 
@@ -435,8 +436,15 @@ async function linkTransfers(db: D1Database, since: string, today: string) {
     );
 }
 
-/** Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre. */
-export async function syncBanks(env: Env): Promise<{
+/**
+ * Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre.
+ * `present` è chi ha chiesto la lettura: vale solo per le sue banche, perché
+ * degli altri titolari non si può dire che siano presenti.
+ */
+export async function syncBanks(
+  env: Env,
+  present?: { memberId: string; presence: Presence },
+): Promise<{
   added: number;
   errors: string[];
 }> {
@@ -483,6 +491,7 @@ export async function syncBanks(env: Env): Promise<{
       if (accounts.length) {
         const bank = await enableBanking(
           await keysFor(env, login.memberId, Boolean(login.ownApp)),
+          present?.memberId === login.memberId ? present.presence : undefined,
         );
         for (const account of accounts)
           added += await syncAccount(
@@ -705,7 +714,7 @@ export async function finishConnection(
   me: Member,
   state: string,
   code: string,
-): Promise<void> {
+): Promise<string | null> {
   const db = env.DB;
   const request = await db
     .prepare(
@@ -839,6 +848,28 @@ export async function finishConnection(
       )
       .bind(request.accountId, same[0]!.identification_hash)
       .run();
+  return request.accountId;
+}
+
+/**
+ * Il saldo di partenza di un conto appena creato per collegarlo: si ricava da
+ * quello della banca, tolti i movimenti letti.
+ */
+export async function openingFromBank(
+  db: D1Database,
+  accountId: string,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE accounts SET opening_balance = b.balance - (
+            SELECT ifnull(sum(amount), 0) FROM transactions
+              WHERE account_id = accounts.id)
+        FROM bank_login_accounts b
+        WHERE accounts.id = ? AND b.account_id = accounts.id
+          AND b.balance IS NOT NULL`,
+    )
+    .bind(accountId)
+    .run();
 }
 
 export async function disconnect(env: Env, id: string): Promise<boolean> {
@@ -888,6 +919,7 @@ export async function automationState(
   ];
   return {
     bankApp: me ? await appOf(env, me.id) : null,
+    bankAppDraft: me ? await draftOf(db, me.id) : null,
     canStoreKeys: canStoreKeys(env),
     connections: connections.results,
     bankAccounts: accounts.results.map((row) => ({

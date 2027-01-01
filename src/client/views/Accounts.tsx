@@ -522,15 +522,15 @@ export function Accounts() {
               );
             })}
           </div>
-          <AutomationCard />
         </>
       ) : (
         <EmptyState
           icon={WalletCards}
           title="Nessun conto"
-          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Tutti i membri vedono tutti i conti."
+          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca qui sotto. Tutti i membri vedono tutti i conti."
         />
       )}
+      <AutomationCard />
       {dialog ? (
         <AccountDialog {...dialog} onClose={() => setDialog(undefined)} />
       ) : null}

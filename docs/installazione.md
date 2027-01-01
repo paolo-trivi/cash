@@ -54,7 +54,13 @@ npx wrangler secret put CF_ACCESS_TEAM_DOMAIN   # <nome>.cloudflareaccess.com
 npx wrangler secret put CF_ACCESS_AUD           # il codice AUD
 ```
 
-Finché mancano i due segreti, Cash risponde `401` a tutti: è voluto.
+Se vuoi [collegare le banche](aggiornamenti-automatici.md#banche), aggiungi anche il segreto che cifra le chiavi di ciascuno:
+
+```sh
+openssl rand -base64 48 | npx wrangler secret put EB_KEYS_SECRET
+```
+
+Finché mancano i primi due segreti, Cash risponde `401` a tutti: è voluto.
 
 Ora apri l'indirizzo dell'app, entra e crea il primo conto. Per ricevere i movimenti da soli, continua con gli [aggiornamenti automatici](aggiornamenti-automatici.md).
 

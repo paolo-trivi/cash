@@ -1,6 +1,7 @@
 import {
   decodeProtectedHeader,
   exportPKCS8,
+  exportSPKI,
   generateKeyPair,
   jwtVerify,
 } from 'jose';
@@ -251,9 +252,23 @@ describe('sincronizzazione', () => {
     method: string;
     path: string;
     body: unknown;
+    /** Gli header che dichiarano presente la persona. */
+    psu: Record<string, string>;
   }[] = [];
+  /** La banca pretende un header che il browser non manda. */
+  let picky = false;
   let bankRows: unknown[] = [];
   let failure: Response | undefined;
+  const BROWSER = {
+    'CF-Connecting-IP': '203.0.113.7',
+    'User-Agent': 'Browser demo',
+    'Accept-Language': 'it-IT',
+  };
+  const PRESENT = {
+    'psu-ip-address': '203.0.113.7',
+    'psu-user-agent': 'Browser demo',
+    'psu-accept-language': 'it-IT',
+  };
   const BANK_ACCOUNTS = [
     {
       uid: 'conto-uid',
@@ -273,6 +288,9 @@ describe('sincronizzazione', () => {
   /** Movimenti diversi per conto, al posto di `bankRows`. */
   let rowsByUid: Record<string, unknown[]>;
   let application: Record<string, unknown>;
+  /** Le registrazioni arrivate al pannello di Enable Banking. */
+  let registered: { token: string | null; body: Record<string, unknown> }[];
+  let panel: () => Response;
   const OWN_APP = '11111111-2222-4333-8444-555555555555';
   let ownKey: string;
 
@@ -304,7 +322,11 @@ describe('sincronizzazione', () => {
       `${ORIGIN}/api${path}`,
       {
         method,
-        headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+        headers: {
+          Origin: ORIGIN,
+          'Content-Type': 'application/json',
+          ...BROWSER,
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
       env,
@@ -392,6 +414,13 @@ describe('sincronizzazione', () => {
         return new Response(
           'IT0001234567 <span class="t-text -formatPrice">\n<strong>71,25</strong>',
         );
+      if (url.href === 'https://enablebanking.com/api/applications') {
+        registered.push({
+          token: new Headers(init?.headers).get('Authorization'),
+          body: JSON.parse(String(init?.body)),
+        });
+        return panel();
+      }
       expect(url.hostname).toBe('api.enablebanking.com');
       const token = new Headers(init?.headers).get('Authorization')!.slice(7);
       const { kid } = decodeProtectedHeader(token);
@@ -399,12 +428,23 @@ describe('sincronizzazione', () => {
         issuer: 'enablebanking.com',
         audience: 'api.enablebanking.com',
       });
+      const psu = Object.fromEntries(
+        [...new Headers(init?.headers)].filter(([name]) =>
+          name.startsWith('psu-'),
+        ),
+      );
       calls.push({
         kid,
         method: init?.method ?? 'GET',
         path: url.pathname + url.search,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        psu,
       });
+      if (picky && Object.keys(psu).length)
+        return Response.json(
+          { error: 'PSU_HEADER_NOT_PROVIDED' },
+          { status: 422 },
+        );
       if (failure) return failure.clone();
       if (url.pathname === '/aspsps')
         return Response.json({
@@ -456,9 +496,12 @@ describe('sincronizzazione', () => {
     calls.length = 0;
     bankRows = [];
     failure = undefined;
+    picky = false;
     who = ANNA;
     consent = BANK_ACCOUNTS;
     rowsByUid = {};
+    registered = [];
+    panel = () => Response.json({ app_id: OWN_APP });
     application = {
       active: true,
       environment: 'PRODUCTION',
@@ -472,6 +515,7 @@ describe('sincronizzazione', () => {
         'bank_login_accounts',
         'bank_logins',
         'bank_apps',
+        'bank_app_drafts',
         'transactions',
         'account_imports',
         'accounts',
@@ -654,6 +698,14 @@ describe('sincronizzazione', () => {
       expect(kids('conto-uid')).toEqual(['app-demo']);
       expect(kids('bruno-uid')).toEqual([OWN_APP]);
 
+      // Bruno è presente solo per la sua banca: quella di Anna non lo sa.
+      calls.length = 0;
+      expect((await sync()).body.errors).toEqual([]);
+      const seen = (uid: string) =>
+        calls.filter((item) => item.path.includes(uid)).map((item) => item.psu);
+      expect(seen('bruno-uid')).toEqual([PRESENT, PRESENT]);
+      expect(seen('conto-uid')).toEqual([{}, {}]);
+
       // Solo il titolare rinnova; il rinnovo non crea un secondo accesso.
       const renew = (id: string) =>
         call('POST', '/bank/connect', { connectionId: id });
@@ -714,6 +766,122 @@ describe('sincronizzazione', () => {
       delete env.EB_KEYS_SECRET;
       expect((await saveKey()).body?.error).toMatch(/EB_KEYS_SECRET/);
       env.EB_KEYS_SECRET = secret!;
+    });
+
+    describe('procedura guidata', () => {
+      const TOKEN = 'eyJhbGciOi.eyJzdWIiOi.firma_di-prova';
+      const COMMAND = `curl -X POST -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" -d "{}" https://enablebanking.com/api/applications`;
+      let pair: { publicKey: string; privateKey: string };
+      beforeAll(async () => {
+        pair = {
+          publicKey: (await exportSPKI(publicKeys.get(OWN_APP)!)).trim(),
+          privateKey: ownKey.trim(),
+        };
+      });
+      const start = () => call('PUT', '/bank/app/draft', pair);
+      const register = (command = COMMAND) =>
+        call<{ error: string } | undefined>('POST', '/bank/app/register', {
+          command,
+          email: ANNA,
+        });
+      const check = (body: object = {}) =>
+        call<{ active?: boolean; error?: string }>(
+          'POST',
+          '/bank/app/check',
+          body,
+        );
+
+      it('registra, aspetta l’attivazione e poi usa la chiave', async () => {
+        expect((await start()).status).toBe(204);
+        // Una seconda scheda non sostituisce le chiavi già mostrate.
+        const other = { ...pair, publicKey: pair.publicKey.replace('M', 'N') };
+        await call('PUT', '/bank/app/draft', other);
+        expect((await state()).bankAppDraft).toEqual({
+          appId: null,
+          publicKey: pair.publicKey,
+        });
+
+        expect((await register()).status).toBe(204);
+        expect(registered).toEqual([
+          {
+            token: `Bearer ${TOKEN}`,
+            body: expect.objectContaining({
+              certificate: pair.publicKey,
+              environment: 'PRODUCTION',
+              redirect_urls: [`${ORIGIN}/api/bank/callback`],
+              gdpr_email: ANNA,
+            }),
+          },
+        ]);
+        // Ripetere l'invio non crea una seconda app.
+        await register();
+        expect(registered).toHaveLength(1);
+
+        application.active = false;
+        expect((await check()).body).toEqual({ active: false });
+        expect(await state()).toMatchObject({
+          bankApp: 'worker',
+          bankAppDraft: { appId: OWN_APP },
+        });
+        const draft = await env.DB.prepare(
+          'SELECT * FROM bank_app_drafts',
+        ).first();
+        expect(JSON.stringify(draft)).not.toContain(ownKey.split('\n')[1]);
+        expect(JSON.stringify(draft)).not.toContain(TOKEN);
+
+        application.active = true;
+        expect((await check()).body).toEqual({ active: true });
+        expect(await state()).toMatchObject({
+          bankApp: 'own',
+          bankAppDraft: null,
+        });
+        // Il conto creato per il collegamento prende il saldo della banca.
+        const id = await account('Nuovo', INTESA);
+        bankRows = [tx('a', ago(1), -5_00, 'UNO')];
+        await connect(id);
+        expect(calls.at(-1)!.kid).toBe(OWN_APP);
+        const { accounts } = (await call<Bootstrap>('GET', '/bootstrap')).body;
+        expect(accounts.find((item) => item.id === id)).toMatchObject({
+          balance: 123_45,
+          openingBalance: 128_45,
+        });
+      });
+
+      it('accetta l’app registrata a mano e spiega gli errori', async () => {
+        expect((await check()).body.error).toMatch(/ricomincia/);
+        await start();
+        expect((await register('curl senza codice')).status).toBe(400);
+        panel = () => Response.json({}, { status: 401 });
+        expect((await register()).body!.error).toMatch(/scaduto/);
+        panel = () => Response.json({ error: {} }, { status: 400 });
+        expect((await register()).body!.error).toMatch(/A mano/);
+        expect((await state()).bankAppDraft!.appId).toBeNull();
+
+        expect((await check({ appId: 'x' })).status).toBe(400);
+        application.redirect_urls = [];
+        expect((await check({ appId: OWN_APP })).body.error).toMatch(
+          /redirect/,
+        );
+        application.redirect_urls = [`${ORIGIN}/api/bank/callback`];
+        expect((await check({ appId: OWN_APP })).body.active).toBe(true);
+      });
+
+      it('con una chiave nuova chiede di rinnovare le banche', async () => {
+        await saveKey();
+        await connect(await account('Conto', INTESA));
+        // La stessa chiave, caricata di nuovo, non cambia nulla.
+        await saveKey();
+        expect((await state()).connections[0]!.lastError).toBeNull();
+
+        const NEW_APP = '99999999-2222-4333-8444-555555555555';
+        publicKeys.set(NEW_APP, publicKeys.get(OWN_APP)!);
+        await start();
+        await check({ appId: NEW_APP });
+        const [login] = (await state()).connections;
+        expect(login!.lastError).toMatch(/Rinnova/);
+        await call('POST', '/bank/connect', { connectionId: login!.id });
+        expect(calls.at(-1)!.kid).toBe(NEW_APP);
+      });
     });
 
     it('un conto cointestato resta a chi l’ha collegato per primo', async () => {
@@ -877,6 +1045,27 @@ describe('sincronizzazione', () => {
     ).toBe(204);
     expect((await state()).bankAccounts).toEqual([]);
     expect(await all()).toHaveLength(1);
+  });
+
+  it('dice alla banca che la persona è presente solo quando lo è', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    bankRows = [tx('r1', ago(1), -5_00, 'UNO'), tx('r2', ago(1), -6_00, 'DUE')];
+    const reads = () =>
+      calls.splice(0).filter((item) => item.path.startsWith('/accounts/'));
+    await connect(id);
+    expect(reads().map((item) => item.psu)).toEqual([
+      PRESENT,
+      PRESENT,
+      PRESENT,
+    ]);
+    await runDaily(env);
+    expect(reads().map((item) => item.psu)).toEqual([{}, {}, {}]);
+
+    // O tutti gli header o nessuno: un solo tentativo in più, poi senza.
+    picky = true;
+    expect((await sync()).body.errors).toEqual([]);
+    expect(reads().map((item) => item.psu)).toEqual([PRESENT, {}, {}, {}]);
+    expect(await all()).toHaveLength(2);
   });
 
   it('il lavoro giornaliero aggiorna il valore del titolo', async () => {
