@@ -7,7 +7,7 @@ Enable Banking chiede a ogni app l'indirizzo di un'informativa e delle condizion
 ## Dati personali
 
 - **Chi li gestisce:** la persona o la famiglia che ha installato Cash. Non c'è un servizio centrale: chi sviluppa Cash non riceve né può vedere i dati.
-- **Quali sono:** nome, saldo e movimenti dei conti che autorizzi, in sola lettura.
+- **Quali sono:** nome, saldo e movimenti dei conti che autorizzi, in sola lettura. Se la scrivi nel profilo, anche la data di nascita.
 - **Quando premi Aggiorna ora o autorizzi la banca:** Cash manda alla tua banca, tramite Enable Banking, il tuo indirizzo IP e i dati tecnici del browser, per dimostrare che sei presente. Non li salva.
 - **Quali campi compila la banca:** Cash annota solo i nomi dei campi e quante volte sono compilati, mai il contenuto.
 - **Quando fotografi uno scontrino:** la foto va a Cloudflare, che la legge e, secondo le sue condizioni, non la conserva. Cash tiene solo i dati della spesa che salvi.

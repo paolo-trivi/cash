@@ -49,6 +49,18 @@ export function isIsoDate(value: string): boolean {
   );
 }
 
+/** L'età in un giorno: «8 mesi» fino ai due anni, poi «12 anni». */
+export function ageText(birthDate: string, today: string): string {
+  const [year, month, day] = birthDate.split('-').map(Number) as number[];
+  const [nowYear, nowMonth, nowDay] = today.split('-').map(Number) as number[];
+  const months = Math.max(
+    0,
+    (nowYear! - year!) * 12 + (nowMonth! - month!) - (nowDay! < day! ? 1 : 0),
+  );
+  if (months >= 24) return `${Math.floor(months / 12)} anni`;
+  return months === 1 ? '1 mese' : `${months} mesi`;
+}
+
 /** «31/12/2026» come YYYY-MM-DD. */
 export function italianDate(text: string): string | undefined {
   const match = /^(\d{2})[/.](\d{2})[/.](\d{4})$/.exec(text.trim());

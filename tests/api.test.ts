@@ -128,6 +128,7 @@ describe('conti e movimenti', () => {
       email: null,
       pendingEmail: null,
       child: false,
+      birthDate: null,
     });
     expect(state.me.email).toBe('anna@example.com');
     expect(await owners()).toEqual({ [mine]: null, [card]: carla });
@@ -218,6 +219,8 @@ describe('conti e movimenti', () => {
       email: 'dina@example.com',
       pendingEmail: null,
       child: false,
+      birthDate: null,
+      home: '',
     });
     expect(after.members).toHaveLength(before.members.length);
     expect(after.accounts[0]!.ownerId).toBe(dina);
@@ -250,6 +253,66 @@ describe('conti e movimenti', () => {
         'member_id',
       ),
     ).toBe(elsa.id);
+  });
+
+  it('salva il profilo di chi lo scrive e non tocca ciò che manca', async () => {
+    const gina = 'gina@example.com';
+    const put = (body: object) => call('PUT', '/me', body, gina);
+    const { me } = await bootstrap(gina);
+    const home = `di:${me.id}`;
+    const body = { name: 'Gina', birthDate: '1990-05-20', home };
+    expect((await put(body)).status).toBe(204);
+    // Una pagina aperta da prima manda solo il nome.
+    expect((await put({ name: 'Gina R.' })).status).toBe(204);
+    expect((await bootstrap(gina)).me).toMatchObject({
+      name: 'Gina R.',
+      birthDate: '1990-05-20',
+      home,
+    });
+    // La vista iniziale è personale: agli altri non arriva.
+    const other = await bootstrap();
+    expect(other.me.home).toBe('');
+    expect(other.members.find((item) => item.id === me.id)).not.toHaveProperty(
+      'home',
+    );
+    await put({ name: 'Gina', birthDate: null, home: '' });
+    expect((await bootstrap(gina)).me).toMatchObject({
+      birthDate: null,
+      home: '',
+    });
+    for (const wrong of [
+      { birthDate: '2999-01-01' },
+      { birthDate: '1990-02-30' },
+      { home: 'altro' },
+    ])
+      expect((await put({ name: 'Gina', ...wrong })).status).toBe(400);
+  });
+
+  it('tiene la data di nascita e la vista iniziale quando unisce due voci', async () => {
+    const birthDate = '2015-03-01';
+    const holder = await create('/members', {
+      name: 'Ivo B.',
+      birthDate,
+      accountIds: [],
+    });
+    const list = async () => (await bootstrap()).members;
+    await call('PUT', `/members/${holder}`, { name: 'Ivo B.', accountIds: [] });
+    expect((await list()).find((item) => item.id === holder)).toMatchObject({
+      birthDate,
+    });
+    const email = 'ivo@example.com';
+    const ivo = (await bootstrap(email)).me;
+    await call('PUT', '/me', { name: 'Anna', home: `di:${holder}` });
+    await call('PUT', `/members/${holder}`, {
+      name: 'Ivo B.',
+      birthDate,
+      email,
+      merge: true,
+      accountIds: [],
+    });
+    expect((await bootstrap(email)).me.birthDate).toBe(birthDate);
+    expect((await bootstrap()).me.home).toBe(`di:${ivo.id}`);
+    await call('PUT', '/me', { name: 'Anna', home: '' });
   });
 
   it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {

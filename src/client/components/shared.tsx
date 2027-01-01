@@ -237,6 +237,8 @@ export function TextField({
   type?: 'text' | 'date' | 'month' | 'email';
   required?: boolean;
   maxLength?: number;
+  min?: string;
+  max?: string;
   placeholder?: string;
   inputMode?: 'decimal';
   autoFocus?: boolean;
@@ -285,11 +287,13 @@ export function NotesField({
 
 export function ChoiceField({
   label,
+  description,
   options,
   value,
   onChange,
 }: {
   label: string;
+  description?: string;
   options: { value: string; label: string }[];
   value: string;
   onChange: (value: string) => void;
@@ -305,6 +309,7 @@ export function ChoiceField({
         value={value}
         onValueChange={onChange}
       />
+      {description ? <FieldDescription>{description}</FieldDescription> : null}
     </Field>
   );
 }
