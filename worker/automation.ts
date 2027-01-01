@@ -228,7 +228,9 @@ async function syncAccount(
       ...row,
       id: crypto.randomUUID(),
       accountId,
-      categoryId: settlement ? null : categories!.bank(row.notes),
+      categoryId: settlement
+        ? null
+        : (categories!.bank(row.notes) ?? categories!.bank(row.description)),
       transferId,
       excluded: 0,
     });
