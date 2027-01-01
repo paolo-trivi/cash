@@ -14,7 +14,7 @@ import {
   it,
   vi,
 } from 'vitest';
-import { readableDescription } from '../src/domain/bank-text';
+import { purchaseOf, readableDescription } from '../src/domain/bank-text';
 import { categorizer } from '../src/domain/categorize';
 import type {
   Bootstrap,
@@ -167,6 +167,44 @@ describe('descrizioni della banca', () => {
     ['Bonifico da Mario', 'Bonifico da Mario'],
   ])('%s', (text, expected) => {
     expect(readableDescription(text)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'PAGAMENTO POS EFFETTUATO IL 30/12/2026 ALLE ORE 12:38 MEDIANTE',
+      '2027-01-04',
+      '2026-12-30 12:38',
+    ],
+    [
+      'Pagamento POS effettuato il 30/12/2026 alle ore 1238 mediante',
+      '2026-12-30',
+      '2026-12-30 12:38',
+    ],
+    // Senza anno: quello prima, se la banca registra a gennaio.
+    [
+      'PAGAM. TRAMITE POS BAR ROMA30/12-20:59 - Carta n.1234',
+      '2027-01-02',
+      '2026-12-30 20:59',
+    ],
+    [
+      'PAGAM. TRAMITE POS NEGOZIO 1230/12-20:59 - Carta n.1234',
+      '2026-12-31',
+      '2026-12-30 20:59',
+    ],
+    [
+      'PAGAM. TRAMITE POS BAR ROMA 02/01-08:05 - Carta',
+      '2027-01-04',
+      '2027-01-02 08:05',
+    ],
+    // Date impossibili, future o troppo lontane.
+    ['PAGAMENTO POS EFFETTUATO IL 31/02/2026 ALLE ORE 12:38', '2026-03-02', ''],
+    ['PAGAMENTO POS EFFETTUATO IL 05/01/2027 ALLE ORE 12:38', '2027-01-04', ''],
+    ['PAGAM. TRAMITE POS BAR 10/06-20:59 - Carta', '2027-01-02', ''],
+    // Non è un acquisto con la carta.
+    ['INVIO BANCOMAT PAY del 30/12-20:59', '2027-01-02', ''],
+  ])('data d’acquisto: %s', (text, bankDate, expected) => {
+    const found = purchaseOf(text, bankDate);
+    expect(found ? `${found.date} ${found.time}` : '').toBe(expected);
   });
 
   it('ritrova la categoria dell’estratto Excel e delle commissioni', () => {
@@ -855,6 +893,101 @@ describe('sincronizzazione', () => {
     } finally {
       await env.DB.prepare('ALTER TABLE altrove RENAME TO bank_fields').run();
     }
+  });
+
+  const pos = (ref: string, bought: string, booked: string, amount: number) =>
+    tx(
+      ref,
+      booked,
+      amount,
+      `PAGAMENTO POS EFFETTUATO IL ${bought.split('-').reverse().join('/')} ALLE ORE 08:15 MEDIANTE LA CARTA 1234 PRESSO BAR DEMO ${ref}`,
+    );
+
+  it('dà agli acquisti la data vera, anche a quelli già arrivati', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    rowsByUid = {
+      'conto-uid': [
+        pos('a', ago(6), ago(2), -5_00),
+        pos('b', ago(3), ago(1), -5_00),
+        tx('c', ago(1), 50_00, 'STIPENDIO'),
+      ],
+    };
+    await connect(id);
+    const dates = async () =>
+      (await all()).map(({ date, time }) => [date, time]);
+    const expected = [
+      [ago(1), null],
+      [ago(3), '08:15'],
+      [ago(6), '08:15'],
+    ];
+    expect(await dates()).toEqual(expected);
+
+    // Come chi li ha ricevuti con la data contabile.
+    await env.DB.prepare(
+      'UPDATE transactions SET date = bank_date, time = NULL, bank_date = NULL',
+    ).run();
+    expect((await sync()).body).toEqual({ added: 0, errors: [] });
+    expect(await dates()).toEqual(expected);
+
+    // La banca cambia i codici: sono sempre gli stessi movimenti.
+    rowsByUid = {
+      'conto-uid': [
+        pos('x', ago(6), ago(2), -5_00),
+        pos('y', ago(3), ago(1), -5_00),
+        tx('z', ago(1), 50_00, 'STIPENDIO'),
+      ],
+    };
+    expect((await sync()).body.added).toBe(0);
+    expect(await dates()).toEqual(expected);
+    expect(await balances()).toEqual({ Conto: 123_45 });
+
+    // Un estratto può avere la data d'acquisto oppure quella contabile.
+    expect(
+      (
+        await importRows([
+          importRow(id, { date: ago(6) }),
+          importRow(id, { date: ago(1), amount: -5_00 }),
+        ])
+      ).body,
+    ).toEqual({ added: 0, present: 2 });
+    expect(await balances()).toEqual({ Conto: 123_45 });
+  });
+
+  it('dietro a un estratto recupera gli acquisti registrati dopo il suo inizio', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    const statement = (rows: unknown[]) =>
+      call('POST', '/imports', {
+        fileName: 'estratto.xlsx',
+        rows,
+        coverage: { accountId: id, from: ago(150), to: ago(100) },
+      });
+    // La seconda riga ha la data contabile, sei giorni dopo l'acquisto.
+    await statement([
+      importRow(id, { date: ago(149), amount: -30_00 }),
+      importRow(id, { date: ago(140), amount: -40_00 }),
+    ]);
+    rowsByUid = { 'conto-uid': [pos('n', ago(3), ago(1), -5_00)] };
+    history = {
+      'conto-uid': [
+        [
+          pos('prima', ago(152), ago(148), -7_00),
+          pos('uguale', ago(149), ago(146), -30_00),
+          pos('contabile', ago(146), ago(140), -40_00),
+          pos('dentro', ago(130), ago(127), -99_00),
+        ],
+      ],
+    };
+    await connect(id);
+    expect(await recover()).toEqual([
+      { accountId: id, from: ago(148), added: 1 },
+    ]);
+    expect((await all()).map(({ date, amount }) => [date, amount])).toEqual([
+      [ago(3), -5_00],
+      [ago(140), -40_00],
+      [ago(149), -30_00],
+      [ago(152), -7_00],
+    ]);
+    expect(await balances()).toEqual({ Conto: 123_45 });
   });
 
   it('unisce i vecchi bonifici in famiglia quando arriva l’altro lato', async () => {

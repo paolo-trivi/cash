@@ -8,7 +8,7 @@ import type {
 } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
-import { readableDescription } from '../src/domain/bank-text';
+import { purchaseOf, readableDescription } from '../src/domain/bank-text';
 import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
@@ -48,7 +48,11 @@ const message = (cause: unknown) =>
 
 interface BankRow {
   ref: string;
+  /** Il giorno dell'acquisto, se la banca lo scrive. */
   date: string;
+  time: string | null;
+  /** Il giorno in cui la banca l'ha registrato. */
+  bankDate: string;
   description: string;
   notes: string;
   amount: number;
@@ -108,6 +112,9 @@ export function readTransactions(
       {
         ref,
         date,
+        time: null,
+        ...purchaseOf(text, date),
+        bankDate: date,
         amount,
         description: readableDescription(text).slice(0, 120).trim(),
         // L'IBAN dell'altra parte dice se il denaro resta in famiglia.
@@ -158,6 +165,7 @@ async function loanCapital(
 interface Stored {
   id: string;
   date: string;
+  bankDate: string | null;
   amount: number;
   ref: string | null;
   notes: string;
@@ -180,20 +188,25 @@ interface Target {
 async function refuseCopy(
   db: D1Database,
   target: Target,
-  fetched: { ref: string; date: string; amount: number }[],
+  fetched: { ref: string; bankDate: string; amount: number }[],
 ): Promise<void> {
   const copy = await db
     .prepare(
       `SELECT a.name, count(*) AS count FROM json_each(?1) r
         JOIN transactions t ON t.bank_ref = r.value ->> 'ref'
-          AND t.amount = r.value ->> 'amount' AND t.date = r.value ->> 'date'
+          AND t.amount = r.value ->> 'amount' 
+          AND coalesce(t.bank_date, t.date) = r.value ->> 'date'
         JOIN accounts a ON a.id = t.account_id
         WHERE t.account_id <> ?2
         GROUP BY a.id ORDER BY count DESC LIMIT 1`,
     )
     .bind(
       JSON.stringify(
-        fetched.map(({ ref, date, amount }) => ({ ref, date, amount })),
+        fetched.map(({ ref, bankDate, amount }) => ({
+          ref,
+          date: bankDate,
+          amount,
+        })),
       ),
       target.accountId,
     )
@@ -223,13 +236,13 @@ export async function matchRows(
   fetched: BankRow[],
   from: string,
 ): Promise<{ fresh: BankRow[]; claimed: Claim[] }> {
-  const dates = fetched.map((row) => row.date).sort();
+  const dates = fetched.flatMap((row) => [row.date, row.bankDate]).sort();
   const { results: stored } = await db
     .prepare(
-      `SELECT id, date, amount, bank_ref AS ref, notes,
+      `SELECT id, date, bank_date AS bankDate, amount, bank_ref AS ref, notes,
           description || ' ' || notes AS text
         FROM transactions WHERE account_id = ?1
-          AND (date BETWEEN ?2 AND ?3
+          AND (date BETWEEN ?2 AND ?3 OR bank_date BETWEEN ?2 AND ?3
             OR bank_ref IN (SELECT value FROM json_each(?4)))`,
     )
     .bind(
@@ -258,14 +271,14 @@ export async function matchRows(
   });
   const fromBank = ({ ref }: Stored) =>
     ref !== null && !ref.startsWith('carta:');
-  const claimed: { id: string; ref: string }[] = [];
+  const claimed: Claim[] = [];
   const claim = (candidates: Stored[], tolerance: number) => {
     const matches = reconcile(rows, candidates, tolerance);
     rows = rows.filter((row, index) => {
       const match = matches[index];
       if (match === undefined) return true;
       const item = candidates[match]!;
-      claimed.push({ id: item.id, ref: row.ref });
+      claimed.push({ id: item.id, ref: row.ref, bankDate: row.bankDate });
       if (item.ref) byRef.delete(item.ref);
       return false;
     });
@@ -274,7 +287,10 @@ export async function matchRows(
   // importati da un file o in attesa del loro accredito sulla carta.
   claim(
     stored.filter(
-      (item) => fromBank(item) && !seen.has(item) && item.date >= from,
+      (item) =>
+        fromBank(item) &&
+        !seen.has(item) &&
+        (item.bankDate ?? item.date) >= from,
     ),
     0,
   );
@@ -292,6 +308,7 @@ export async function matchRows(
 interface Claim {
   id: string;
   ref: string;
+  bankDate: string;
 }
 const chunks = <T>(list: T[], size = 500): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, index) =>
@@ -314,10 +331,10 @@ export function claimStatements(db: D1Database, claimed: Claim[]) {
     ...parts.map((part) =>
       db
         .prepare(
-          `UPDATE transactions SET bank_ref = (
-              SELECT value ->> 'ref' FROM json_each(?1)
-              WHERE value ->> 'id' = transactions.id)
-            WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))`,
+          `UPDATE transactions SET bank_ref = c.value ->> 'ref',
+              bank_date = c.value ->> 'bankDate'
+            FROM json_each(?1) c
+            WHERE transactions.id = c.value ->> 'id'`,
         )
         .bind(part),
     ),
@@ -353,15 +370,54 @@ export const insertStatements = (
   chunks(rows).map((part) =>
     db
       .prepare(
-        `INSERT INTO transactions (id, date, description, amount, account_id,
-            category_id, notes, excluded, bank_ref, created_by)
-          SELECT value ->> 'id', value ->> 'date', value ->> 'description',
+        `INSERT INTO transactions (id, date, time, bank_date, description, amount,
+            account_id, category_id, notes, excluded, bank_ref, created_by)
+          SELECT value ->> 'id', value ->> 'date', value ->> 'time',
+            value ->> 'bankDate', value ->> 'description',
             value ->> 'amount', value ->> 'accountId', value ->> 'categoryId',
             value ->> 'notes', value ->> 'excluded', value ->> 'ref', ?2
           FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING`,
       )
       .bind(JSON.stringify(part), createdBy),
   );
+
+/**
+ * Dà la data vera agli acquisti arrivati quando Cash usava quella contabile.
+ * Restano come sono le righe di un estratto, che ha già la data giusta, e i
+ * trasferimenti, che hanno la stessa data sui due lati.
+ */
+async function correctDates(db: D1Database): Promise<void> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, date, notes, transfer_id AS transferId FROM transactions
+        WHERE bank_ref IS NOT NULL AND bank_date IS NULL
+          AND import_key IS NULL`,
+    )
+    .all<{
+      id: string;
+      date: string;
+      notes: string;
+      transferId: string | null;
+    }>();
+  if (!results.length) return;
+  const rows = results.map(({ id, date, notes, transferId }) => ({
+    id,
+    ...(transferId ? undefined : purchaseOf(notes, date)),
+  }));
+  await db.batch(
+    chunks(rows).map((part) =>
+      db
+        .prepare(
+          `UPDATE transactions SET bank_date = date,
+              date = coalesce(r.value ->> 'date', date),
+              time = coalesce(time, r.value ->> 'time')
+            FROM json_each(?) r WHERE transactions.id = r.value ->> 'id'
+              AND bank_date IS NULL`,
+        )
+        .bind(JSON.stringify(part)),
+    ),
+  );
+}
 
 async function syncAccount(
   db: D1Database,
@@ -394,7 +450,11 @@ async function syncAccount(
     PENDING,
   )
     .filter((row) => !refs.has(row.ref))
-    .map(({ date, amount, description }) => ({ date, amount, description }));
+    .map(({ bankDate, amount, description }) => ({
+      date: bankDate,
+      amount,
+      description,
+    }));
   const {
     booked: balance,
     spendable,
@@ -417,6 +477,8 @@ async function syncAccount(
           accountId: loanId,
           ref: `rata:${row.ref}`,
           date: row.date,
+          time: null,
+          bankDate: row.bankDate,
           description: 'Quota capitale rata mutuo',
           notes: 'La rata intera è tra le uscite del conto',
           amount: capital,
@@ -558,6 +620,7 @@ export async function syncBanks(
     }>();
   // Se l'unione di uno storico si è fermata a metà, prima si completa.
   await settleHistory(db);
+  await correctDates(db);
   let added = 0;
   const errors: string[] = [];
   for (const login of logins) {
@@ -625,7 +688,7 @@ export async function matchReceipts(db: D1Database): Promise<number> {
     db.prepare(`SELECT id, date, merchant, amount, notes,
         member_id AS memberId FROM paypal_receipts
       WHERE transaction_id IS NULL ORDER BY date, id`),
-    db.prepare(`SELECT t.id, t.date, t.amount, t.notes,
+    db.prepare(`SELECT t.id, coalesce(t.bank_date, t.date) AS date, t.amount, t.notes,
         t.account_id AS accountId, a.owner_id AS ownerId
       FROM transactions t JOIN accounts a ON a.id = t.account_id
       WHERE t.amount < 0 AND t.transfer_id IS NULL
@@ -634,7 +697,7 @@ export async function matchReceipts(db: D1Database): Promise<number> {
         AND t.description NOT LIKE '%(PayPal)'
         AND NOT EXISTS (
           SELECT 1 FROM paypal_receipts r WHERE r.transaction_id = t.id)
-      ORDER BY t.date`),
+      ORDER BY 2`),
   ])) as unknown as [
     D1Result<{
       id: string;

@@ -40,6 +40,10 @@ Dopo l'autorizzazione Cash recupera da solo tutti i movimenti che la banca conse
 - **Mutuo:** le vecchie rate non riducono di nuovo il debito, che resta quello di oggi.
 - **Ancora più indietro:** importa gli estratti conto scaricati dal sito della banca.
 
+### Data degli acquisti
+
+La banca registra un acquisto con la carta di debito anche diversi giorni dopo. Se nel testo scrive la data e l'ora vere, come fa Intesa Sanpaolo, Cash usa quelle: la spesa finisce nel giorno e nel mese giusti. Il saldo di oggi non cambia.
+
 ### Durata
 
 L'autorizzazione dura quanto permette la banca, al massimo 180 giorni. Cash avvisa due settimane prima della scadenza: basta premere **Rinnova**.
