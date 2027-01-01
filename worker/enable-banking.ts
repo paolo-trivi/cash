@@ -229,6 +229,8 @@ export async function enableBanking(
     async balance(uid: string): Promise<{
       booked: Balance | undefined;
       spendable: Balance | undefined;
+      /** Tutti i saldi, come arrivano. */
+      raw: Balance[];
     }> {
       const { balances } = await read<{ balances: Balance[] }>(
         `/accounts/${encodeURIComponent(uid)}/balances`,
@@ -242,8 +244,12 @@ export async function enableBanking(
         booked: first('CLBD', 'ITBD', 'CLAV', 'ITAV'),
         // Disponibile adesso, a fine giornata, oppure previsto.
         spendable: first('ITAV', 'CLAV', 'XPCD'),
+        raw: balances,
       };
     },
+    /** La scheda del conto, che di solito arriva solo con il consenso. */
+    details: (uid: string) =>
+      read<unknown>(`/accounts/${encodeURIComponent(uid)}/details`),
     /** Una pagina di tutto ciò che la banca conserva, anche vuota. */
     history(uid: string, key: string | null) {
       const query = new URLSearchParams({ strategy: 'longest' });

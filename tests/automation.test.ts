@@ -495,6 +495,8 @@ describe('sincronizzazione', () => {
           ],
         });
       const uid = url.pathname.split('/')[2]!;
+      if (url.pathname.endsWith('/details'))
+        return Response.json({ uid, credit_limit: null, usage: 'PRIV' });
       if (url.searchParams.get('strategy') === 'longest') {
         const page = Number(url.searchParams.get('continuation_key') ?? 0);
         const failed = historyFailure?.(page);
@@ -788,6 +790,71 @@ describe('sincronizzazione', () => {
       (calls.findLast((item) => item.path === '/auth')!.body as AuthBody).access
         .transactions_extended_history,
     ).toBe(false);
+  });
+
+  it('annota quali campi compila la banca, mai il contenuto', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    const rows = [
+      tx('segreto-1', ago(1), -5_00, 'NEGOZIO SEGRETO', {
+        merchant_category_code: '5411',
+        creditor: { name: null, 'Mario Rossi 12': 'x' },
+      }),
+      tx('segreto-2', ago(2), -6_00, 'NEGOZIO SEGRETO', {
+        merchant_category_code: '',
+      }),
+    ];
+    rowsByUid = { 'conto-uid': rows };
+    history = { 'conto-uid': [[rows[0]], [rows[1]]] };
+    await connect(id);
+    await recover();
+    const read = async () =>
+      (
+        await env.DB.prepare(
+          `SELECT part || ':' || field AS name, filled, variants
+            FROM bank_fields WHERE bank_account_id = 'conto-hash'`,
+        ).all<{ name: string; filled: number; variants: number }>()
+      ).results;
+    const fields = await read();
+    const count = (name: string) => {
+      const row = fields.find((item) => item.name === name);
+      return row && [row.filled, row.variants];
+    };
+    for (const part of ['transactions', 'history']) {
+      expect(count(`${part}:`)).toEqual([2, 0]);
+      expect(count(`${part}:merchant_category_code`)).toEqual([1, 1]);
+      expect(count(`${part}:creditor.name`)).toEqual([0, 0]);
+      expect(count(`${part}:creditor.(altro)`)).toEqual([1, 1]);
+    }
+    expect(count('transactions:entry_reference')).toEqual([2, 2]);
+    expect(count('transactions:remittance_information')).toEqual([2, 1]);
+    expect(count('balances:CLBD.balance_amount.amount')).toEqual([1, 1]);
+    expect(count('account:product')).toEqual([1, 1]);
+    expect(JSON.stringify(fields)).not.toMatch(/segreto|rossi|5411|123\.45/i);
+
+    // Chi era già collegato: la scheda del conto si chiede una volta sola, e
+    // una nuova lettura sostituisce i conteggi.
+    await env.DB.prepare(
+      "DELETE FROM bank_fields WHERE part = 'account'",
+    ).run();
+    await sync();
+    await sync();
+    expect(calls.filter((item) => item.path.endsWith('/details'))).toHaveLength(
+      1,
+    );
+    expect(await read()).toEqual(
+      expect.arrayContaining([
+        { name: 'transactions:', filled: 2, variants: 0 },
+        { name: 'account:credit_limit', filled: 0, variants: 0 },
+      ]),
+    );
+
+    // Un errore nell'annotare non ferma la lettura.
+    await env.DB.prepare('ALTER TABLE bank_fields RENAME TO altrove').run();
+    try {
+      expect((await sync()).body).toEqual({ added: 0, errors: [] });
+    } finally {
+      await env.DB.prepare('ALTER TABLE altrove RENAME TO bank_fields').run();
+    }
   });
 
   it('unisce i vecchi bonifici in famiglia quando arriva l’altro lato', async () => {

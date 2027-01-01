@@ -17,6 +17,7 @@ import {
   type EnableBanking,
   type Presence,
 } from './enable-banking';
+import { recordAccount, recordFields } from './bank-fields';
 import { appOf, canStoreKeys, draftOf, keysFor } from './bank-keys';
 import type { Env } from './env';
 import {
@@ -394,7 +395,11 @@ async function syncAccount(
   )
     .filter((row) => !refs.has(row.ref))
     .map(({ date, amount, description }) => ({ date, amount, description }));
-  const { booked: balance, spendable } = await bank.balance(target.uid);
+  const {
+    booked: balance,
+    spendable,
+    raw: balances,
+  } = await bank.balance(target.uid);
 
   if (!target.syncedTo) await refuseCopy(db, target, fetched);
   const { fresh, claimed } = await matchRows(db, accountId, fetched, from);
@@ -443,6 +448,14 @@ async function syncAccount(
   ]);
   if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
+  await recordFields(db, target.bankAccountId, 'transactions', list);
+  await recordFields(
+    db,
+    target.bankAccountId,
+    'balances',
+    // Il tipo di saldo è un codice: distingue i saldi che la banca dà.
+    balances.map((item) => ({ [item.balance_type]: item })),
+  );
   return results
     .slice(claims.length, claims.length + inserts.length)
     .reduce((sum, result) => sum + result.meta.changes, 0);
@@ -575,6 +588,9 @@ export async function syncBanks(
             { ...account, createdBy: login.memberId },
             today,
           );
+        if (present?.memberId === login.memberId)
+          for (const { bankAccountId, uid } of accounts)
+            await recordAccount(db, bankAccountId, () => bank.details(uid));
       }
     } catch (cause) {
       if (!(cause instanceof BankError)) console.error(cause);
@@ -1009,6 +1025,8 @@ export async function finishConnection(
         ),
     ),
   ]);
+  for (const account of accounts)
+    await recordFields(db, account.identification_hash, 'account', [account]);
   // Con un solo conto, o una sola carta, del tipo chiesto l'abbinamento è
   // certo; gli altri li sceglie l'utente.
   const wanted = request.accountId
