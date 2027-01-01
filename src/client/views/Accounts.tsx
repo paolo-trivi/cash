@@ -30,6 +30,7 @@ import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
 import { AutomationCard } from '@/components/AutomationCard';
+import { SpendableNote } from '@/components/PendingPayments';
 import {
   ChoiceField,
   ConfirmDialog,
@@ -449,6 +450,7 @@ function AccountCard({
             <ChevronRight aria-hidden="true" className="-mr-1 size-4" />
           </button>
         </div>
+        <SpendableNote account={account} />
         <Coverage accountId={account.id} />
         {account.quotedAt ? (
           <p className="text-xs opacity-75">

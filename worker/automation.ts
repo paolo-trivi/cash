@@ -1,6 +1,11 @@
 import { categorizer, type Categorized } from '../src/domain/categorize';
 import { shiftDays } from '../src/domain/dates';
-import type { Automation, Member, Rule } from '../src/domain/model';
+import type {
+  Automation,
+  BankAccount,
+  Member,
+  Rule,
+} from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
 import { readableDescription } from '../src/domain/bank-text';
@@ -49,9 +54,13 @@ interface BankRow {
   transferId: string | null;
 }
 
+/** Gli stati dei pagamenti fatti ma non ancora registrati dalla banca. */
+const PENDING = ['PDNG', 'HOLD'];
+
 /** Solo movimenti contabilizzati in euro: quelli in attesa possono cambiare. */
 export function readTransactions(
   list: BankTransaction[],
+  statuses = ['BOOK'],
 ): Omit<BankRow, 'id' | 'categoryId' | 'transferId'>[] {
   const seen = new Map<string, number>();
   const refs = new Set<string>();
@@ -59,7 +68,7 @@ export function readTransactions(
     const date = item.transaction_date ?? item.booking_date ?? item.value_date;
     const cents = centsFromNumber(Number(item.transaction_amount.amount));
     if (
-      item.status !== 'BOOK' ||
+      !statuses.includes(item.status) ||
       item.transaction_amount.currency !== 'EUR' ||
       !date ||
       !cents
@@ -199,6 +208,11 @@ async function refuseCopy(
   );
 }
 
+const balanceCents = (balance?: { balance_amount: { amount: string } }) =>
+  balance
+    ? (centsFromNumber(Number(balance.balance_amount.amount)) ?? null)
+    : null;
+
 async function syncAccount(
   db: D1Database,
   bank: EnableBanking,
@@ -217,8 +231,21 @@ async function syncAccount(
   const known = target.syncedTo ?? last?.date;
   const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
   const from = resumed > oldest ? resumed : oldest;
-  const fetched = readTransactions(await bank.transactions(target.uid, from));
-  const balance = await bank.balance(target.uid);
+  const list = await bank.transactions(target.uid, from);
+  const fetched = readTransactions(list);
+  const refs = new Set(fetched.map((row) => row.ref));
+  const pending = readTransactions(
+    // Chi è ancora in attesa può non avere una data.
+    list.map((item) => ({
+      ...item,
+      transaction_date:
+        item.transaction_date ?? item.booking_date ?? item.value_date ?? today,
+    })),
+    PENDING,
+  )
+    .filter((row) => !refs.has(row.ref))
+    .map(({ date, amount, description }) => ({ date, amount, description }));
+  const { booked: balance, spendable } = await bank.balance(target.uid);
 
   const dates = fetched.map((row) => row.date).sort();
   const { results: stored } = await db
@@ -349,15 +376,16 @@ async function syncAccount(
       .bind(JSON.stringify(inserts), createdBy),
     db
       .prepare(
-        `UPDATE bank_login_accounts SET synced_to = ?, balance = ?, balance_date = ?
+        `UPDATE bank_login_accounts SET synced_to = ?, balance = ?,
+            balance_date = ?, spendable = ?, pending = ?
           WHERE id = ?`,
       )
       .bind(
         today,
-        balance
-          ? (centsFromNumber(Number(balance.balance_amount.amount)) ?? null)
-          : null,
+        balanceCents(balance),
         balance ? (balance.reference_date ?? today) : null,
+        balanceCents(spendable),
+        JSON.stringify(pending),
         target.bankAccountId,
       ),
   ]);
@@ -897,7 +925,7 @@ export async function automationState(
       ORDER BY l.bank, m.name, l.id`),
     db.prepare(`SELECT id, login_id AS connectionId, name, kind,
         account_id AS accountId, uid IS NOT NULL AS available, balance,
-        balance_date AS balanceDate
+        balance_date AS balanceDate, spendable, pending
       FROM bank_login_accounts ORDER BY name, id`),
     db.prepare(
       "SELECT value FROM settings WHERE key = 'forwarding_confirmation'",
@@ -905,7 +933,7 @@ export async function automationState(
     db.prepare('SELECT max(created_at) AS at FROM paypal_receipts'),
   ])) as unknown as [
     D1Result<Automation['connections'][number]>,
-    D1Result<Automation['bankAccounts'][number]>,
+    D1Result<Omit<BankAccount, 'pending'> & { pending: string }>,
     D1Result<{ value: string }>,
     D1Result<{ at: string | null }>,
   ];
@@ -917,6 +945,7 @@ export async function automationState(
     bankAccounts: accounts.results.map((row) => ({
       ...row,
       available: Boolean(row.available),
+      pending: JSON.parse(row.pending) as BankAccount['pending'],
     })),
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,
     forwardingConfirmation: confirmation.results[0]?.value ?? null,

@@ -283,6 +283,7 @@ describe('sincronizzazione', () => {
   /** Movimenti diversi per conto, al posto di `bankRows`. */
   let rowsByUid: Record<string, unknown[]>;
   let application: Record<string, unknown>;
+  let extraBalances: unknown[];
   /** Le registrazioni arrivate al pannello di Enable Banking. */
   let registered: { token: string | null; body: Record<string, unknown> }[];
   let panel: () => Response;
@@ -477,6 +478,7 @@ describe('sincronizzazione', () => {
               balance_amount: { currency: 'EUR', amount: '123.45' },
               reference_date: today,
             },
+            ...extraBalances,
           ],
         });
       const uid = url.pathname.split('/')[2]!;
@@ -504,6 +506,7 @@ describe('sincronizzazione', () => {
     who = ANNA;
     consent = BANK_ACCOUNTS;
     rowsByUid = {};
+    extraBalances = [];
     registered = [];
     panel = () => Response.json({ app_id: OWN_APP });
     application = {
@@ -589,6 +592,49 @@ describe('sincronizzazione', () => {
     ).toEqual({ added: 1, present: 1 });
     expect(await all()).toHaveLength(6);
     expect((await sync()).body.added).toBe(0);
+  });
+
+  it('tiene i pagamenti in sospeso fuori dai movimenti finché non sono registrati', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    const waiting = {
+      status: 'PDNG',
+      booking_date: null,
+      value_date: null,
+    };
+    extraBalances = [
+      {
+        balance_type: 'ITAV',
+        balance_amount: { currency: 'EUR', amount: '100.00' },
+      },
+    ];
+    rowsByUid = {
+      'conto-uid': [
+        tx('a', ago(1), -5_00, 'REGISTRATO'),
+        tx('a', ago(1), -5_00, 'REGISTRATO', { status: 'PDNG' }),
+        tx(null, today, -23_45, 'NEGOZIO DEMO', waiting),
+      ],
+    };
+    await connect(id);
+    const row = async () =>
+      (await state()).bankAccounts.find((item) => item.accountId === id)!;
+    expect(await all()).toHaveLength(1);
+    expect(await row()).toMatchObject({
+      balance: 123_45,
+      spendable: 100_00,
+      pending: [{ date: today, amount: -23_45, description: 'NEGOZIO DEMO' }],
+    });
+
+    // Quando la banca lo registra, con altro codice e testo, c'è una volta sola.
+    extraBalances = [];
+    rowsByUid = {
+      'conto-uid': [
+        tx('a', ago(1), -5_00, 'REGISTRATO'),
+        tx('b', today, -23_45, 'POS NEGOZIO DEMO ROMA'),
+      ],
+    };
+    await sync();
+    expect(await all()).toHaveLength(2);
+    expect(await row()).toMatchObject({ spendable: null, pending: [] });
   });
 
   it('distingue righe identiche senza identificativo della banca', async () => {

@@ -338,6 +338,15 @@ export interface BankAccount {
   available: boolean;
   balance: number | null;
   balanceDate: string | null;
+  /** Il saldo disponibile, se la banca lo dà. */
+  spendable: number | null;
+  /** Pagamenti non ancora registrati: non sono movimenti e non contano. */
+  pending: PendingPayment[];
+}
+export interface PendingPayment {
+  date: string;
+  amount: number;
+  description: string;
 }
 /** L'app di Enable Banking che sto registrando con la procedura guidata. */
 export interface BankAppDraft {
