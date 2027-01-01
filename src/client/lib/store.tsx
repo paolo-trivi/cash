@@ -11,17 +11,31 @@ import {
 import { RotateCw } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import type { Bootstrap, Transaction } from '@domain/model';
-import { countedTransactions } from '@domain/summary';
+import { FAMILY, scopes, type Scope } from '@domain/owners';
+import {
+  type Period,
+  periodMonth,
+  periodRange,
+  shiftPeriod,
+} from '@domain/periods';
+import { countedTransactions, inRange } from '@domain/summary';
 import { LaunchIntro, LogoImages } from '@/components/Brand';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { api, newVersion, SessionExpired } from './api';
 
 interface Store extends Bootstrap {
-  /** Il mese scelto, «YYYY-MM»: determina anche l'anno caricato. */
+  /** Il periodo della Panoramica: un mese, un anno o due date. */
+  period: Period;
+  setPeriod: (period: Period) => void;
+  /** Il mese «YYYY-MM» e l'anno delle sezioni che ne mostrano uno solo. */
   month: string;
-  setMonth: (month: string) => void;
   year: number;
+  /** Di chi sono i conti in Panoramica e Analisi. */
+  scope: Scope;
+  setScope: (scope: Scope) => void;
+  /** I movimenti letti: almeno l'anno, il periodo e quello prima. */
+  loaded: Transaction[];
   /** Tutti i movimenti dell'anno scelto. */
   transactions: Transaction[];
   /** Solo quelli che contano nei totali. */
@@ -40,15 +54,12 @@ export function useStore(): Store {
   return store;
 }
 
-const load = async (year: number) => {
+const load = async (from: string, to: string) => {
   const [data, transactions] = await Promise.all([
     api<Bootstrap>('GET', '/bootstrap'),
-    api<Transaction[]>(
-      'GET',
-      `/transactions?from=${year}-01-01&to=${year}-12-31`,
-    ),
+    api<Transaction[]>('GET', `/transactions?from=${from}&to=${to}`),
   ]);
-  return { data, transactions, year };
+  return { data, transactions, from, to };
 };
 
 /** Al ritorno sull'app i dati si rileggono se hanno almeno questa età. */
@@ -68,10 +79,16 @@ function reloadPage() {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [month, setMonth] = useState(() => localDate().slice(0, 7));
+  const [period, setPeriod] = useState(() => localDate().slice(0, 7));
+  const [chosenScope, setScope] = useState(FAMILY);
   const [state, setState] = useState<Awaited<ReturnType<typeof load>>>();
   const [error, setError] = useState<Error>();
+  const month = periodMonth(period, localDate());
   const year = Number(month.slice(0, 4));
+  // Anni interi, per non rileggere a ogni mese. Il periodo prima serve ai
+  // confronti: quello di gennaio sta nell'anno precedente.
+  const from = `${periodRange(shiftPeriod(period, -1)).from.slice(0, 4)}-01-01`;
+  const to = `${periodRange(period).to.slice(0, 4)}-12-31`;
   // Solo l'ultima richiesta partita può aggiornare la pagina.
   const latest = useRef(0);
   const loaded = useRef({ at: 0, month });
@@ -79,7 +96,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const next = await load(year);
+      const next = await load(from, to);
       if (request !== latest.current) return;
       loaded.current.at = Date.now();
       setState(next);
@@ -89,7 +106,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setError(cause as Error);
       return cause;
     }
-  }, [year]);
+  }, [from, to]);
   useEffect(() => void reload(), [reload]);
 
   // L'app aggiunta alla schermata Home resta aperta per giorni: quando torna
@@ -106,7 +123,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const before = loaded.current.month;
       if (today !== before) {
         loaded.current.month = today;
-        setMonth((chosen) => (chosen === before ? today : chosen));
+        setPeriod((chosen) => (chosen === before ? today : chosen));
       }
       const cause = await reload();
       if (cause instanceof SessionExpired || (!cause && (await newVersion())))
@@ -145,20 +162,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store | undefined>(() => {
     if (!state) return undefined;
-    // Durante un cambio di anno non si mostrano i dati di quello precedente.
-    const transactions = state.year === year ? state.transactions : [];
+    // Finché manca una parte dei movimenti, i totali sarebbero sbagliati.
+    const loading = state.from > from || state.to < to;
+    const loaded = loading ? [] : state.transactions;
+    const transactions = inRange(loaded, periodRange(String(year)));
     return {
       ...state.data,
+      period,
+      setPeriod,
       month,
-      setMonth,
       year,
+      // Se non ha più conti, si torna a tutta la famiglia.
+      scope: scopes(state.data.accounts, state.data.members).some(
+        (item) => item.value === chosenScope,
+      )
+        ? chosenScope
+        : FAMILY,
+      setScope,
+      loaded,
       transactions,
       counted: countedTransactions(transactions, state.data.categories),
-      loading: state.year !== year,
+      loading,
       reload,
       act,
     };
-  }, [state, month, year, reload, act]);
+  }, [state, period, month, year, from, to, chosenScope, reload, act]);
 
   const expired = error instanceof SessionExpired;
   const retry = (

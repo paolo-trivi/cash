@@ -10,7 +10,13 @@ import {
 import { cn } from 'cn';
 import { eur } from '@domain/money';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { axisEuro, monthIt, monthLetter, monthShort } from '@/lib/format';
+import {
+  axisEuro,
+  monthIt,
+  monthLetter,
+  monthShort,
+  monthYear,
+} from '@/lib/format';
 
 export interface Series {
   key: string;
@@ -29,6 +35,8 @@ export function MonthlyBars({
   label: string;
 }) {
   const isMobile = useIsMobile();
+  // Su più di un anno lo stesso mese torna: serve l'anno, e non c'è posto per tutti.
+  const long = data.length > 12;
   return (
     <figure aria-label={label} className="min-w-0">
       {series.length > 1 ? (
@@ -55,8 +63,10 @@ export function MonthlyBars({
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="month"
-              tickFormatter={isMobile ? monthLetter : monthShort}
-              interval={isMobile ? 0 : undefined}
+              tickFormatter={
+                long ? monthYear : isMobile ? monthLetter : monthShort
+              }
+              interval={isMobile && !long ? 0 : undefined}
               tickLine={false}
               axisLine={{ stroke: 'var(--border)' }}
               tick={{ fill: 'var(--color-muted-foreground)' }}

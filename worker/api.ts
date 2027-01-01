@@ -124,6 +124,9 @@ const LINKED = `EXISTS (SELECT 1 FROM bank_login_accounts b
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
   created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
+  (SELECT other.account_id FROM transactions other
+    WHERE other.transfer_id = transactions.transfer_id
+      AND other.id <> transactions.id) AS transferAccountId,
   (import_key IS NOT NULL OR bank_ref IS NOT NULL) AS imported,
   (bank_ref IS NOT NULL AND ${LINKED}) AS synced`;
 

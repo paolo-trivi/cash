@@ -323,6 +323,15 @@ describe('trasferimenti', () => {
     expect((await bootstrap()).accounts.map((item) => item.balance)).toEqual([
       450_00, 50_00,
     ]);
+    // Ogni lato dice qual è l'altro conto.
+    expect(
+      (await all())
+        .map((item) => [item.amount, item.accountId, item.transferAccountId])
+        .sort(),
+    ).toEqual([
+      [-50_00, bank, cash],
+      [50_00, cash, bank],
+    ]);
     const [side] = await all();
     expect(
       (

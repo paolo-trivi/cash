@@ -7,14 +7,23 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
-import { localDate, shiftDays, shiftMonth } from '@domain/dates';
+import { localDate, shiftDays } from '@domain/dates';
 import { isLate } from '@domain/recurring';
 import type { Recurring, Transaction } from '@domain/model';
+import { inScope } from '@domain/owners';
+import {
+  isWholeMonths,
+  periodMonths,
+  periodRange,
+  previousPeriod,
+} from '@domain/periods';
 import {
   balances,
   budgetProgress,
+  countedTransactions,
   dailyProgress,
   expensesByCategory,
+  inRange,
   monthlyTotals,
   totals,
 } from '@domain/summary';
@@ -24,8 +33,10 @@ import { AutomationAlert } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
 import { ImportDialog } from '@/components/ImportDialog';
+import { PeriodPicker } from '@/components/PeriodPicker';
+import { ExchangeCard, PersonPicker } from '@/components/PersonView';
 import { RecurringActions } from '@/components/RecurringActions';
-import { EmptyState, MonthPicker, PageHeader } from '@/components/shared';
+import { EmptyState, PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
@@ -38,7 +49,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { dueIt, monthIt } from '@/lib/format';
+import { dueIt, monthIt, periodIt } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
@@ -91,12 +102,11 @@ export function Dashboard() {
     accounts,
     budgets,
     categories,
-    counted,
-    month,
+    loaded,
+    period,
     recurring,
+    scope,
     suggestions,
-    transactions,
-    year,
   } = useStore();
   const [editing, setEditing] = useState<Transaction>();
   const [importing, setImporting] = useState(false);
@@ -112,41 +122,57 @@ export function Dashboard() {
       </EmptyState>
     );
 
-  const inMonth = (value: string) =>
-    counted.filter((item) => item.date.startsWith(value));
-  const { available, net } = balances(accounts);
-  const current = totals(inMonth(month));
-  const yearly = totals(counted);
-  const previousMonth = shiftMonth(month, -1);
-  // Il mese prima di gennaio sta in un anno non caricato.
-  const previous =
-    previousMonth.slice(0, 4) === String(year)
-      ? totals(inMonth(previousMonth))
-      : undefined;
-  const compare = (now: number, before: number | undefined) =>
-    before === undefined ? null : (
+  const own = inScope(accounts, scope);
+  const ids = new Set(own.map((item) => item.id));
+  const ours = <T extends { accountId: string }>(items: T[]) =>
+    items.filter((item) => ids.has(item.accountId));
+
+  const today = localDate();
+  const range = periodRange(period);
+  const isMonth = period.length === 7;
+  const all = ours(loaded);
+  const counted = countedTransactions(all, categories);
+  const latest = inRange(all, range);
+  const inPeriod = inRange(counted, range);
+
+  const { available, net } = balances(own);
+  const current = totals(inPeriod);
+  const before = previousPeriod(period, today);
+  // Senza movimenti prima, per esempio con un conto appena aggiunto, il
+  // confronto direbbe solo che prima non c'erano dati.
+  const earlier = inRange(counted, periodRange(before));
+  const previous = earlier.length ? totals(earlier) : undefined;
+  const compare = (now: number, then: number | undefined) =>
+    then === undefined ? null : (
       <>
-        <Amount cents={now - before} plus /> su{' '}
-        {monthIt(previousMonth).split(' ')[0]!.toLowerCase()}
+        <Amount cents={now - then} plus /> su{' '}
+        {isMonth
+          ? monthIt(before).split(' ')[0]!.toLowerCase()
+          : periodIt(before)}
       </>
     );
-  const slices = expensesByCategory(inMonth(month), categories);
-  const progress = budgetProgress(budgets, counted, categories, month);
-  const today = localDate();
-  // Il mese in corso si ferma a oggi: il resto sembrerebbe una pausa.
-  const monthEnd = shiftDays(`${shiftMonth(month, 1)}-01`, -1);
-  const progressByDay = dailyProgress(
-    inMonth(month),
-    today.startsWith(month) ? today : monthEnd,
-  );
-  const due = recurring.filter(
+  const slices = expensesByCategory(inPeriod, categories);
+  const progress = budgetProgress(budgets, counted, categories, period);
+  // Un periodo in corso si ferma a oggi: il resto sembrerebbe una pausa.
+  const progressByDay = dailyProgress(inPeriod, {
+    from: range.from,
+    to: today >= range.from && today < range.to ? today : range.to,
+  });
+  // Un solo mese si guarda dentro il suo anno.
+  const year = range.to.slice(0, 4);
+  const inYear = periodMonths(period).length === 1;
+  const yearly = totals(inRange(counted, periodRange(year)));
+  const chartLabel = inYear ? year : periodIt(period);
+  const chartMonths = periodMonths(inYear ? year : period);
+  const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
+  const due = ours(recurring).filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
   const dueTotal = -due.reduce(
     (sum, item) => sum + Math.min(0, item.amount),
     0,
   );
-  const latest = transactions.filter((item) => item.date.startsWith(month));
+  const proposals = ours(suggestions);
 
   return (
     <div className="dashboard-glass relative isolate flex min-w-0 flex-col gap-4 md:gap-5">
@@ -161,7 +187,8 @@ export function Dashboard() {
           },
         ]}
       >
-        <MonthPicker />
+        <PersonPicker />
+        <PeriodPicker />
       </PageHeader>
       <AutomationAlert />
       <StatGroup label="Riepilogo">
@@ -173,7 +200,11 @@ export function Dashboard() {
           value={<Amount cents={available} living />}
         >
           {net === available ? (
-            'Tutti i conti'
+            scope ? (
+              'Solo i conti scelti'
+            ) : (
+              'Tutti i conti'
+            )
           ) : (
             <>
               Patrimonio: <Amount cents={net} />
@@ -198,14 +229,21 @@ export function Dashboard() {
         </StatCard>
         <StatCard
           wide
-          title="Risparmio del mese"
+          title={isMonth ? 'Risparmio del mese' : 'Risparmio'}
           icon={Scale}
           value={<Amount cents={current.net} living />}
         >
-          {year}: <Amount cents={yearly.net} />
+          {isMonth ? (
+            <>
+              {year}: <Amount cents={yearly.net} />
+            </>
+          ) : (
+            compare(current.net, previous?.net)
+          )}
         </StatCard>
       </StatGroup>
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
+        <ExchangeCard transactions={latest} />
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Prossime scadenze</CardTitle>
@@ -237,15 +275,15 @@ export function Dashboard() {
                 Nessuna scadenza nei prossimi 30 giorni.
               </p>
             )}
-            {suggestions.length ? (
+            {proposals.length ? (
               <Button
                 variant="secondary"
                 className="mt-4 w-full"
                 onClick={() => navigate('/scadenze')}
               >
-                {suggestions.length === 1
+                {proposals.length === 1
                   ? '1 nuova proposta da confermare'
-                  : `${suggestions.length} nuove proposte da confermare`}
+                  : `${proposals.length} nuove proposte da confermare`}
               </Button>
             ) : null}
           </CardContent>
@@ -263,9 +301,7 @@ export function Dashboard() {
                       type="button"
                       className="grid w-full gap-1.5 rounded-sm text-left outline-none active:opacity-70 max-md:py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() =>
-                        navigate(
-                          `/movimenti?categoria=${slice.id}&mese=${month}`,
-                        )
+                        navigate(`${movementsPath}&categoria=${slice.id}`)
                       }
                     >
                       <span className="flex items-center gap-2">
@@ -287,19 +323,19 @@ export function Dashboard() {
               </ul>
             ) : (
               <p className="text-muted-foreground">
-                Nessuna uscita in {monthIt(month).toLowerCase()}.
+                Nessuna uscita nel periodo scelto.
               </p>
             )}
           </CardContent>
         </Card>
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Andamento {year}</CardTitle>
+            <CardTitle>Andamento {chartLabel}</CardTitle>
           </CardHeader>
           <CardContent>
             <MonthlyBars
-              label={`Entrate e uscite per mese nel ${year}`}
-              data={monthlyTotals(counted, year).map(
+              label={`Entrate e uscite per mese, ${chartLabel}`}
+              data={monthlyTotals(inYear ? counted : inPeriod, chartMonths).map(
                 ({ month: key, income, expense }) => ({
                   month: key,
                   income,
@@ -310,34 +346,42 @@ export function Dashboard() {
             />
           </CardContent>
         </Card>
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Budget</CardTitle>
-            <CardAction>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
-                onClick={() => navigate('/budget')}
-              >
-                {progress.length ? 'Gestisci' : 'Imposta'}
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 gap-4">
-            {progress.length ? (
-              progress
-                .slice(0, 5)
-                .map((item) => (
-                  <BudgetMeter key={item.categoryId} item={item} />
-                ))
-            ) : (
-              <p className="text-muted-foreground">
-                Nessun budget per questo mese.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+        {/* I budget sono della famiglia, non di una persona. */}
+        {scope ? null : (
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>Budget</CardTitle>
+              {progress.length && !isWholeMonths(range) ? (
+                <CardDescription>
+                  In proporzione ai giorni scelti
+                </CardDescription>
+              ) : null}
+              <CardAction>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
+                  onClick={() => navigate('/budget')}
+                >
+                  {progress.length ? 'Gestisci' : 'Imposta'}
+                </Button>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 gap-4">
+              {progress.length ? (
+                progress
+                  .slice(0, 5)
+                  .map((item) => (
+                    <BudgetMeter key={item.categoryId} item={item} />
+                  ))
+              ) : (
+                <p className="text-muted-foreground">
+                  Nessun budget nel periodo scelto.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </div>
       <Card className="gap-2 pb-2">
         <CardHeader>
@@ -347,7 +391,7 @@ export function Dashboard() {
               variant="ghost"
               size="sm"
               className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
-              onClick={() => navigate(`/movimenti?mese=${month}`)}
+              onClick={() => navigate(movementsPath)}
             >
               Vedi tutti
             </Button>
@@ -366,7 +410,7 @@ export function Dashboard() {
           </ul>
         ) : (
           <p className="px-4 pb-2 text-muted-foreground">
-            Nessun movimento in {monthIt(month).toLowerCase()}.
+            Nessun movimento nel periodo scelto.
           </p>
         )}
       </Card>

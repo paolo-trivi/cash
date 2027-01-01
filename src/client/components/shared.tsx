@@ -315,7 +315,7 @@ export function Segmented<T extends string>({
         {options.map((option) => (
           <label
             key={option.value}
-            className="grid cursor-pointer place-items-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.5rem] dark:has-checked:bg-secondary"
+            className="grid cursor-pointer min-w-0 place-items-center rounded-md px-1 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.5rem] dark:has-checked:bg-secondary"
           >
             <input
               type="radio"
@@ -324,7 +324,7 @@ export function Segmented<T extends string>({
               checked={option.value === value}
               onChange={() => onChange(option.value)}
             />
-            {option.label}
+            <span className="max-w-full truncate">{option.label}</span>
           </label>
         ))}
       </div>
@@ -387,14 +387,14 @@ export function CategoryField({
 }
 
 export function MonthPicker() {
-  const { month, setMonth } = useStore();
+  const { month, setPeriod } = useStore();
   return (
     <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:rounded-xl max-md:bg-muted/60">
       <Button
         variant="ghost"
         size="icon"
         aria-label="Mese precedente"
-        onClick={() => setMonth(shiftMonth(month, -1))}
+        onClick={() => setPeriod(shiftMonth(month, -1))}
       >
         <ChevronLeft aria-hidden="true" />
       </Button>
@@ -408,7 +408,7 @@ export function MonthPicker() {
         variant="ghost"
         size="icon"
         aria-label="Mese successivo"
-        onClick={() => setMonth(shiftMonth(month, 1))}
+        onClick={() => setPeriod(shiftMonth(month, 1))}
       >
         <ChevronRight aria-hidden="true" />
       </Button>
@@ -417,8 +417,8 @@ export function MonthPicker() {
 }
 
 /** Gli anni con movimenti, più quello corrente e quello scelto. */
-export function YearPicker() {
-  const { years, year, month, setMonth } = useStore();
+export function YearPicker({ onPick }: { onPick?: (year: string) => void }) {
+  const { years, year, month, setPeriod } = useStore();
   const options = [...new Set([...years, year, new Date().getFullYear()])]
     .sort((a, b) => b - a)
     .map((value) => ({ value: String(value), label: String(value) }));
@@ -428,7 +428,10 @@ export function YearPicker() {
       className="w-full min-w-24"
       options={options}
       value={year}
-      onValueChange={(value) => setMonth(`${value}${month.slice(4)}`)}
+      onValueChange={(value) => {
+        setPeriod(`${value}${month.slice(4)}`);
+        onPick?.(value);
+      }}
     />
   );
 }

@@ -1,3 +1,5 @@
+import { isWholeMonths, type Period, periodRange } from '@domain/periods';
+
 const part = (options: Intl.DateTimeFormatOptions) => {
   const format = new Intl.DateTimeFormat('it-IT', {
     timeZone: 'UTC',
@@ -32,6 +34,25 @@ const short = part({ month: 'short' });
 export const monthLetter = (value: string): string =>
   short(`${value}-01`).charAt(0).toUpperCase();
 export const monthShort = (value: string): string => short(`${value}-01`);
+
+const shortMonth = part({ month: 'short', year: 'numeric' });
+/** «Marzo 2026», «2026», «gen – mar 2026», «10 mar – 15 apr 2026» */
+export function periodIt(period: Period): string {
+  if (period.length === 4) return period;
+  if (period.length === 7) return monthIt(period);
+  const { from, to } = periodRange(period);
+  const whole = isWholeMonths({ from, to });
+  const end = (whole ? shortMonth : dateIt)(to);
+  if (from === to) return end;
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  const start = sameYear
+    ? (whole ? short : dayMonth)(from)
+    : (whole ? shortMonth : dateIt)(from);
+  return `${start} – ${end}`;
+}
+/** «gen 26», per i grafici che passano da un anno all'altro. */
+export const monthYear = (value: string): string =>
+  `${monthShort(value)} ${value.slice(2, 4)}`;
 
 const compact = new Intl.NumberFormat('it-IT', {
   notation: 'compact',

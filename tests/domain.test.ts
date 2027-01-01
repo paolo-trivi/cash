@@ -12,6 +12,16 @@ import type {
   Member,
   Transaction,
 } from '../src/domain/model';
+import { exchanges, inScope, scopes } from '../src/domain/owners';
+import {
+  parsePeriod,
+  periodBetween,
+  periodMonth,
+  periodMonths,
+  previousPeriod,
+  quickPeriods,
+  shiftPeriod,
+} from '../src/domain/periods';
 import { eur, parseEuro, plainEuro } from '../src/domain/money';
 import { matchRule } from '../src/domain/rules';
 import {
@@ -62,6 +72,7 @@ const movement = (
   createdBy: 'm1',
   transferId: null,
   imported: false,
+  transferAccountId: null,
   synced: false,
   ...extra,
 });
@@ -120,6 +131,117 @@ it('sceglie la regola più specifica ignorando punteggiatura e maiuscole', () =>
   expect(matchRule('bar', rules)).toBeNull();
 });
 
+describe('periodi', () => {
+  it('riconosce mesi, anni e date, e rifiuta il resto', () => {
+    expect(parsePeriod('2028-02')).toEqual({
+      from: '2028-02-01',
+      to: '2028-02-29',
+    });
+    expect(parsePeriod('2026')?.to).toBe('2026-12-31');
+    for (const bad of [
+      '',
+      '2026-13',
+      '2026-03-10',
+      '2026-03-10_2026-03-09',
+      '2026-03-10_x',
+      '2026-01-01_2026-01-02_2026-01-03',
+    ])
+      expect(parsePeriod(bad), bad).toBeUndefined();
+    expect(periodBetween({ from: '2026-02-01', to: '2026-02-28' })).toBe(
+      '2026-02',
+    );
+    expect(periodBetween({ from: '2026-01-01', to: '2026-12-31' })).toBe(
+      '2026',
+    );
+  });
+  it('si sposta di mesi interi o di giorni', () => {
+    expect(shiftPeriod('2027-01', -1)).toBe('2026-12');
+    expect(shiftPeriod('2026', 1)).toBe('2027');
+    expect(shiftPeriod('2026-11-01_2027-01-31', -1)).toBe(
+      '2026-08-01_2026-10-31',
+    );
+    expect(shiftPeriod('2026-03-10_2026-03-16', -1)).toBe(
+      '2026-03-03_2026-03-09',
+    );
+  });
+  it('confronta un periodo lungo in corso solo con gli stessi giorni', () => {
+    expect(previousPeriod('2027', '2027-01-10')).toBe('2026-01-01_2026-01-10');
+    expect(previousPeriod('2026', '2027-01-10')).toBe('2025');
+    expect(previousPeriod('2027-01', '2027-01-10')).toBe('2026-12');
+    expect(previousPeriod('2026-12-01_2027-01-31', '2027-01-31')).toBe(
+      '2026-10-01_2026-11-30',
+    );
+  });
+  it('sa quale mese mostrare e quali mesi tocca', () => {
+    expect(periodMonth('2027', '2027-03-10')).toBe('2027-03');
+    expect(periodMonth('2026', '2027-03-10')).toBe('2026-12');
+    expect(periodMonths('2026-12-20_2027-02-03')).toEqual([
+      '2026-12',
+      '2027-01',
+      '2027-02',
+    ]);
+    expect(quickPeriods('2027-01-10').map((item) => item.value)).toEqual([
+      '2027-01',
+      '2026-12',
+      '2026-11-01_2027-01-31',
+      '2026-02-01_2027-01-31',
+      '2027',
+      '2026',
+    ]);
+  });
+});
+
+describe('persone', () => {
+  const accounts = [
+    { id: 'a', ownerId: 'p1' },
+    { id: 'a2', ownerId: 'p1' },
+    { id: 'b', ownerId: 'p2' },
+    { id: 'c', ownerId: null },
+  ];
+  const members = [
+    { id: 'p1', name: 'Anna' },
+    { id: 'p2', name: 'Bruno' },
+    { id: 'p3', name: 'Senza conti' },
+  ];
+  it('propone solo chi ha un conto', () => {
+    expect(scopes(accounts, members).map((item) => item.label)).toEqual([
+      'Anna',
+      'Bruno',
+      'Comuni',
+    ]);
+    expect(scopes(accounts.slice(0, 2), members)).toEqual([]);
+    expect(inScope(accounts, 'di:p1').map((item) => item.id)).toEqual([
+      'a',
+      'a2',
+    ]);
+    expect(inScope(accounts, 'di:').map((item) => item.id)).toEqual(['c']);
+    expect(inScope(accounts, '')).toHaveLength(4);
+  });
+  it('separa il denaro passato agli altri da quello fra conti propri', () => {
+    const moved = (accountId: string, to: string | null, amount: number) => ({
+      accountId,
+      transferAccountId: to,
+      amount,
+    });
+    const list = [
+      moved('a', 'b', -300),
+      moved('b', 'a', 300),
+      moved('a', 'a2', -50),
+      moved('a2', 'a', 50),
+      moved('a', 'c', -20),
+      moved('a2', 'b', 7),
+      moved('a', null, -99),
+    ];
+    expect(exchanges(list, accounts, 'di:p1')).toEqual([
+      { scope: 'di:p2', received: 7, given: 300 },
+      { scope: 'di:', received: 0, given: 20 },
+    ]);
+    expect(exchanges(list, accounts, 'di:p2')).toEqual([
+      { scope: 'di:p1', received: 300, given: 0 },
+    ]);
+  });
+});
+
 describe('riepiloghi', () => {
   const list = [
     movement(-100_00, { categoryId: 'Luce' }),
@@ -140,7 +262,7 @@ describe('riepiloghi', () => {
       expense: 185_00,
       net: 835_00,
     });
-    expect(monthlyTotals(counted, 2026)[3]).toMatchObject({
+    expect(monthlyTotals(counted, periodMonths('2026'))[3]).toMatchObject({
       month: '2026-04',
       expense: 30_00,
     });
@@ -152,7 +274,9 @@ describe('riepiloghi', () => {
       { amount: -5_00, date: '2026-05-03' },
       { amount: -99_00, date: '2026-05-04' },
     ];
-    expect(dailyProgress(items, '2026-05-03')).toEqual({
+    expect(
+      dailyProgress(items, { from: '2026-05-01', to: '2026-05-03' }),
+    ).toEqual({
       income: [0, 0, 50_00],
       expense: [10_00, 10_00, 15_00],
     });
@@ -198,16 +322,40 @@ describe('riepiloghi', () => {
       { categoryId: 'Casa', name: 'Casa', budget: 200_00, spent: 130_00 },
     ]);
   });
+  it('somma i budget dei mesi scelti, in proporzione ai giorni', () => {
+    const budgets = [
+      { categoryId: 'Spesa', month: '2026-03', amount: 310_00 },
+      { categoryId: 'Spesa', month: '2026-04', amount: 300_00 },
+    ];
+    const progress = (period: string) =>
+      budgetProgress(budgets, counted, categories, period).map(
+        ({ budget, spent }) => [budget, spent],
+      );
+    expect(progress('2026-03-01_2026-04-30')).toEqual([[610_00, 30_00]]);
+    // Gennaio e febbraio non hanno un budget.
+    expect(progress('2026-01-01_2026-03-31')).toEqual([[310_00, 0]]);
+    expect(progress('2026-03-22_2026-04-15')).toEqual([[250_00, 30_00]]);
+  });
   it('filtra per testo, tipo e categoria principale', () => {
+    const accounts = [
+      { id: 'a1', ownerId: 'p1' },
+      { id: 'a2', ownerId: null },
+    ];
     const filter = (extra: object) =>
-      filterTransactions(list, categories, { ...EMPTY_FILTER, ...extra })
-        .length;
+      filterTransactions(list, categories, accounts, {
+        ...EMPTY_FILTER,
+        ...extra,
+      }).length;
     expect(filter({ categoryId: 'Casa' })).toBe(3);
     expect(filter({ categoryId: 'none' })).toBe(3);
     expect(filter({ direction: 'transfer' })).toBe(1);
     expect(filter({ direction: 'income' })).toBe(2);
     expect(filter({ query: 'demo 100,00' })).toBe(1);
-    expect(filter({ month: '2026-04' })).toBe(1);
+    expect(filter({ period: '2026-04' })).toBe(1);
+    expect(filter({ period: '2026-03-11_2026-04-15' })).toBe(1);
+    expect(filter({ accountId: 'a1' })).toBe(9);
+    expect(filter({ accountId: 'di:p1' })).toBe(9);
+    expect(filter({ accountId: 'di:' })).toBe(0);
   });
 });
 
