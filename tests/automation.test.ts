@@ -16,7 +16,7 @@ import {
 } from 'vitest';
 import { readableDescription } from '../src/domain/bank-text';
 import { categorizer } from '../src/domain/categorize';
-import type { Bootstrap, Transaction } from '../src/domain/model';
+import type { Bootstrap, Transaction, Wealth } from '../src/domain/model';
 import { parsePaypalReceipt } from '../src/domain/paypal';
 import { reconcile } from '../src/domain/reconcile';
 import { pairTransfers, type Movable } from '../src/domain/transfers';
@@ -1145,6 +1145,66 @@ describe('sincronizzazione', () => {
       balance: 1425_00,
     });
     expect(accounts[0]!.quotedAt).toBeTruthy();
+
+    // Il valore del giorno resta, e una seconda lettura non lo raddoppia.
+    await sync();
+    const values = async () =>
+      (await call<Wealth>('GET', '/wealth')).body.values.map(
+        ({ date, amount, price, source }) => [date, amount, price, source],
+      );
+    const read = [today, 1425_00, 71.25, 'quote'];
+    expect(await values()).toEqual([read]);
+
+    // I valori passati usano il nominale di allora e non toccano quelli letti.
+    const save = (path: string, body: unknown) =>
+      call('PUT', `/accounts/${id}/${path}`, body);
+    const purchase = { date: ago(5), nominal: 500_00, amount: 400_00 };
+    await save('investment', { purchases: [purchase], incomeMatch: 'Demo' });
+    const rows = [
+      { date: ago(9), value: 60.5 },
+      { date: ago(2), value: 70 },
+      { date: today, value: 1 },
+    ];
+    expect((await save('past-values', { rows })).status).toBe(204);
+    expect(await values()).toEqual([
+      [ago(9), 907_50, 60.5, 'past'],
+      [ago(2), 1400_00, 70, 'past'],
+      read,
+    ]);
+    await save('past-values', { rows: [] });
+    expect(await values()).toEqual([read]);
+    const { purchases } = (await call<Wealth>('GET', '/wealth')).body;
+    expect(purchases).toEqual([{ accountId: id, ...purchase }]);
+    expect((await call('DELETE', `/accounts/${id}`)).status).toBe(409);
+  });
+
+  it('tiene lo storico di un investimento aggiornato a mano', async () => {
+    const extra = { kind: 'investment', openingBalance: 300_00 };
+    const id = await account('Fondo', extra);
+    const values = async () =>
+      (await call<Wealth>('GET', '/wealth')).body.values;
+    expect(await values()).toMatchObject([{ date: today, amount: 300_00 }]);
+    await call('PUT', `/accounts/${id}`, {
+      name: 'Fondo',
+      bank: null,
+      ownerId: null,
+      archived: false,
+      ...extra,
+      openingBalance: 310_00,
+    });
+    expect(await values()).toMatchObject([{ date: today, amount: 310_00 }]);
+    const rows = [{ date: ago(30), value: 250.5 }];
+    await call('PUT', `/accounts/${id}/past-values`, { rows });
+    expect(await values()).toMatchObject([
+      { date: ago(30), amount: 250_50, price: null, source: 'past' },
+      { amount: 310_00, source: 'manual' },
+    ]);
+    const bank = await account('Conto');
+    expect(
+      (await call('PUT', `/accounts/${bank}/past-values`, { rows })).status,
+    ).toBe(404);
+    expect((await call('DELETE', `/accounts/${id}`)).status).toBe(204);
+    expect(await values()).toEqual([]);
   });
 
   describe('posta', () => {

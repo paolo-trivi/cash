@@ -74,6 +74,40 @@ export const accountOrderInput = z.strictObject({
   ids: z.array(id).min(1).max(500),
 });
 
+/** Quanto è costato un investimento e come riconoscerne le cedole. */
+export const investmentInput = z.strictObject({
+  purchases: z
+    .array(
+      z.strictObject({
+        date: date.nullable(),
+        nominal: positive.nullable(),
+        amount: positive,
+      }),
+    )
+    .max(500),
+  /** Come si chiama nei movimenti; vuoto se si riconosce da solo. */
+  incomeMatch: z
+    .string()
+    .trim()
+    .min(3, 'Scrivi almeno tre caratteri.')
+    .max(80)
+    .nullable(),
+});
+/** I valori passati: il prezzo se il titolo è quotato, altrimenti gli euro. */
+export const pastValuesInput = z.strictObject({
+  rows: z
+    .array(
+      z.strictObject({
+        date,
+        value: z
+          .number()
+          .positive()
+          .max(MAX_CENTS / 100),
+      }),
+    )
+    .max(MAX_IMPORT_ROWS),
+});
+
 export const categoryInput = z.strictObject({
   name,
   parentId: id.nullable(),
@@ -230,6 +264,8 @@ export const bankCheckInput = z.strictObject({
 export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 
 export type AccountInput = z.infer<typeof accountInput>;
+export type InvestmentInput = z.infer<typeof investmentInput>;
+export type PastValuesInput = z.infer<typeof pastValuesInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;
 export type RuleInput = z.infer<typeof ruleInput>;
 export type HolderInput = z.input<typeof holderInput>;
@@ -265,6 +301,50 @@ export interface Account extends AccountInput {
   count: number;
   /** Quando è stata letta l'ultima quotazione. */
   quotedAt: string | null;
+  incomeMatch: string | null;
+  /** Cedola periodica in percentuale, ogni quanti mesi e scadenza del titolo. */
+  couponRate: number | null;
+  couponMonths: number | null;
+  maturity: string | null;
+}
+/**
+ * Con un prezzo, `amount` è il valore di quel giorno; senza, è il saldo iniziale
+ * in vigore da allora, a cui si sommano i movimenti.
+ */
+export interface AccountValue {
+  accountId: string;
+  date: string;
+  amount: number;
+  price: number | null;
+  source: 'quote' | 'manual' | 'past';
+}
+export interface Purchase {
+  accountId: string;
+  date: string | null;
+  nominal: number | null;
+  amount: number;
+}
+/** Un accredito che sembra una cedola o un dividendo. */
+export interface Coupon {
+  accountId: string;
+  date: string;
+  amount: number;
+  text: string;
+}
+/** La storia dei conti, per il patrimonio nel tempo. Tutto in ordine di data. */
+export interface Wealth {
+  values: AccountValue[];
+  purchases: Purchase[];
+  coupons: Coupon[];
+  /** Somma dei movimenti di ogni giorno; `transferred` solo i trasferimenti. */
+  moves: {
+    accountId: string;
+    date: string;
+    amount: number;
+    transferred: number;
+  }[];
+  /** Il giorno in cui è stato creato ogni conto. */
+  created: Record<string, string>;
 }
 export interface Category extends CategoryInput {
   id: string;

@@ -11,7 +11,8 @@ const part = (options: Intl.DateTimeFormatOptions) => {
 export const dateIt = part({ day: 'numeric', month: 'short', year: 'numeric' });
 /** «martedì 10 marzo» */
 export const dayIt = part({ weekday: 'long', day: 'numeric', month: 'long' });
-const dayMonth = part({ day: 'numeric', month: 'short' });
+/** «10 mar» */
+export const dayMonth = part({ day: 'numeric', month: 'short' });
 /** «10 mar», con l'anno solo se non è quello di `today`. */
 export const dateShort = (date: string, today: string): string =>
   date.slice(0, 4) === today.slice(0, 4) ? dayMonth(date) : dateIt(date);

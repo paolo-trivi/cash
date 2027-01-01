@@ -15,7 +15,8 @@ const toggle = () => {
   localStorage.setItem(KEY, hidden ? '1' : '0');
   listeners.forEach((listener) => listener());
 };
-const useAmountsHidden = () => useSyncExternalStore(subscribe, () => hidden);
+export const useAmountsHidden = () =>
+  useSyncExternalStore(subscribe, () => hidden);
 
 // I caratteri del campo della Panoramica.
 const GLYPHS = '·:-=+*#%@';

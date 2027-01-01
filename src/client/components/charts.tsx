@@ -2,6 +2,9 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -9,9 +12,12 @@ import {
 } from 'recharts';
 import { cn } from 'cn';
 import { eur } from '@domain/money';
+import { useAmountsHidden } from '@/components/Amount';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   axisEuro,
+  dateIt,
+  dayMonth,
   monthIt,
   monthLetter,
   monthShort,
@@ -119,6 +125,150 @@ export function MonthlyBars({
               />
             ))}
           </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </figure>
+  );
+}
+
+export interface TrendPoint {
+  date: string;
+  value: number;
+  /** Righe in più nel dettaglio del giorno. */
+  details?: [label: string, cents: number][];
+  note?: string;
+}
+
+const dayNumber = (date: string) => Date.parse(date) / 86_400_000;
+const dayDate = (day: number) =>
+  new Date(day * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Un valore nel tempo. Il tratto prima di `solidFrom` è tratteggiato: lì una
+ * parte è stimata o ricostruita.
+ */
+export function TrendLine({
+  points,
+  label,
+  solidFrom = '',
+  reference,
+}: {
+  points: TrendPoint[];
+  label: string;
+  solidFrom?: string;
+  /** Una linea orizzontale di confronto, con il suo nome. */
+  reference?: { label: string; value: number } | undefined;
+}) {
+  const isMobile = useIsMobile();
+  const hidden = useAmountsHidden();
+  // Un solo punto pieno non fa una linea: il tratteggio arriva fino a lui.
+  const data = points.map((point, index) => ({
+    ...point,
+    day: dayNumber(point.date),
+    solid: point.date >= solidFrom ? point.value : null,
+    dashed:
+      point.date < solidFrom || (points[index - 1]?.date ?? '9') < solidFrom
+        ? point.value
+        : null,
+  }));
+  const first = points[0]!.date;
+  const last = points.at(-1)!.date;
+  const years = dayNumber(last) - dayNumber(first) > 366;
+  const values = points.map((point) => point.value);
+  if (reference) values.push(reference.value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  // Con valori quasi fermi la scala non deve ingigantire pochi euro.
+  const room = Math.max((high - low) * 0.08, Math.abs(high) * 0.01, 100);
+  const dot = data.length === 1 ? { r: 4 } : false;
+  const line = {
+    type: 'linear',
+    stroke: 'var(--income)',
+    strokeWidth: 2,
+    isAnimationActive: false,
+  } as const;
+  return (
+    <figure aria-label={label} className="min-w-0">
+      <div className="h-60 w-full text-xs max-md:h-52">
+        <ResponsiveContainer initialDimension={{ width: 320, height: 240 }}>
+          <LineChart
+            data={data}
+            margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+          >
+            <CartesianGrid vertical={false} stroke="var(--border)" />
+            <XAxis
+              dataKey="day"
+              type="number"
+              domain={['dataMin', 'dataMax']}
+              tickCount={isMobile ? 3 : 6}
+              minTickGap={24}
+              allowDecimals={false}
+              tickFormatter={(day: number) => {
+                const date = dayDate(day);
+                return years ? monthYear(date.slice(0, 7)) : dayMonth(date);
+              }}
+              tickLine={false}
+              axisLine={{ stroke: 'var(--border)' }}
+              tick={{ fill: 'var(--color-muted-foreground)' }}
+            />
+            <YAxis
+              domain={[low - room, high + room]}
+              // Con uno spazio normale il segno dell'euro andrebbe a capo.
+              tickFormatter={(cents: number) =>
+                hidden ? '·:-=' : axisEuro(cents).replace(' ', '\u00a0')
+              }
+              tickLine={false}
+              axisLine={false}
+              width={isMobile ? 62 : 68}
+              tick={{ fill: 'var(--color-muted-foreground)' }}
+            />
+            <Tooltip
+              cursor={{ stroke: 'var(--color-muted-foreground)' }}
+              isAnimationActive={false}
+              content={({ active, payload }) => {
+                const point = payload?.[0]?.payload as TrendPoint | undefined;
+                return active && point ? (
+                  <div className="rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-md">
+                    <p className="text-muted-foreground">
+                      {dateIt(point.date)}
+                    </p>
+                    <p className="text-sm font-semibold tabular-nums">
+                      {hidden ? '·:-=+*#' : eur(point.value)}
+                    </p>
+                    {point.details?.map(([name, cents]) => (
+                      <p key={name} className="flex gap-3">
+                        <span className="text-muted-foreground">{name}</span>
+                        <span className="ml-auto tabular-nums">
+                          {hidden ? '·:-=+*#' : eur(cents)}
+                        </span>
+                      </p>
+                    ))}
+                    {point.note ? (
+                      <p className="text-muted-foreground">{point.note}</p>
+                    ) : null}
+                  </div>
+                ) : null;
+              }}
+            />
+            {reference ? (
+              <ReferenceLine
+                y={reference.value}
+                stroke="var(--color-muted-foreground)"
+                label={{
+                  value: reference.label,
+                  position: 'insideBottomRight',
+                  fill: 'var(--color-muted-foreground)',
+                }}
+              />
+            ) : null}
+            <Line
+              {...line}
+              dataKey="dashed"
+              strokeDasharray="4 4"
+              dot={false}
+            />
+            <Line {...line} dataKey="solid" dot={dot} />
+          </LineChart>
         </ResponsiveContainer>
       </div>
     </figure>

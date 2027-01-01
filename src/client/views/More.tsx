@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Gauge,
   Tags,
+  TrendingUp,
   Users,
   WalletCards,
 } from 'lucide-react';
@@ -23,6 +24,12 @@ export function More() {
   const active = accounts.filter((item) => !item.archived).length;
   const rows = [
     ['/conti', 'Conti', WalletCards, `${active} attivi, saldi e banche`],
+    [
+      '/patrimonio',
+      'Patrimonio',
+      TrendingUp,
+      'Andamento nel tempo e investimenti',
+    ],
     ['/analisi', 'Analisi', ChartColumn, `Andamento e categorie del ${year}`],
     [
       '/budget',
