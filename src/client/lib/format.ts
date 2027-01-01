@@ -1,4 +1,5 @@
 import { isWholeMonths, type Period, periodRange } from '@domain/periods';
+import { NEVER, REMINDER_DAYS } from '@domain/reminders';
 
 const part = (options: Intl.DateTimeFormatOptions) => {
   const format = new Intl.DateTimeFormat('it-IT', {
@@ -85,3 +86,26 @@ export const ACCOUNT_KIND_LABELS = {
   investment: 'Investimenti',
   loan: 'Mutuo o prestito',
 } as const;
+
+/** «7 giorni prima» */
+export const leadIt = (days: number): string =>
+  days === 0
+    ? 'Il giorno stesso'
+    : days === 1
+      ? '1 giorno prima'
+      : `${days} giorni prima`;
+/** Le scelte per una scadenza. Vuoto: come le altre, o nessuno se non è attiva. */
+export const reminderOptions = (active: boolean) => [
+  { value: '', label: active ? 'Come le altre' : 'Nessuno' },
+  ...(active ? [{ value: String(NEVER), label: 'Mai' }] : []),
+  ...REMINDER_DAYS.map((days) => ({
+    value: String(days),
+    label: leadIt(days),
+  })),
+];
+export const reminderValue = (remindDays: number | null, active: boolean) =>
+  remindDays === null || (remindDays === NEVER && !active)
+    ? ''
+    : String(remindDays);
+export const remindDaysOf = (value: string) =>
+  value === '' ? null : Number(value);

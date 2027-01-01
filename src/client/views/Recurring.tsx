@@ -11,6 +11,7 @@ import {
 import { localDate, shiftDays, type Frequency } from '@domain/dates';
 import type { Recurring, RecurringInput, Suggestion } from '@domain/model';
 import { plainEuro } from '@domain/money';
+import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
@@ -42,7 +43,16 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { dateIt, dueIt, FREQUENCY_LABELS, monthIt } from '@/lib/format';
+import {
+  dateIt,
+  dueIt,
+  FREQUENCY_LABELS,
+  leadIt,
+  monthIt,
+  reminderOptions,
+  reminderValue,
+  remindDaysOf,
+} from '@/lib/format';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CategoryIcon, CategoryTag, CategoryTile } from '@/lib/icons';
 import { useStore } from '@/lib/store';
@@ -77,6 +87,9 @@ function RecurringDialog({
   const [matchText, setMatchText] = useState(item?.matchText ?? '');
   const [variable, setVariable] = useState(item?.variable ?? false);
   const [lastDate, setLastDate] = useState(item?.lastDate ?? '');
+  const [reminder, setReminder] = useState(
+    item?.remindDays == null ? '' : String(item.remindDays),
+  );
   const [deleting, setDeleting] = useState(false);
 
   if (deleting && item)
@@ -113,6 +126,7 @@ function RecurringDialog({
           matchText: matchText.trim() || null,
           variable,
           lastDate: lastDate || null,
+          remindDays: remindDaysOf(reminder),
         };
         if (item) await api('PUT', `/recurring/${item.id}`, input);
         else await api('POST', '/recurring', input);
@@ -205,6 +219,25 @@ function RecurringDialog({
         onChange={setVariable}
       />
       <CheckField label="Attiva" checked={active} onChange={setActive} />
+      <div
+        className={cn(
+          'grid gap-3',
+          !active && 'rounded-xl border border-primary/50 bg-primary/10 p-3',
+        )}
+      >
+        {active ? null : (
+          <p className="text-sm">
+            Non conta più nelle previsioni e non risulta in ritardo. Vuoi che te
+            la ricordi lo stesso?
+          </p>
+        )}
+        <ChoiceField
+          label="Promemoria"
+          options={reminderOptions(active)}
+          value={reminderValue(remindDaysOf(reminder), active)}
+          onChange={setReminder}
+        />
+      </div>
     </FormDialog>
   );
 }
@@ -300,6 +333,9 @@ function RecurringRow({
     FREQUENCY_LABELS[item.frequency],
     accounts.find((entry) => entry.id === item.accountId)?.name,
     item.lastDate ? `fino al ${dateIt(item.lastDate)}` : '',
+    item.remindDays !== null && item.remindDays !== NEVER
+      ? `promemoria ${leadIt(item.remindDays).toLowerCase()}`
+      : '',
   ];
   return (
     <li className="flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">

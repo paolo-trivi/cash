@@ -43,7 +43,7 @@ export function More() {
           : `${over} budget superati`,
     ],
     ['/categorie', 'Categorie', Tags, 'Categorie e regole automatiche'],
-    ['/notifiche', 'Notifiche', Bell, 'Scadenze, rincari, budget e banche'],
+    ['/notifiche', 'Promemoria', Bell, 'Cosa ricordarti, quando e come'],
     [
       '/famiglia',
       'Famiglia',

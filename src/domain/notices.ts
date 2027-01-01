@@ -1,10 +1,9 @@
 import { shiftDays } from './dates';
 import type { Account, Automation, PushPrefs, Recurring } from './model';
 import { eur } from './money';
+import { othersAccounts, REMINDER_DAYS, reminderDays } from './reminders';
 import type { BudgetProgress } from './summary';
 
-/** Quanti giorni prima si ricorda una scadenza. */
-const DUE_DAYS = 3;
 /** Un rincaro più vecchio non è più una novità, per chi attiva ora gli avvisi. */
 const INCREASE_DAYS = 14;
 /** Sotto il 3% può essere solo il cambio di un abbonamento in dollari. */
@@ -43,12 +42,20 @@ const weekday = new Intl.DateTimeFormat('it-IT', {
   weekday: 'long',
   day: 'numeric',
 });
+const longDay = new Intl.DateTimeFormat('it-IT', {
+  timeZone: 'UTC',
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
 const daysTo = (date: string, today: string) =>
   Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
 function when(date: string, today: string): string {
   const days = daysTo(date, today);
   if (days === 0) return 'oggi';
-  return days === 1 ? 'domani' : weekday.format(new Date(date));
+  if (days === 1) return 'domani';
+  // Da una settimana in su il solo giorno può confondere.
+  return (days < 7 ? weekday : longDay).format(new Date(date));
 }
 
 /**
@@ -62,29 +69,32 @@ export function notices(
   sent: ReadonlySet<string>,
   today: string,
 ): Notice[] {
-  const others = new Set(
-    data.accounts
-      .filter((item) => item.ownerId && item.ownerId !== memberId)
-      .map((item) => item.id),
-  );
-  const expenses = data.recurring.filter(
-    (item) => item.active && item.amount < 0 && !others.has(item.accountId),
-  );
+  const others = othersAccounts(data.accounts, memberId);
+  const mine = data.recurring.filter((item) => !others.has(item.accountId));
+  const expenses = mine.filter((item) => item.active && item.amount < 0);
 
-  const due = expenses
-    .filter(
-      (item) =>
-        item.nextDate >= today && item.nextDate <= shiftDays(today, DUE_DAYS),
-    )
-    .sort((a, b) => a.nextDate.localeCompare(b.nextDate))
-    .map((item) => ({
-      text:
-        `${item.description}: ${when(item.nextDate, today)}` +
-        (prefs.amounts
-          ? `, ${item.variable ? 'circa ' : ''}${eur(-item.amount)}`
-          : ''),
-      keys: [`due:${item.id}:${item.nextDate}`],
-    }));
+  const due = mine
+    .toSorted((a, b) => a.nextDate.localeCompare(b.nextDate))
+    .flatMap((item) => {
+      const left = daysTo(item.nextDate, today);
+      const lead = reminderDays(item, prefs.dueDays).find(
+        (days) => left <= days,
+      );
+      if (left < 0 || lead === undefined) return [];
+      return {
+        text:
+          item.description +
+          (item.active ? '' : ' (non attiva)') +
+          `: ${when(item.nextDate, today)}` +
+          (prefs.amounts
+            ? `, ${item.variable ? 'circa ' : ''}${eur(Math.abs(item.amount))}`
+            : ''),
+        // Un promemoria più vicino comprende quelli più lontani.
+        keys: REMINDER_DAYS.filter((days) => days >= lead).map(
+          (days) => `due:${item.id}:${item.nextDate}:${days}`,
+        ),
+      };
+    });
 
   const increase = expenses.flatMap((item) =>
     item.previousAmount !== null &&

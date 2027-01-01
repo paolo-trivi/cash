@@ -31,6 +31,7 @@ import {
   recurringConfirmInput,
   recurringInput,
   recurringSkipInput,
+  reminderInput,
   ruleInput,
   transactionInput,
   transferFromInput,
@@ -232,7 +233,7 @@ export async function readState(
     db.prepare(`SELECT id, description, amount, account_id AS accountId,
         category_id AS categoryId, paid_by AS paidBy, frequency,
         next_date AS nextDate, active, notes, match_text AS matchText,
-        variable, last_date AS lastDate, paidDate,
+        variable, last_date AS lastDate, remind_days AS remindDays, paidDate,
         previous ->> 'amount' AS previousAmount,
         (SELECT min(date) FROM transactions
           WHERE recurring_id = r.id AND date > previous ->> 'date'
@@ -1165,8 +1166,8 @@ api.post('/recurring', async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO recurring (id, description, amount, account_id, category_id,
         paid_by, frequency, next_date, anchor_day, active, notes, match_text,
-        variable, last_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        variable, last_date, remind_days)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -1183,6 +1184,7 @@ api.post('/recurring', async (c) => {
       value.matchText,
       Number(value.variable),
       value.lastDate,
+      value.remindDays,
     )
     .run();
   await updateRecurring(c.env.DB, romeDate());
@@ -1196,8 +1198,8 @@ api.put('/recurring/:id', async (c) => {
           category_id = ?4, paid_by = ?5, frequency = ?6,
           anchor_day = CASE WHEN next_date = ?7 THEN anchor_day ELSE ?8 END,
           next_date = ?7, active = ?9, notes = ?10, match_text = ?11,
-          variable = ?12, last_date = ?13
-        WHERE id = ?14`,
+          variable = ?12, last_date = ?13, remind_days = ?14
+        WHERE id = ?15`,
     ).bind(
       value.description,
       value.amount,
@@ -1212,10 +1214,21 @@ api.put('/recurring/:id', async (c) => {
       value.matchText,
       Number(value.variable),
       value.lastDate,
+      value.remindDays,
       c.req.param('id'),
     ),
   );
   await updateRecurring(c.env.DB, romeDate());
+  return c.body(null, 204);
+});
+api.put('/recurring/:id/reminder', async (c) => {
+  const { remindDays } = await input(c, reminderInput);
+  await run(
+    c.env.DB.prepare('UPDATE recurring SET remind_days = ? WHERE id = ?').bind(
+      remindDays,
+      c.req.param('id'),
+    ),
+  );
   return c.body(null, 204);
 });
 api.delete('/recurring/:id', async (c) => {
@@ -1246,7 +1259,8 @@ async function advance(db: D1Database, id: string, dueDate: string) {
   return db
     .prepare(
       `UPDATE recurring SET next_date = ?1,
-          active = CASE WHEN last_date < ?1 THEN 0 ELSE active END
+          active = CASE WHEN last_date < ?1 THEN 0 ELSE active END,
+          remind_days = CASE WHEN last_date < ?1 THEN NULL ELSE remind_days END
         WHERE id = ?2 AND next_date = ?3`,
     )
     .bind(nextOccurrence(dueDate, row.frequency, row.anchorDay), id, dueDate);

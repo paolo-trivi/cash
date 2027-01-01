@@ -46,7 +46,7 @@ import { Categories } from '@/views/Categories';
 import { Dashboard } from '@/views/Dashboard';
 import { Family } from '@/views/Family';
 import { More } from '@/views/More';
-import { Notifications } from '@/views/Notifications';
+import { Reminders } from '@/views/Reminders';
 import { RecurringView } from '@/views/Recurring';
 import { Transactions } from '@/views/Transactions';
 import { WealthView } from '@/views/Wealth';
@@ -61,7 +61,7 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/patrimonio': ['Patrimonio', TrendingUp, WealthView],
   '/categorie': ['Categorie', Tags, Categories],
   '/famiglia': ['Famiglia', Users, Family],
-  '/notifiche': ['Notifiche', Bell, Notifications],
+  '/notifiche': ['Promemoria', Bell, Reminders],
   '/altro': ['Altro', Ellipsis, More],
 };
 
