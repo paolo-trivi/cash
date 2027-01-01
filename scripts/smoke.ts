@@ -117,6 +117,7 @@ async function usable(origin: string) {
       ['/', 'Conto di prova'],
       ['/movimenti', 'Spesa di prova'],
       ['/analisi', 'Analisi'],
+      ['/patrimonio', 'Patrimonio nel tempo'],
       ['/budget', 'Budget'],
       ['/scadenze', 'Scadenze'],
       ['/conti', 'Conto di prova'],

@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Plus,
   Tags,
+  TrendingUp,
   Users,
   WalletCards,
   type LucideIcon,
@@ -45,6 +46,7 @@ import { Family } from '@/views/Family';
 import { More } from '@/views/More';
 import { RecurringView } from '@/views/Recurring';
 import { Transactions } from '@/views/Transactions';
+import { WealthView } from '@/views/Wealth';
 
 const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/': ['Panoramica', LayoutDashboard, Dashboard],
@@ -53,6 +55,7 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/budget': ['Budget', Gauge, Budgets],
   '/scadenze': ['Scadenze', CalendarClock, RecurringView],
   '/conti': ['Conti', WalletCards, Accounts],
+  '/patrimonio': ['Patrimonio', TrendingUp, WealthView],
   '/categorie': ['Categorie', Tags, Categories],
   '/famiglia': ['Famiglia', Users, Family],
   '/altro': ['Altro', Ellipsis, More],

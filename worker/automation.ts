@@ -1,5 +1,5 @@
 import { categorizer, type Categorized } from '../src/domain/categorize';
-import { shiftDays } from '../src/domain/dates';
+import { italianDate, shiftDays } from '../src/domain/dates';
 import type { Automation, Member, Rule } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
@@ -598,8 +598,62 @@ export async function matchReceipts(db: D1Database): Promise<number> {
   return updates.length / 2;
 }
 
-/** Prezzo di un BTP in percentuale del nominale, dal MOT di Borsa Italiana. */
-async function btpPrice(isin: string): Promise<number | undefined> {
+interface Quote {
+  /** In percentuale del nominale. */
+  price: number;
+  /** Il giorno dell'ultimo contratto: la mattina presto è quello prima. */
+  date: string;
+  /** Solo per cedole fisse: le altre non si possono ricavare. */
+  coupon?: { rate: number; months: number; maturity: string };
+}
+
+const COUPON_MONTHS: Record<string, number> = {
+  trimestrale: 3,
+  semestrale: 6,
+  annuale: 12,
+};
+const shortDate = (text: string | undefined) =>
+  italianDate((text ?? '').replace(/(\d{2})$/, '20$1'));
+const italianNumber = (text: string | undefined) =>
+  Number((text ?? '').replace(',', '.'));
+
+/** Legge la scheda di un BTP sul MOT di Borsa Italiana. */
+export function readQuote(
+  html: string,
+  isin: string,
+  today: string,
+): Quote | undefined {
+  if (!html.includes(isin)) return undefined;
+  const price = italianNumber(
+    /-formatPrice">\s*<strong>\s*(\d{1,3}(?:,\d{1,6})?)\s*</.exec(html)?.[1],
+  );
+  if (!(price > 0)) return undefined;
+  const traded = shortDate(
+    /Ultimo Contratto:\s*<strong>\s*(\d{2}\/\d{2}\/\d{2})\b/.exec(html)?.[1],
+  );
+  const cell = (label: string) =>
+    new RegExp(
+      `>\\s*${label}\\s*</strong>(?:\\s|</?(?:span|td)\\b[^>]*>)*([^<]*)`,
+    )
+      .exec(html)?.[1]
+      ?.trim();
+  const rate = italianNumber(cell('Tasso Cedola Periodale'));
+  const months =
+    COUPON_MONTHS[
+      (cell('Periodicit(?:&agrave;|à) cedola') ?? '').toLowerCase()
+    ];
+  const maturity = shortDate(cell('Scadenza'));
+  const fixed = cell('Struttura Bond') === 'Plain Vanilla';
+  return {
+    price,
+    date: traded && traded <= today ? traded : today,
+    ...(fixed && !cell('Indicizzazione') && rate > 0 && months && maturity
+      ? { coupon: { rate, months, maturity } }
+      : {}),
+  };
+}
+
+async function btpQuote(isin: string): Promise<Quote | undefined> {
   const response = await fetch(
     `https://www.borsaitaliana.it/borsa/obbligazioni/mot/btp/scheda/${isin}.html?lang=it`,
     {
@@ -607,17 +661,15 @@ async function btpPrice(isin: string): Promise<number | undefined> {
       signal: AbortSignal.timeout(20_000),
     },
   );
-  if (!response.ok) return undefined;
-  const html = await response.text();
-  if (!html.includes(isin)) return undefined;
-  const text = /-formatPrice">\s*<strong>\s*(\d{1,3}(?:,\d{1,6})?)\s*</.exec(
-    html,
-  )?.[1];
-  const price = Number(text?.replace(',', '.'));
-  return price > 0 ? price : undefined;
+  return response.ok
+    ? readQuote(await response.text(), isin, romeDate())
+    : undefined;
 }
 
-/** Porta il saldo dei titoli al valore di mercato. Se fallisce resta l'ultimo. */
+/**
+ * Porta il saldo dei titoli al valore di mercato e salva quello del giorno. Se
+ * fallisce resta l'ultimo.
+ */
 export async function updateQuotes(db: D1Database): Promise<void> {
   const { results } = await db
     .prepare(
@@ -626,20 +678,38 @@ export async function updateQuotes(db: D1Database): Promise<void> {
     )
     .all<{ id: string; isin: string; nominal: number }>();
   for (const account of results) {
-    const price = await btpPrice(account.isin).catch(() => undefined);
-    if (!price) {
+    const quote = await btpQuote(account.isin).catch(() => undefined);
+    if (!quote) {
       console.error('Quotazione non disponibile', account.isin);
       continue;
     }
-    await db
-      .prepare(
-        `UPDATE accounts SET opening_balance = ?1 - (
-            SELECT ifnull(sum(amount), 0) FROM transactions
-            WHERE account_id = accounts.id), quoted_at = datetime('now')
-          WHERE id = ?2`,
-      )
-      .bind(Math.round((account.nominal * price) / 100), account.id)
-      .run();
+    const value = Math.round((account.nominal * quote.price) / 100);
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE accounts SET opening_balance = ?1 - (
+              SELECT ifnull(sum(amount), 0) FROM transactions
+              WHERE account_id = accounts.id), quoted_at = datetime('now'),
+              coupon_rate = ?3, coupon_months = ?4, maturity = ?5
+            WHERE id = ?2`,
+        )
+        .bind(
+          value,
+          account.id,
+          quote.coupon?.rate ?? null,
+          quote.coupon?.months ?? null,
+          quote.coupon?.maturity ?? null,
+        ),
+      db
+        .prepare(
+          `INSERT INTO account_values (account_id, date, amount, price, source)
+            VALUES (?, ?, ?, ?, 'quote')
+            ON CONFLICT (account_id, date) DO UPDATE SET
+              amount = excluded.amount, price = excluded.price,
+              source = excluded.source`,
+        )
+        .bind(account.id, quote.date, value, quote.price),
+    ]);
   }
 }
 
