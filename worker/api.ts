@@ -56,7 +56,7 @@ import {
   updateQuotes,
 } from './automation';
 import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
-import { BankError } from './enable-banking';
+import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
 import {
@@ -1191,6 +1191,12 @@ api.post('/bank/connect', async (c) => {
   return c.json({ url });
 });
 
+/** Chi ha chiesto la lettura, con il browser da cui lo ha fatto. */
+const present = (c: C) => ({
+  memberId: c.get('me').id,
+  presence: presenceOf(c.req.raw.headers),
+});
+
 /** La banca riporta qui il browser, già autenticato da Access. */
 api.get('/bank/callback', async (c) => {
   const back = (error?: string) =>
@@ -1211,7 +1217,7 @@ api.get('/bank/callback', async (c) => {
       )
         .bind(accountId)
         .first());
-    await syncBanks(c.env);
+    await syncBanks(c.env, present(c));
     if (empty) await openingFromBank(c.env.DB, accountId);
   } catch (cause) {
     if (cause instanceof BankError) return back(cause.message);
@@ -1223,7 +1229,7 @@ api.get('/bank/callback', async (c) => {
 api.post('/bank/sync', async (c) => {
   await c.req.json().catch(() => undefined);
   await updateQuotes(c.env.DB);
-  return c.json(await syncBanks(c.env));
+  return c.json(await syncBanks(c.env, present(c)));
 });
 api.put('/bank/accounts/:id', async (c) => {
   const { accountId } = await input(c, bankAccountInput);

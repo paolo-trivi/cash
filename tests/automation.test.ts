@@ -252,9 +252,23 @@ describe('sincronizzazione', () => {
     method: string;
     path: string;
     body: unknown;
+    /** Gli header che dichiarano presente la persona. */
+    psu: Record<string, string>;
   }[] = [];
+  /** La banca pretende un header che il browser non manda. */
+  let picky = false;
   let bankRows: unknown[] = [];
   let failure: Response | undefined;
+  const BROWSER = {
+    'CF-Connecting-IP': '203.0.113.7',
+    'User-Agent': 'Browser demo',
+    'Accept-Language': 'it-IT',
+  };
+  const PRESENT = {
+    'psu-ip-address': '203.0.113.7',
+    'psu-user-agent': 'Browser demo',
+    'psu-accept-language': 'it-IT',
+  };
   const BANK_ACCOUNTS = [
     {
       uid: 'conto-uid',
@@ -308,7 +322,11 @@ describe('sincronizzazione', () => {
       `${ORIGIN}/api${path}`,
       {
         method,
-        headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+        headers: {
+          Origin: ORIGIN,
+          'Content-Type': 'application/json',
+          ...BROWSER,
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
       env,
@@ -410,12 +428,23 @@ describe('sincronizzazione', () => {
         issuer: 'enablebanking.com',
         audience: 'api.enablebanking.com',
       });
+      const psu = Object.fromEntries(
+        [...new Headers(init?.headers)].filter(([name]) =>
+          name.startsWith('psu-'),
+        ),
+      );
       calls.push({
         kid,
         method: init?.method ?? 'GET',
         path: url.pathname + url.search,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        psu,
       });
+      if (picky && Object.keys(psu).length)
+        return Response.json(
+          { error: 'PSU_HEADER_NOT_PROVIDED' },
+          { status: 422 },
+        );
       if (failure) return failure.clone();
       if (url.pathname === '/aspsps')
         return Response.json({
@@ -467,6 +496,7 @@ describe('sincronizzazione', () => {
     calls.length = 0;
     bankRows = [];
     failure = undefined;
+    picky = false;
     who = ANNA;
     consent = BANK_ACCOUNTS;
     rowsByUid = {};
@@ -667,6 +697,14 @@ describe('sincronizzazione', () => {
       ];
       expect(kids('conto-uid')).toEqual(['app-demo']);
       expect(kids('bruno-uid')).toEqual([OWN_APP]);
+
+      // Bruno è presente solo per la sua banca: quella di Anna non lo sa.
+      calls.length = 0;
+      expect((await sync()).body.errors).toEqual([]);
+      const seen = (uid: string) =>
+        calls.filter((item) => item.path.includes(uid)).map((item) => item.psu);
+      expect(seen('bruno-uid')).toEqual([PRESENT, PRESENT]);
+      expect(seen('conto-uid')).toEqual([{}, {}]);
 
       // Solo il titolare rinnova; il rinnovo non crea un secondo accesso.
       const renew = (id: string) =>
@@ -1007,6 +1045,27 @@ describe('sincronizzazione', () => {
     ).toBe(204);
     expect((await state()).bankAccounts).toEqual([]);
     expect(await all()).toHaveLength(1);
+  });
+
+  it('dice alla banca che la persona è presente solo quando lo è', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    bankRows = [tx('r1', ago(1), -5_00, 'UNO'), tx('r2', ago(1), -6_00, 'DUE')];
+    const reads = () =>
+      calls.splice(0).filter((item) => item.path.startsWith('/accounts/'));
+    await connect(id);
+    expect(reads().map((item) => item.psu)).toEqual([
+      PRESENT,
+      PRESENT,
+      PRESENT,
+    ]);
+    await runDaily(env);
+    expect(reads().map((item) => item.psu)).toEqual([{}, {}, {}]);
+
+    // O tutti gli header o nessuno: un solo tentativo in più, poi senza.
+    picky = true;
+    expect((await sync()).body.errors).toEqual([]);
+    expect(reads().map((item) => item.psu)).toEqual([PRESENT, {}, {}, {}]);
+    expect(await all()).toHaveLength(2);
   });
 
   it('il lavoro giornaliero aggiorna il valore del titolo', async () => {

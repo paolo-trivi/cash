@@ -11,6 +11,7 @@ import {
   enableBanking,
   type BankTransaction,
   type EnableBanking,
+  type Presence,
 } from './enable-banking';
 import { appOf, canStoreKeys, draftOf, keysFor } from './bank-keys';
 import type { Env } from './env';
@@ -435,8 +436,15 @@ async function linkTransfers(db: D1Database, since: string, today: string) {
     );
 }
 
-/** Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre. */
-export async function syncBanks(env: Env): Promise<{
+/**
+ * Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre.
+ * `present` è chi ha chiesto la lettura: vale solo per le sue banche, perché
+ * degli altri titolari non si può dire che siano presenti.
+ */
+export async function syncBanks(
+  env: Env,
+  present?: { memberId: string; presence: Presence },
+): Promise<{
   added: number;
   errors: string[];
 }> {
@@ -483,6 +491,7 @@ export async function syncBanks(env: Env): Promise<{
       if (accounts.length) {
         const bank = await enableBanking(
           await keysFor(env, login.memberId, Boolean(login.ownApp)),
+          present?.memberId === login.memberId ? present.presence : undefined,
         );
         for (const account of accounts)
           added += await syncAccount(

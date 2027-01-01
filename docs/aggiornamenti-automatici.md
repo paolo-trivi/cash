@@ -4,7 +4,11 @@ Ogni mattina Cash legge i nuovi movimenti delle banche collegate e il valore dei
 
 [← Torna al README](../README.md)
 
-Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura. L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
+Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura.
+
+Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri si leggono come ogni mattina, e per quelli il limite vale.
+
+L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
 
 ## Banche
 

@@ -8,7 +8,8 @@ Enable Banking chiede a ogni app l'indirizzo di un'informativa e delle condizion
 
 - **Chi li gestisce:** la persona o la famiglia che ha installato Cash. Non c'è un servizio centrale: chi sviluppa Cash non riceve né può vedere i dati.
 - **Quali sono:** nome, saldo e movimenti dei conti che autorizzi, in sola lettura.
-- **A cosa servono:** a tenere i conti di casa. Non si vendono, non si usano per pubblicità e non si passano ad altri.
+- **Quando premi Aggiorna ora o autorizzi la banca:** Cash manda alla tua banca, tramite Enable Banking, il tuo indirizzo IP e i dati tecnici del browser, per dimostrare che sei presente. Non li salva.
+- **A cosa servono:** a tenere i conti di casa. Non si vendono, non si usano per pubblicità e non si passano ad altri, a parte quanto scritto sopra.
 - **Dove stanno:** nel database Cloudflare di chi ha installato Cash. Li vedono solo le persone ammesse a quell'installazione.
 - **Quanto restano:** finché non li elimini da Cash. L'autorizzazione della banca scade da sola e si può togliere prima, da Cash o dalla [pagina dei consensi di Enable Banking](https://enablebanking.com/data-sharing-consents/).
 - **A chi chiedere:** all'indirizzo email indicato durante la registrazione.
