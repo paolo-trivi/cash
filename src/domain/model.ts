@@ -32,20 +32,27 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export const memberInput = z.strictObject({ name });
 /** Chi non è ancora entrato: il nome e i conti intestati, che sono tutti e soli questi. */
-export const holderInput = z.strictObject({
-  name,
-  /** L'email con cui entrerà: al primo accesso ritrova i suoi conti. */
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .pipe(z.email('Email non valida.').max(200))
-    .nullable()
-    .default(null),
-  /** Conferma di passare tutto a chi è già entrato con quell'email. */
-  merge: z.boolean().default(false),
-  accountIds: z.array(id).max(500),
-});
+export const holderInput = z
+  .strictObject({
+    name,
+    /** L'email con cui entrerà: al primo accesso ritrova i suoi conti. */
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .pipe(z.email('Email non valida.').max(200))
+      .nullable()
+      .default(null),
+    /** Conferma di passare tutto a chi è già entrato con quell'email. */
+    merge: z.boolean().default(false),
+    /** Il suo denaro resta fuori dai totali della famiglia. Se manca, non cambia. */
+    child: z.boolean().optional(),
+    accountIds: z.array(id).max(500),
+  })
+  .refine((value) => !(value.child && value.email), {
+    message: 'Un figlio non entra in Cash: togli l’email o scegli Adulto.',
+    path: ['email'],
+  });
 
 /** L'indirizzo mostrato nella conferma: se nel frattempo è cambiato, si rifiuta. */
 export const accessInput = z.strictObject({ email: z.string().max(200) });
@@ -336,6 +343,7 @@ export interface Member {
   /** L'email con cui entrerà, se è già stata indicata. */
   pendingEmail: string | null;
   name: string;
+  child: boolean;
 }
 /** Chi può entrare in Cash, letto dalla policy di Access. */
 export interface AccessState {
@@ -348,6 +356,8 @@ export interface AccessState {
 }
 export interface Account extends AccountInput {
   id: string;
+  /** È di un figlio: non conta nei totali della famiglia. */
+  child: boolean;
   /** Saldo iniziale più tutti i movimenti. */
   balance: number;
   count: number;

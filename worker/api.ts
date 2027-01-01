@@ -159,7 +159,7 @@ const HOLDER = 'senza-accesso:';
 const IS_HOLDER = `email LIKE '${HOLDER}%'`;
 const MEMBER_COLUMNS = `id, name, iif(${IS_HOLDER}, NULL, email) AS email,
   iif(${IS_HOLDER} AND instr(email, '@'), substr(email, ${HOLDER.length + 1}),
-    NULL) AS pendingEmail`;
+    NULL) AS pendingEmail, child`;
 
 /**
  * Il primo accesso di un'email ammessa da Access crea il membro, o riconosce
@@ -175,7 +175,7 @@ async function memberFor(db: D1Database, email: string): Promise<Member> {
     const { blocked, ...member } = row;
     // La sessione di Access resta valida anche dopo che l'email è stata tolta.
     if (blocked) fail(403, 'Il tuo accesso a Cash è stato tolto.');
-    return member;
+    return flags(member, 'child');
   };
   const existing = await read();
   if (existing) return existing;
@@ -217,6 +217,7 @@ export async function readState(
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
     db.prepare(`SELECT a.id, a.name, a.kind,
         ifnull(a.bank_name, a.bank) AS bank, a.owner_id AS ownerId,
+        ifnull((SELECT child FROM members WHERE id = a.owner_id), 0) AS child,
         a.debit_account_id AS debitAccountId,
         a.opening_balance AS openingBalance, a.archived, a.isin, a.nominal,
         a.quoted_at AS quotedAt, a.income_match AS incomeMatch,
@@ -270,8 +271,8 @@ export async function readState(
     D1Result<{ year: number }>,
   ];
   return {
-    members: members.results,
-    accounts: accounts.results.map((row) => flags(row, 'archived')),
+    members: members.results.map((row) => flags(row, 'child')),
+    accounts: accounts.results.map((row) => flags(row, 'archived', 'child')),
     categories: categories.results.map((row) => flags(row, 'excluded')),
     rules: rules.results,
     recurring: recurring.results.map((row) => flags(row, 'active', 'variable')),
@@ -486,7 +487,7 @@ api.post('/members/:id/access/revoke', async (c) => {
 });
 
 api.post('/members', async (c) => {
-  const { name, email, accountIds } = await input(c, holderInput);
+  const { name, email, child, accountIds } = await input(c, holderInput);
   const db = c.env.DB;
   await checkName(db, name);
   if (await memberWith(db, email))
@@ -494,14 +495,16 @@ api.post('/members', async (c) => {
   const id = crypto.randomUUID();
   await db.batch([
     db
-      .prepare('INSERT INTO members (id, email, name) VALUES (?, ?, ?)')
-      .bind(id, HOLDER + (email ?? id), name),
+      .prepare(
+        'INSERT INTO members (id, email, name, child) VALUES (?, ?, ?, ?)',
+      )
+      .bind(id, HOLDER + (email ?? id), name, Number(child ?? false)),
     assignAccounts(db, id, accountIds),
   ]);
   return c.json({ id }, 201);
 });
 api.put('/members/:id', async (c) => {
-  const { name, email, merge, accountIds } = await input(c, holderInput);
+  const { name, email, merge, child, accountIds } = await input(c, holderInput);
   const db = c.env.DB;
   const id = c.req.param('id');
   await checkHolder(db, id);
@@ -527,8 +530,17 @@ api.put('/members/:id', async (c) => {
   await releaseEmail(c, id, email);
   await db.batch([
     db
-      .prepare('UPDATE members SET name = ?, email = ? WHERE id = ?')
-      .bind(name, HOLDER + (email ?? id), id),
+      .prepare(
+        `UPDATE members SET name = ?1, email = ?2, child = ifnull(?3, child)
+          WHERE id = ?4`,
+      )
+      .bind(
+        name,
+        HOLDER + (email ?? id),
+        // Chi entrerà con un'email non è più un figlio da gestire.
+        email ? 0 : child === undefined ? null : Number(child),
+        id,
+      ),
     assignAccounts(db, id, accountIds),
   ]);
   return c.body(null, 204);
@@ -1631,12 +1643,22 @@ async function connectionTarget(
   }
   const account = await db
     .prepare(
-      `SELECT ifnull(bank_name, bank) AS bank, owner_id AS ownerId
+      `SELECT ifnull(bank_name, bank) AS bank, owner_id AS ownerId,
+          (SELECT child FROM members WHERE id = owner_id) AS child
         FROM accounts WHERE id = ?`,
     )
     .bind(value.accountId)
-    .first<{ bank: string | null; ownerId: string | null }>();
+    .first<{
+      bank: string | null;
+      ownerId: string | null;
+      child: number | null;
+    }>();
   if (!account) return missing();
+  if (account.child)
+    fail(
+      403,
+      'Il conto è di un figlio: per ora si aggiorna a mano o importando un file.',
+    );
   if (account.ownerId && account.ownerId !== me.id)
     fail(403, 'Il conto è di un’altra persona: lo collega chi ne è titolare.');
   const { bank } = account;

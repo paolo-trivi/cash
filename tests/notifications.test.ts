@@ -56,6 +56,14 @@ const forAnna = (
   sent: string[] = [],
 ) => notices(data(value), 'anna', { ...ALL, ...prefs }, new Set(sent), TODAY);
 
+it('ricorda ai genitori le scadenze dei figli', () => {
+  const accounts = [{ id: 'figlio', ownerId: 'ada', child: true }];
+  const recurring = [
+    expense({ id: '1', nextDate: TODAY, accountId: 'figlio' }),
+  ];
+  expect(forAnna({ accounts, recurring })).toHaveLength(1);
+});
+
 it('ricorda le scadenze vicine, non quelle dei conti di altri', () => {
   const recurring = [
     expense({ id: '1', description: 'Mutuo', nextDate: '2027-01-08' }),
@@ -348,6 +356,20 @@ it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
     db.prepare(`INSERT INTO transactions
         (id, date, description, amount, account_id, category_id, created_by)
       SELECT 't', '2027-01-03', 'Cena', -1500, 'a', 'x', id FROM members LIMIT 1`),
+    // Le spese di un figlio non consumano i budget della famiglia.
+    db.prepare(
+      "INSERT INTO members (id, email, name, child) VALUES ('f', 'f', 'Ada', 1)",
+    ),
+    db.prepare(
+      "INSERT INTO accounts (id, name, kind, owner_id) VALUES ('fa', 'Suo', 'cash', 'f')",
+    ),
+    db.prepare("INSERT INTO categories (id, name) VALUES ('y', 'Giochi')"),
+    db.prepare(
+      "INSERT INTO budgets (category_id, month, amount) VALUES ('y', '2027-01', 1000)",
+    ),
+    db.prepare(`INSERT INTO transactions
+        (id, date, description, amount, account_id, category_id, created_by)
+      VALUES ('t2', '2027-01-03', 'Gioco', -5000, 'fa', 'y', 'f')`),
   ]);
   const at = (time: string) =>
     notifyHour(db, () => readState(env), new Date(`${TODAY}T${time}:00Z`));
@@ -367,6 +389,11 @@ it('ogni mattina scrive una volta sola, e riprova se non riesce', async () => {
   expect(fetch).not.toHaveBeenCalled();
   await morning();
   expect(fetch).toHaveBeenCalledTimes(2);
+  expect(
+    await db
+      .prepare("SELECT 1 FROM push_sent WHERE notice LIKE 'budget:y:%'")
+      .first(),
+  ).toBeNull();
   fetch = answer(201);
   await morning();
   expect(fetch).not.toHaveBeenCalled();

@@ -248,7 +248,7 @@ export interface TransactionFilter {
   query: string;
   /** Un periodo; vuoto per tutti i movimenti. */
   period: Period;
-  /** Un conto, oppure tutti quelli di una persona. */
+  /** Un conto o quelli di una persona; vuoto per la famiglia, senza i figli. */
   accountId: string;
   categoryId: string;
   memberId: string;
@@ -266,7 +266,8 @@ export const EMPTY_FILTER: TransactionFilter = {
 export function filterTransactions(
   transactions: Transaction[],
   categories: Category[],
-  accounts: Pick<Account, 'id' | 'ownerId'>[],
+  accounts: (Pick<Account, 'id' | 'ownerId'> &
+    Partial<Pick<Account, 'child'>>)[],
   filter: TransactionFilter,
 ): Transaction[] {
   const fold = (text: string) =>
@@ -284,7 +285,7 @@ export function filterTransactions(
   );
   return transactions.filter((item) => {
     if (range && (item.date < range.from || item.date > range.to)) return false;
-    if (filter.accountId && !chosen.has(item.accountId)) return false;
+    if (!chosen.has(item.accountId)) return false;
     if (filter.memberId && item.paidBy !== filter.memberId) return false;
     if (filter.direction === 'transfer' && !item.transferId) return false;
     if (

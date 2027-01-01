@@ -342,7 +342,10 @@ export function useAccountOptions(include?: string) {
 export function useMemberOptions(none: string) {
   return [
     { value: '', label: none },
-    ...useStore().members.map((item) => ({ value: item.id, label: item.name })),
+    // I figli in fondo: di solito paga un adulto.
+    ...[...useStore().members]
+      .sort((a, b) => Number(a.child) - Number(b.child))
+      .map((item) => ({ value: item.id, label: item.name })),
   ];
 }
 

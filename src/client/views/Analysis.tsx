@@ -8,11 +8,11 @@ import {
   ChevronDown,
   Scale,
 } from 'lucide-react';
-import type { Transaction } from '@domain/model';
 import { inScope } from '@domain/owners';
 import { periodMonths } from '@domain/periods';
 import {
   categoryLabel,
+  countedTransactions,
   expenseFlow,
   expensesByCategory,
   monthlyTotals,
@@ -116,10 +116,9 @@ export function Analysis() {
   const [chosen, setChosen] = useState('');
   const { own, counted } = useMemo(() => {
     const chosen = new Set(inScope(accounts, scope).map((item) => item.id));
-    const only = (items: Transaction[]) =>
-      items.filter((item) => chosen.has(item.accountId));
-    return { own: only(store.transactions), counted: only(store.counted) };
-  }, [accounts, scope, store.transactions, store.counted]);
+    const own = store.transactions.filter((item) => chosen.has(item.accountId));
+    return { own, counted: countedTransactions(own, categories) };
+  }, [accounts, categories, scope, store.transactions]);
   const data = useMemo(() => {
     const months = monthlyTotals(counted, periodMonths(String(year)));
     const slices = expensesByCategory(counted, categories);
@@ -203,7 +202,7 @@ export function Analysis() {
           con movimenti
         </StatCard>
       </StatGroup>
-      <ExchangeCard transactions={own} />
+      <ExchangeCard transactions={scope ? own : store.transactions} />
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader>

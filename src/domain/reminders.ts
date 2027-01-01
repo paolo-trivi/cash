@@ -6,14 +6,20 @@ export const REMINDER_DAYS = [0, 1, 3, 7, 14, 30];
 /** La scadenza non si ricorda mai, qualunque sia la scelta generale. */
 export const NEVER = -1;
 
-/** I conti di altre persone: le loro scadenze non riguardano `memberId`. */
+/**
+ * I conti di altre persone: le loro scadenze non riguardano `memberId`. Quelli
+ * dei figli riguardano tutti, perché loro non ricevono avvisi.
+ */
 export const othersAccounts = (
-  accounts: Pick<Account, 'id' | 'ownerId'>[],
+  accounts: (Pick<Account, 'id' | 'ownerId'> &
+    Partial<Pick<Account, 'child'>>)[],
   memberId: string,
 ): Set<string> =>
   new Set(
     accounts
-      .filter((item) => item.ownerId && item.ownerId !== memberId)
+      .filter(
+        (item) => item.ownerId && !item.child && item.ownerId !== memberId,
+      )
       .map((item) => item.id),
   );
 

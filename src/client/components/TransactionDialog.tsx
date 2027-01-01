@@ -210,6 +210,7 @@ export function TransactionDialog({
       // Il proprio conto, altrimenti quello della famiglia; mai un mutuo o un
       // investimento, da cui non si paga la spesa.
       spendable.find((item) => item.ownerId === me.id)?.id ??
+      spendable.find((item) => !item.child)?.id ??
       spendable[0]?.id ??
       accountOptions[0]?.value ??
       '',
@@ -282,6 +283,7 @@ export function TransactionDialog({
           (
             fits.find((item) => item.ownerId === me.id) ??
             fits.find((item) => item.ownerId === null) ??
+            fits.find((item) => !item.child) ??
             fits[0]
           )?.id ?? current,
       );

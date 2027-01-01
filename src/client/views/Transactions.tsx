@@ -195,7 +195,12 @@ export function Transactions() {
       { value: 'transfer', label: 'Trasferimenti' },
     ],
     accountId: [
-      { value: '', label: 'Tutti i conti' },
+      {
+        value: '',
+        label: accounts.some((item) => item.child)
+          ? 'Tutti, tranne i figli'
+          : 'Tutti i conti',
+      },
       ...scopes(accounts, members).map(({ value, label }) => ({
         value,
         label: value === SHARED ? 'Conti comuni' : `Conti di ${label}`,
