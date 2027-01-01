@@ -1332,7 +1332,7 @@ async function claimSynced<
   const [synced, keys] = (await db.batch([
     db
       .prepare(
-        `SELECT id, account_id AS accountId, date, amount,
+        `SELECT id, account_id AS accountId, date, bank_date AS bankDate, amount,
             description || ' ' || notes AS text FROM transactions
           WHERE import_key IS NULL
             AND account_id IN (SELECT value FROM json_each(?1))
@@ -1352,6 +1352,7 @@ async function claimSynced<
       id: string;
       accountId: string;
       date: string;
+      bankDate: string | null;
       amount: number;
       text: string;
     }>,
@@ -1443,7 +1444,10 @@ api.post('/imports', async (c) => {
         ),
       ]
     : [];
-  const results = await db.batch([...inserts, ...repairs]);
+  // Se la banca ha già portato tutto, non c'è niente da scrivere.
+  const results = inserts.length
+    ? await db.batch([...inserts, ...repairs])
+    : [];
   const added = results
     .slice(0, inserts.length)
     .reduce((sum, result) => sum + result.meta.changes, 0);

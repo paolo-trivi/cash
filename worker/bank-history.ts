@@ -200,14 +200,14 @@ async function merge(
   const files = covered.results.filter(
     (item) => item.source !== SOURCE && item.source !== HISTORY_SOURCE,
   );
-  const from = [recent, ...fetched.map((row) => row.date)].sort()[0]!;
+  const from = [recent, ...fetched.map((row) => row.bankDate)].sort()[0]!;
   const { fresh, claimed } = await matchRows(db, accountId, fetched, from);
   const added = await bankRows(
     db,
     accountId,
     fresh.filter(
-      ({ date }) =>
-        date < recent &&
+      ({ date, bankDate }) =>
+        bankDate < recent &&
         // Un estratto importato è già completo: una riga che non si abbina è
         // una sua riga scritta in un altro modo, non un movimento nuovo.
         !files.some((file) => date >= file.start && date <= file.end),

@@ -1,6 +1,8 @@
 /** Abbina i movimenti letti dalla banca a quelli già presenti in Cash. */
 export interface Matchable {
   date: string;
+  /** Il giorno in cui la banca l'ha registrato, se è un altro. */
+  bankDate?: string | null;
   amount: number;
   text: string;
 }
@@ -8,6 +10,16 @@ export interface Matchable {
 const DAY = 86_400_000;
 const days = (a: string, b: string) =>
   Math.abs(Date.parse(a) - Date.parse(b)) / DAY;
+/**
+ * La distanza fra due movimenti. Un estratto può avere solo la data contabile:
+ * vale anche quella, ma dopo ogni coppia con la data d'acquisto vicina.
+ */
+function distanceOf(a: Matchable, b: Matchable, tolerance: number) {
+  const distance = days(a.date, b.date);
+  if (distance <= tolerance) return distance;
+  const booked = days(a.bankDate ?? a.date, b.bankDate ?? b.date);
+  return booked <= Math.min(1, tolerance) ? tolerance + 1 + booked : undefined;
+}
 /** I codici disposizione della banca, uguali nell'Excel e nell'open banking. */
 const codes = (text: string) => new Set(text.match(/\d{12,}/g) ?? []);
 const words = (text: string) =>
@@ -45,8 +57,8 @@ export function reconcile(
   rows.forEach((row, index) => {
     for (const item of byAmount.get(row.amount) ?? []) {
       const other = existing[item]!;
-      const distance = days(row.date, other.date);
-      if (distance > tolerance) continue;
+      const distance = distanceOf(row, other, tolerance);
+      if (distance === undefined) continue;
       pairs.push({
         row: index,
         item,
