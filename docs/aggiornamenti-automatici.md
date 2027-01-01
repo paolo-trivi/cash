@@ -10,7 +10,7 @@ Molte banche limitano le letture automatiche, di solito a quattro al giorno. Qua
 
 Se una lettura automatica supera il limite, Cash non mostra un errore: i movimenti arrivano con quella dopo. L'avviso compare solo se l'ultima lettura riuscita ha più di 36 ore.
 
-Le letture sono alle 6:15, 12:15, 17:15 e 21:15 d'inverno, e un'ora dopo d'estate. Gli orari sono in `wrangler.jsonc`, alla voce `triggers`, in ora UTC. Se cambi il secondo, cambia anche `BANKS_CRON` in `worker/automation.ts`. Non aggiungerne altri: quattro è di solito il massimo che la banca ammette.
+Le letture sono alle 6:15, 12:15, 17:15 e 21:15 d'inverno, e un'ora dopo d'estate. Gli orari sono in `wrangler.jsonc`, alla voce `triggers`, in ora UTC. Se cambi il secondo, cambia anche `BANKS_CRON` in `worker/automation.ts`; il terzo è delle notifiche. Non aggiungere altre letture: quattro è di solito il massimo che la banca ammette.
 
 Alcune banche contano ogni richiesta, e movimenti e saldo sono due. Perciò al mattino Cash chiede solo i movimenti. Le altre volte chiede solo il saldo, e i movimenti se il saldo è cambiato. Delle carte legge sempre i movimenti.
 

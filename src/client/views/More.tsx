@@ -1,4 +1,5 @@
 import {
+  Bell,
   ChartColumn,
   ChevronRight,
   Gauge,
@@ -42,6 +43,7 @@ export function More() {
           : `${over} budget superati`,
     ],
     ['/categorie', 'Categorie', Tags, 'Categorie e regole automatiche'],
+    ['/notifiche', 'Notifiche', Bell, 'Scadenze, rincari, budget e banche'],
     [
       '/famiglia',
       'Famiglia',
