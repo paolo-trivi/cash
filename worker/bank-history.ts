@@ -3,6 +3,7 @@ import { bankRows, claimStatements, insertStatements } from './automation';
 import { matchReceipts } from './automation';
 import { BankError, enableBanking, type Presence } from './enable-banking';
 import type { BankTransaction } from './enable-banking';
+import { recordFields } from './bank-fields';
 import { keysFor } from './bank-keys';
 import type { Env } from './env';
 import { keepCardBalances, settleHistory } from './family-money';
@@ -141,7 +142,9 @@ export async function historyStep(
           )
           .bind(page + 1, next, target.id, page, key),
       ]);
-      if (!results.at(-1)!.meta.changes || !next) break;
+      if (!results.at(-1)!.meta.changes) break;
+      await recordFields(db, target.id, 'history', data.transactions, page > 0);
+      if (!next) break;
       page += 1;
       key = next;
     }
