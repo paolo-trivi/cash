@@ -1,3 +1,4 @@
+import { pairTransfers, type Movable } from '../src/domain/transfers';
 import { categorizer, type Categorized } from '../src/domain/categorize';
 import { shiftDays } from '../src/domain/dates';
 import type { Automation, Member, Rule } from '../src/domain/model';
@@ -7,11 +8,11 @@ import { readableDescription } from '../src/domain/bank-text';
 import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
-  bankReady,
   enableBanking,
   type BankTransaction,
   type EnableBanking,
 } from './enable-banking';
+import { appOf, canStoreKeys, keysFor } from './bank-keys';
 import type { Env } from './env';
 import { updateRecurring } from './recurring';
 
@@ -111,13 +112,73 @@ export async function loadCategorizer(db: D1Database) {
   return categorizer(rules.results, history.results);
 }
 
-/** Il conto di quel tipo, se ce n'è uno solo: altrimenti non si indovina. */
-async function onlyAccount(db: D1Database, kind: 'card' | 'loan') {
+/**
+ * Le carte o i mutui addebitati su un conto. Se non è stato indicato, si
+ * indovina solo quando in famiglia ce n'è uno solo e un solo conto collegato.
+ */
+async function debitedOn(
+  db: D1Database,
+  kind: 'card' | 'loan',
+  accountId: string,
+): Promise<string[]> {
   const { results } = await db
-    .prepare('SELECT id FROM accounts WHERE kind = ? AND archived = 0 LIMIT 2')
+    .prepare(
+      `SELECT id, debit_account_id AS debit,
+          (SELECT count(*) FROM bank_login_accounts b
+            JOIN accounts a ON a.id = b.account_id
+            WHERE a.kind = 'bank') AS linked
+        FROM accounts WHERE kind = ? AND archived = 0`,
+    )
     .bind(kind)
-    .all<{ id: string }>();
-  return results.length === 1 ? results[0]!.id : undefined;
+    .all<{ id: string; debit: string | null; linked: number }>();
+  const chosen = results.filter((item) => item.debit === accountId);
+  if (chosen.length) return chosen.map((item) => item.id);
+  const [only] = results;
+  return results.length === 1 && !only!.debit && only!.linked === 1
+    ? [only!.id]
+    : [];
+}
+
+/** Le ultime due cifre della carta, di solito le uniche leggibili. */
+const cardDigits = (text: string) =>
+  /carta n[.°]?\s*((?:[\dx*•]\s*){13,16})/i
+    .exec(text)?.[1]!
+    .replace(/\s/g, '')
+    .match(/\d{2}$/)?.[0];
+
+/**
+ * Sceglie fra più carte addebitate sullo stesso conto, confrontando le cifre
+ * con quelle degli addebiti passati. Nel dubbio non sceglie.
+ */
+async function settlementCard(
+  db: D1Database,
+  accountId: string,
+  cards: string[],
+): Promise<(notes: string) => string | undefined> {
+  if (cards.length < 2) return () => cards[0];
+  const { results } = await db
+    .prepare(
+      `SELECT c.account_id AS card, p.notes FROM transactions c
+        JOIN transactions p ON p.transfer_id = c.transfer_id AND p.id <> c.id
+        WHERE c.account_id IN (SELECT value FROM json_each(?1))
+          AND p.account_id = ?2 AND p.amount < 0
+        ORDER BY p.date`,
+    )
+    .bind(JSON.stringify(cards), accountId)
+    .all<{ card: string; notes: string }>();
+  const known = new Map<string, string>();
+  for (const { card, notes } of results) {
+    const digits = cardDigits(notes);
+    if (digits) known.set(card, digits);
+  }
+  return (notes) => {
+    const digits = cardDigits(notes);
+    if (!digits) return undefined;
+    const same = cards.filter((card) => known.get(card) === digits);
+    const unknown = cards.filter((card) => !known.has(card));
+    const found = same.length ? same : unknown;
+    return found.length === 1 ? found[0] : undefined;
+  };
 }
 
 /** La quota capitale scritta dalla banca o, se manca, stimata dalle ultime due. */
@@ -213,17 +274,20 @@ async function syncAccount(
   });
   const fresh = rows.filter((_, index) => matches[index] === undefined);
   const categories = fresh.length ? await loadCategorizer(db) : undefined;
-  const cardId = await onlyAccount(db, 'card');
-  const loanId = await onlyAccount(db, 'loan');
+  const cards = (await debitedOn(db, 'card', accountId)).filter(
+    (id) => id !== accountId,
+  );
+  const cardFor = await settlementCard(db, accountId, cards);
+  const loans = await debitedOn(db, 'loan', accountId);
+  // Con due mutui sullo stesso conto non si sa quale rata è stata pagata.
+  const loanId = loans.length === 1 ? loans[0] : undefined;
 
   const inserts: Record<string, unknown>[] = [];
   for (const row of fresh) {
     const settlement =
-      row.amount < 0 &&
-      cardId &&
-      cardId !== accountId &&
-      CARD_SETTLEMENT.test(row.notes);
-    const transferId = settlement ? crypto.randomUUID() : null;
+      row.amount < 0 && cards.length > 0 && CARD_SETTLEMENT.test(row.notes);
+    const cardId = settlement ? cardFor(row.notes) : undefined;
+    const transferId = cardId ? crypto.randomUUID() : null;
     inserts.push({
       ...row,
       id: crypto.randomUUID(),
@@ -232,9 +296,10 @@ async function syncAccount(
         ? null
         : (categories!.bank(row.notes) ?? categories!.bank(row.description)),
       transferId,
-      excluded: 0,
+      // Se non si sa di quale carta è, almeno le spese non si contano due volte.
+      excluded: settlement && !cardId ? 1 : 0,
     });
-    if (settlement)
+    if (cardId)
       inserts.push({
         ...row,
         id: crypto.randomUUID(),
@@ -287,7 +352,7 @@ async function syncAccount(
       .bind(JSON.stringify(inserts), createdBy),
     db
       .prepare(
-        `UPDATE bank_accounts SET synced_to = ?, balance = ?, balance_date = ?
+        `UPDATE bank_login_accounts SET synced_to = ?, balance = ?, balance_date = ?
           WHERE id = ?`,
       )
       .bind(
@@ -340,6 +405,36 @@ async function recordCoverage(
       .run();
 }
 
+/** Unisce i due lati dei bonifici fra conti della famiglia appena letti. */
+async function linkTransfers(db: D1Database, since: string, today: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT t.id, t.account_id AS accountId, t.date, t.amount,
+          t.description || ' ' || t.notes AS text, t.created_at >= ?1 AS fresh
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE t.transfer_id IS NULL AND t.excluded = 0
+          AND a.kind IN ('bank', 'savings') AND t.date >= ?2
+          AND (t.bank_ref IS NOT NULL OR t.import_key IS NOT NULL)`,
+    )
+    .bind(since, shiftDays(today, -MAX_HISTORY_DAYS))
+    .all<Omit<Movable, 'fresh'> & { fresh: number }>();
+  const pairs = pairTransfers(
+    results.map((row) => ({ ...row, fresh: Boolean(row.fresh) })),
+  );
+  if (pairs.length)
+    await db.batch(
+      pairs.map(([out, into]) =>
+        db
+          .prepare(
+            `UPDATE transactions SET transfer_id = ?1,
+                updated_at = datetime('now')
+              WHERE id IN (?2, ?3) AND transfer_id IS NULL`,
+          )
+          .bind(crypto.randomUUID(), out, into),
+      ),
+    );
+}
+
 /** Legge i nuovi movimenti di tutte le banche; un errore non ferma le altre. */
 export async function syncBanks(env: Env): Promise<{
   added: number;
@@ -347,54 +442,73 @@ export async function syncBanks(env: Env): Promise<{
 }> {
   const db = env.DB;
   const today = romeDate();
-  const { results: connections } = await db
+  const since = (await db
+    .prepare("SELECT datetime('now') AS now")
+    .first<string>('now'))!;
+  const { results: logins } = await db
     .prepare(
-      `SELECT id, bank, valid_until AS validUntil, created_by AS createdBy
-        FROM bank_connections`,
+      `SELECT l.id, l.bank, l.valid_until AS validUntil, l.own_app AS ownApp,
+          l.member_id AS memberId, m.name,
+          count(*) OVER (PARTITION BY l.bank) AS logins
+        FROM bank_logins l JOIN members m ON m.id = l.member_id
+        ORDER BY l.bank, m.name`,
     )
-    .all<{ id: string; bank: string; validUntil: string; createdBy: string }>();
+    .all<{
+      id: string;
+      bank: string;
+      validUntil: string;
+      ownApp: number;
+      memberId: string;
+      name: string;
+      logins: number;
+    }>();
   let added = 0;
   const errors: string[] = [];
-  for (const connection of connections) {
+  for (const login of logins) {
     let error: string | null = null;
     try {
-      if (connection.validUntil <= new Date().toISOString())
+      if (login.validUntil <= new Date().toISOString())
         throw new BankError(
           'L’autorizzazione della banca è scaduta: rinnovala.',
         );
       const { results: accounts } = await db
         .prepare(
           `SELECT id AS bankAccountId, uid, account_id AS accountId,
-              synced_to AS syncedTo FROM bank_accounts
-            WHERE connection_id = ? AND uid IS NOT NULL
+              synced_to AS syncedTo FROM bank_login_accounts
+            WHERE login_id = ? AND uid IS NOT NULL
               AND account_id IS NOT NULL`,
         )
-        .bind(connection.id)
+        .bind(login.id)
         .all<Omit<Target, 'createdBy'>>();
       if (accounts.length) {
-        const bank = await enableBanking(env);
+        const bank = await enableBanking(
+          await keysFor(env, login.memberId, Boolean(login.ownApp)),
+        );
         for (const account of accounts)
           added += await syncAccount(
             db,
             bank,
-            { ...account, createdBy: connection.createdBy },
+            { ...account, createdBy: login.memberId },
             today,
           );
       }
     } catch (cause) {
       if (!(cause instanceof BankError)) console.error(cause);
       error = message(cause);
-      errors.push(`${connection.bank}: ${error}`);
+      errors.push(
+        `${login.bank}${login.logins > 1 ? ` (${login.name})` : ''}: ${error}`,
+      );
     }
     await db
       .prepare(
-        `UPDATE bank_connections SET last_error = ?1,
+        `UPDATE bank_logins SET last_error = ?1,
           last_sync_at = CASE WHEN ?1 IS NULL THEN datetime('now') ELSE last_sync_at END
           WHERE id = ?2`,
       )
-      .bind(error, connection.id)
+      .bind(error, login.id)
       .run();
   }
+  if (added) await linkTransfers(db, since, today);
   await matchReceipts(db);
   await updateRecurring(db, today);
   return { added, errors };
@@ -520,17 +634,35 @@ export async function runDaily(env: Env): Promise<void> {
     if (result.status === 'rejected') console.error(result.reason);
 }
 
-const REDIRECT_PATH = '/api/bank/callback';
+export const redirectUrl = (origin: string) => `${origin}/api/bank/callback`;
+
+/** Le chiavi per un nuovo consenso di questa persona. */
+async function keysToConnect(env: Env, me: Member) {
+  const app = await appOf(env, me.id);
+  if (!app)
+    throw new BankError(
+      'Prima carica la tua chiave di Enable Banking, in Conti → Aggiornamenti automatici.',
+    );
+  const own = app === 'own';
+  return { own, bank: await enableBanking(await keysFor(env, me.id, own)) };
+}
+
+/** Le banche italiane che si possono collegare. */
+export async function listBanks(env: Env, me: Member): Promise<string[]> {
+  const { bank } = await keysToConnect(env, me);
+  const names = (await bank.banks()).map((item) => item.name);
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'it'));
+}
 
 /** Avvia il consenso: restituisce la pagina su cui autorizzare la banca. */
 export async function startConnection(
   env: Env,
   origin: string,
   me: Member,
-  account: { id: string; bank: string },
+  target: { bank: string; accountId?: string; loginId?: string },
 ): Promise<string> {
-  const bank = await enableBanking(env);
-  const aspsp = await bank.bank(account.bank);
+  const { own, bank } = await keysToConnect(env, me);
+  const aspsp = await bank.bank(target.bank);
   const seconds = Math.min(
     aspsp.maximum_consent_validity || 90 * 86_400,
     180 * 86_400,
@@ -542,18 +674,27 @@ export async function startConnection(
     aspsp,
     validUntil,
     state,
-    redirectUrl: origin + REDIRECT_PATH,
+    redirectUrl: redirectUrl(origin),
   });
   if (!url.startsWith('https://'))
     throw new BankError('Enable Banking ha risposto con un indirizzo errato.');
   await env.DB.batch([
     env.DB.prepare(
-      "DELETE FROM bank_authorizations WHERE created_at < datetime('now', '-1 day')",
+      "DELETE FROM bank_requests WHERE created_at < datetime('now', '-1 day')",
     ),
     env.DB.prepare(
-      `INSERT INTO bank_authorizations
-        (state, bank, account_id, valid_until, created_by) VALUES (?, ?, ?, ?, ?)`,
-    ).bind(state, account.bank, account.id, validUntil, me.id),
+      `INSERT INTO bank_requests
+        (state, bank, member_id, own_app, valid_until, account_id, login_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      state,
+      target.bank,
+      me.id,
+      Number(own),
+      validUntil,
+      target.accountId ?? null,
+      target.loginId ?? null,
+    ),
   ]);
   return url;
 }
@@ -568,54 +709,105 @@ export async function finishConnection(
   const db = env.DB;
   const request = await db
     .prepare(
-      `DELETE FROM bank_authorizations WHERE state = ? AND created_by = ?
+      `DELETE FROM bank_requests WHERE state = ? AND member_id = ?
         AND created_at > datetime('now', '-1 hour')
-        RETURNING bank, account_id AS accountId, valid_until AS validUntil`,
+        RETURNING bank, account_id AS accountId, login_id AS loginId,
+          own_app AS ownApp, valid_until AS validUntil`,
     )
     .bind(state, me.id)
-    .first<{ bank: string; accountId: string; validUntil: string }>();
+    .first<{
+      bank: string;
+      accountId: string | null;
+      loginId: string | null;
+      ownApp: number;
+      validUntil: string;
+    }>();
   if (!request)
     throw new BankError('Autorizzazione scaduta o già usata: ripeti da capo.');
-  const session = await (await enableBanking(env)).session(code);
+  const bank = await enableBanking(
+    await keysFor(env, me.id, Boolean(request.ownApp)),
+  );
+  const session = await bank.session(code);
   if (!session.accounts.length)
     throw new BankError(
       'Nessun conto ricevuto: collega il conto anche all’app su Enable Banking con «Activate by linking accounts».',
     );
-  await db
+
+  // Gli stessi conti possono arrivare da un accesso già aperto: se è mio lo
+  // sostituisco; un conto cointestato resta a chi lo ha collegato per primo.
+  const { results: present } = await db
     .prepare(
-      `INSERT INTO bank_connections
-          (id, bank, session_id, valid_until, created_by) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (bank) DO UPDATE SET session_id = excluded.session_id,
-          valid_until = excluded.valid_until, created_by = excluded.created_by,
-          last_error = NULL`,
+      `SELECT b.id, l.id AS loginId, l.member_id AS memberId, l.bank, m.name,
+          b.uid IS NOT NULL AND l.valid_until > ?2 AS live
+        FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
+          JOIN members m ON m.id = l.member_id
+        WHERE b.id IN (SELECT value FROM json_each(?1))`,
     )
     .bind(
-      crypto.randomUUID(),
-      request.bank,
-      session.session_id,
-      session.access?.valid_until ?? request.validUntil,
-      me.id,
+      JSON.stringify(session.accounts.map((item) => item.identification_hash)),
+      new Date().toISOString(),
     )
-    .run();
-  const { id } = (await db
-    .prepare('SELECT id FROM bank_connections WHERE bank = ?')
-    .bind(request.bank)
-    .first<{ id: string }>())!;
+    .all<{
+      id: string;
+      loginId: string;
+      memberId: string;
+      bank: string;
+      name: string;
+      live: number;
+    }>();
+  const loginId =
+    request.loginId ??
+    present.find(
+      (item) => item.memberId === me.id && item.bank === request.bank,
+    )?.loginId ??
+    crypto.randomUUID();
+  const taken = new Map(
+    present
+      .filter((item) => item.live && item.loginId !== loginId)
+      .map((item) => [item.id, item.name]),
+  );
+  const accounts = session.accounts.filter(
+    (item) => !taken.has(item.identification_hash),
+  );
+  if (!accounts.length) {
+    await bank.closeSession(session.session_id).catch(() => undefined);
+    throw new BankError(
+      `Questi conti sono già collegati da ${[...new Set(taken.values())].join(' e ')}.`,
+    );
+  }
+
   await db.batch([
     db
-      .prepare('UPDATE bank_accounts SET uid = NULL WHERE connection_id = ?')
-      .bind(id),
-    ...session.accounts.map((account) =>
+      .prepare(
+        `INSERT INTO bank_logins
+          (id, bank, member_id, own_app, session_id, valid_until)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO UPDATE SET own_app = excluded.own_app,
+            session_id = excluded.session_id,
+            valid_until = excluded.valid_until, last_error = NULL`,
+      )
+      .bind(
+        loginId,
+        request.bank,
+        me.id,
+        request.ownApp,
+        session.session_id,
+        session.access?.valid_until ?? request.validUntil,
+      ),
+    db
+      .prepare('UPDATE bank_login_accounts SET uid = NULL WHERE login_id = ?')
+      .bind(loginId),
+    ...accounts.map((account) =>
       db
         .prepare(
-          `INSERT INTO bank_accounts (id, connection_id, uid, name, kind)
+          `INSERT INTO bank_login_accounts (id, login_id, uid, name, kind)
             VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET connection_id = excluded.connection_id,
+            ON CONFLICT (id) DO UPDATE SET login_id = excluded.login_id,
               uid = excluded.uid, name = excluded.name, kind = excluded.kind`,
         )
         .bind(
           account.identification_hash,
-          id,
+          loginId,
           account.uid ?? null,
           (account.product || account.details || account.name || 'Conto').slice(
             0,
@@ -625,51 +817,65 @@ export async function finishConnection(
         ),
     ),
   ]);
-  // Con un solo conto corrente l'abbinamento è certo; gli altri li sceglie
-  // l'utente.
-  const current = session.accounts.filter(
-    (item) => item.uid && item.cash_account_type !== 'CARD',
+  // Con un solo conto, o una sola carta, del tipo chiesto l'abbinamento è
+  // certo; gli altri li sceglie l'utente.
+  const wanted = request.accountId
+    ? await db
+        .prepare('SELECT kind FROM accounts WHERE id = ?')
+        .bind(request.accountId)
+        .first<string>('kind')
+    : null;
+  const same = accounts.filter(
+    (item) =>
+      item.uid && (item.cash_account_type === 'CARD') === (wanted === 'card'),
   );
-  if (current.length === 1)
+  if (wanted && same.length === 1)
     await db
       .prepare(
-        `UPDATE bank_accounts SET account_id = ?1 WHERE id = ?2
+        `UPDATE bank_login_accounts SET account_id = ?1 WHERE id = ?2
           AND account_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM bank_accounts WHERE account_id = ?1)`,
+          AND NOT EXISTS (
+            SELECT 1 FROM bank_login_accounts WHERE account_id = ?1)`,
       )
-      .bind(request.accountId, current[0]!.identification_hash)
+      .bind(request.accountId, same[0]!.identification_hash)
       .run();
 }
 
-export async function disconnect(env: Env, bank: string): Promise<boolean> {
+export async function disconnect(env: Env, id: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    'SELECT session_id AS session FROM bank_connections WHERE bank = ?',
+    `SELECT session_id AS session, member_id AS memberId, own_app AS ownApp
+      FROM bank_logins WHERE id = ?`,
   )
-    .bind(bank)
-    .first<{ session: string }>();
+    .bind(id)
+    .first<{ session: string; memberId: string; ownApp: number }>();
   if (!row) return false;
   try {
-    await (await enableBanking(env)).closeSession(row.session);
+    const keys = await keysFor(env, row.memberId, Boolean(row.ownApp));
+    await (await enableBanking(keys)).closeSession(row.session);
   } catch (cause) {
     // Una sessione già chiusa non deve impedire di scollegare la banca.
     console.warn('Sessione non chiusa:', message(cause));
   }
-  await env.DB.prepare('DELETE FROM bank_connections WHERE bank = ?')
-    .bind(bank)
-    .run();
+  await env.DB.prepare('DELETE FROM bank_logins WHERE id = ?').bind(id).run();
   return true;
 }
 
-export async function automationState(env: Env): Promise<Automation> {
+/** Senza una persona, come nel controllo di salute, non ci sono chiavi da usare. */
+export async function automationState(
+  env: Env,
+  me?: Member,
+): Promise<Automation> {
   const db = env.DB;
   const [connections, accounts, confirmation, receipt] = (await db.batch([
-    db.prepare(`SELECT bank, valid_until AS validUntil,
-        last_sync_at AS lastSyncAt, last_error AS lastError
-      FROM bank_connections ORDER BY bank`),
-    db.prepare(`SELECT b.id, c.bank, b.name, b.kind, b.account_id AS accountId,
-        b.uid IS NOT NULL AS available, b.balance, b.balance_date AS balanceDate
-      FROM bank_accounts b JOIN bank_connections c ON c.id = b.connection_id
-      ORDER BY c.bank, b.name`),
+    db.prepare(`SELECT l.id, l.bank, l.member_id AS memberId,
+        l.valid_until AS validUntil, l.last_sync_at AS lastSyncAt,
+        l.last_error AS lastError
+      FROM bank_logins l JOIN members m ON m.id = l.member_id
+      ORDER BY l.bank, m.name, l.id`),
+    db.prepare(`SELECT id, login_id AS connectionId, name, kind,
+        account_id AS accountId, uid IS NOT NULL AS available, balance,
+        balance_date AS balanceDate
+      FROM bank_login_accounts ORDER BY name, id`),
     db.prepare(
       "SELECT value FROM settings WHERE key = 'forwarding_confirmation'",
     ),
@@ -681,7 +887,8 @@ export async function automationState(env: Env): Promise<Automation> {
     D1Result<{ at: string | null }>,
   ];
   return {
-    bankReady: bankReady(env),
+    bankApp: me ? await appOf(env, me.id) : null,
+    canStoreKeys: canStoreKeys(env),
     connections: connections.results,
     bankAccounts: accounts.results.map((row) => ({
       ...row,

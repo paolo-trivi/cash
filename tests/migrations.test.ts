@@ -68,6 +68,16 @@ it('le migrazioni nuove conservano i dati già presenti', async () => {
     await apply(files.filter((name) => name.slice(0, 4) > SEED_AT));
     expect(await snapshot()).toMatchObject(before);
     expect(await total()).toBe(150000);
+    // Gli accessi alle banche passano alle tabelle nuove, con il loro conto.
+    expect(
+      await db
+        .prepare(
+          `SELECT l.member_id, l.own_app, b.account_id,
+              (SELECT debit_account_id FROM accounts WHERE id = 'b') AS debit
+            FROM bank_logins l JOIN bank_login_accounts b ON b.login_id = l.id`,
+        )
+        .first(),
+    ).toEqual({ member_id: 'm', own_app: 0, account_id: 'a', debit: 'a' });
     const broken = await db.prepare('PRAGMA foreign_key_check').all();
     expect(broken.results).toEqual([]);
   } finally {

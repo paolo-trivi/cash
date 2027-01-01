@@ -8,6 +8,8 @@ export type Env = {
   /** Applicazione registrata su Enable Banking e sua chiave privata PEM. */
   EB_APP_ID?: string;
   EB_PRIVATE_KEY?: string;
+  /** Protegge le chiavi di Enable Banking salvate nel database. */
+  EB_KEYS_SECRET?: string;
   /** Indirizzo riservato che riceve le ricevute PayPal inoltrate. */
   PAYPAL_INBOX?: string;
 };
