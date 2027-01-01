@@ -8,7 +8,7 @@ Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora*
 
 Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri si leggono come ogni mattina, e per quelli il limite vale.
 
-L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
+L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *`, il primo dei due, vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
 
 ## Banche
 

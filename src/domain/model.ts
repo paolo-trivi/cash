@@ -70,6 +70,35 @@ export const accountInput = z.strictObject({
   debitAccountId: id.nullable().default(null),
 });
 
+/** I servizi di notifica dei browser: Cash non scrive a nessun altro indirizzo. */
+const PUSH_HOST =
+  /(^|\.)(push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com|fcm\.googleapis\.com|jmt17\.google\.com)$/;
+const endpoint = z.url({ protocol: /^https$/, hostname: PUSH_HOST }).max(2000);
+const pushPrefs = z.strictObject({
+  due: z.boolean(),
+  increase: z.boolean(),
+  budget: z.boolean(),
+  bank: z.boolean(),
+  /** Mostra gli importi, che si leggono anche a telefono bloccato. */
+  amounts: z.boolean(),
+});
+export type PushPrefs = z.infer<typeof pushPrefs>;
+export const pushEndpointInput = z.strictObject({ endpoint });
+export const pushStateInput = z.strictObject({ endpoint: endpoint.nullable() });
+export const pushDeviceInput = z.strictObject({
+  endpoint,
+  p256dh: z.string().regex(/^[\w-]{87}$/),
+  auth: z.string().regex(/^[\w-]{22}$/),
+  prefs: pushPrefs,
+});
+export type PushDeviceInput = z.infer<typeof pushDeviceInput>;
+export interface PushState {
+  /** La chiave con cui il browser riconosce Cash. */
+  publicKey: string;
+  /** Le scelte di questo dispositivo; null se non riceve notifiche. */
+  prefs: PushPrefs | null;
+}
+
 export const accountOrderInput = z.strictObject({
   ids: z.array(id).min(1).max(500),
 });
