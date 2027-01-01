@@ -1,14 +1,18 @@
 # Aggiornamenti automatici
 
-Ogni mattina Cash legge i nuovi movimenti delle banche collegate e il valore dei titoli. È tutto facoltativo: senza, l'app funziona con gli estratti conto e l'inserimento a mano.
+Cash legge i nuovi movimenti delle banche collegate quattro volte al giorno e il valore dei titoli ogni mattina. È tutto facoltativo: senza, l'app funziona con gli estratti conto e l'inserimento a mano.
 
 [← Torna al README](../README.md)
 
 Lo stato si vede in **Conti → Aggiornamenti automatici**, dove **Aggiorna ora** avvia subito una lettura.
 
-Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri si leggono come ogni mattina, e per quelli il limite vale.
+Molte banche limitano le letture automatiche, di solito a quattro al giorno. Quando premi **Aggiorna ora**, Cash dice alla banca che sei presente, quindi la lettura dei tuoi conti non rientra in quel limite. I conti collegati dagli altri non si leggono: userebbero le letture automatiche di chi non è presente.
 
-L'orario è in `wrangler.jsonc`, alla voce `triggers`: `15 5 * * *` vuol dire le 5:15 UTC, cioè le 6:15 in Italia d'inverno e le 7:15 d'estate.
+Se una lettura automatica supera il limite, Cash non mostra un errore: i movimenti arrivano con quella dopo. L'avviso compare solo se l'ultima lettura riuscita ha più di 36 ore.
+
+Le letture sono alle 6:15, 12:15, 17:15 e 21:15 d'inverno, e un'ora dopo d'estate. Gli orari sono in `wrangler.jsonc`, alla voce `triggers`, in ora UTC. Se cambi il secondo, cambia anche `BANKS_CRON` in `worker/automation.ts`. Non aggiungerne altri: quattro è di solito il massimo che la banca ammette.
+
+Alcune banche contano ogni richiesta, e movimenti e saldo sono due. Perciò al mattino Cash chiede solo i movimenti. Le altre volte chiede solo il saldo, e i movimenti se il saldo è cambiato. Delle carte legge sempre i movimenti.
 
 ## Banche
 

@@ -26,8 +26,10 @@
       "migrations_dir": "migrations",
     },
   ],
-  // Ogni mattina: movimenti delle banche e quotazioni.
-  "triggers": { "crons": ["15 5 * * *"] },
+  // Quattro letture delle banche al giorno, il massimo che ammettono senza il
+  // titolare. La prima aggiorna anche le quotazioni, le altre tre sono
+  // BANKS_CRON in worker/automation.ts.
+  "triggers": { "crons": ["15 5 * * *", "15 11,16,20 * * *"] },
   // Senza la parte dopo «?»: al ritorno dalla banca contiene un codice.
   "observability": { "enabled": true, "redact_query_string": true },
   // Anche ACCESS_ACCOUNT_ID, ACCESS_POLICY_ID, ACCESS_API_TOKEN e ACCESS_ADMINS
