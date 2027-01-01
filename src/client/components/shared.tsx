@@ -66,8 +66,11 @@ export function FormDialog({
   description?: string;
   submitLabel?: string;
   disabled?: boolean;
-  /** Lancia un errore per restare aperta e mostrarlo. */
-  onSubmit: () => Promise<void>;
+  /**
+   * Lancia un errore per restare aperta e mostrarlo; restituisce `false` per
+   * restare aperta e passare ad altro.
+   */
+  onSubmit: () => Promise<void | false>;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -80,8 +83,8 @@ export function FormDialog({
     setPending(true);
     setError(undefined);
     try {
-      await onSubmit();
-      onClose();
+      if ((await onSubmit()) === false) setPending(false);
+      else onClose();
     } catch (cause) {
       setError((cause as Error).message);
       setPending(false);

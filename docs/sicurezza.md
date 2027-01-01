@@ -24,9 +24,11 @@ L'accesso semplificato per lo sviluppo sta in un file separato, `worker/dev.ts`,
 | Conti, movimenti, budget, scadenze | Database D1, nel tuo account Cloudflare                       |
 | Estratti conto                     | Si leggono nel browser: al Worker arrivano solo i movimenti   |
 | Chiavi e indirizzi riservati       | Segreti del Worker                                            |
-| Chiavi di Enable Banking di altri  | Database D1, cifrate con il segreto `EB_KEYS_SECRET`          |
+| Chiavi di Enable Banking           | Database D1, cifrate con il segreto `EB_KEYS_SECRET`          |
 | Credenziali della banca            | Si scrivono solo sul sito della banca, Cash non le vede       |
 | Movimenti delle banche collegate   | Passano da Enable Banking, con autorizzazione in sola lettura |
+
+Nella procedura guidata, il testo copiato dal pannello di Enable Banking contiene un codice che per circa un'ora dà accesso a quel profilo. Cash lo invia soltanto a Enable Banking, una volta, e non lo salva né lo scrive nei log.
 
 Senza banche collegate, nessun movimento passa da intermediari. L'app non contiene pubblicità né strumenti di tracciamento.
 
@@ -44,6 +46,6 @@ Il codice è pubblico, i dati no. Restano fuori:
 ## Se qualcosa va storto
 
 - **Telefono perso:** revoca le sessioni della persona in Zero Trust.
-- **Chiave di Enable Banking esposta:** creane una nuova nel pannello, elimina quella vecchia e aggiorna `EB_APP_ID` ed `EB_PRIVATE_KEY`. Poi collega di nuovo la banca. Se l'avevi caricata in **Conti**, sostituiscila lì con **Cambia**.
+- **Chiave di Enable Banking esposta:** in **Conti → La tua chiave di Enable Banking** premi **Cambia**, rinnova le banche ed elimina la vecchia app dal pannello.
 - **Indirizzo delle ricevute esposto:** cambia la regola di Email Routing, il segreto `PAYPAL_INBOX` e il filtro di Gmail.
 - **Problema nel codice:** non pubblicare dati personali o dettagli sfruttabili. Contatta prima, in privato, chi mantiene il repository.

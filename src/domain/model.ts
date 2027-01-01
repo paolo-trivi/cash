@@ -202,6 +202,28 @@ export const bankAppInput = z.strictObject({
   appId: z.uuid('Il codice dell’app non è valido.'),
   privateKey: z.string().min(1, 'Scegli il file .pem.').max(10_000),
 });
+export const bankDraftInput = z.strictObject({
+  publicKey: z
+    .string()
+    .regex(/^-----BEGIN PUBLIC KEY-----\n[\w+/=\n]+\n-----END PUBLIC KEY-----$/)
+    .max(2_000),
+  privateKey: z
+    .string()
+    .startsWith('-----BEGIN PRIVATE KEY-----\n')
+    .max(10_000),
+});
+export const bankRegisterInput = z.strictObject({
+  /** Il comando copiato dal pannello di Enable Banking. */
+  command: z.string().max(20_000),
+  email: z.email('Scrivi un indirizzo email valido.').max(200),
+});
+export const bankCheckInput = z.strictObject({
+  appId: z
+    .string()
+    .trim()
+    .pipe(z.uuid('Il codice dell’app non è valido.'))
+    .optional(),
+});
 export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 
 export type AccountInput = z.infer<typeof accountInput>;
@@ -297,9 +319,16 @@ export interface BankAccount {
   balance: number | null;
   balanceDate: string | null;
 }
+/** L'app di Enable Banking che sto registrando con la procedura guidata. */
+export interface BankAppDraft {
+  /** `null` finché non è registrata. */
+  appId: string | null;
+  publicKey: string;
+}
 export interface Automation {
   /** Con quali chiavi di Enable Banking collego le mie banche; `null`: nessuna. */
   bankApp: 'own' | 'worker' | null;
+  bankAppDraft: BankAppDraft | null;
   /** Il Worker può custodire la chiave di ciascuno. */
   canStoreKeys: boolean;
   connections: BankConnection[];

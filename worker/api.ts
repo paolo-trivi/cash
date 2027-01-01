@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import * as z from 'zod';
+import { bankAppDetails } from '../src/domain/bank-app';
 import { isIsoDate, nextOccurrence, type Frequency } from '../src/domain/dates';
 import { withImportKeys } from '../src/domain/import-keys';
 import {
@@ -9,7 +10,10 @@ import {
   accountOrderInput,
   bankAccountInput,
   bankAppInput,
+  bankCheckInput,
   bankConnectInput,
+  bankDraftInput,
+  bankRegisterInput,
   budgetInput,
   bulkInput,
   categoryInput,
@@ -45,13 +49,15 @@ import {
   redirectUrl,
   disconnect,
   finishConnection,
+  openingFromBank,
   romeDate,
   startConnection,
   syncBanks,
   updateQuotes,
 } from './automation';
-import { saveApp } from './bank-keys';
+import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
 import { BankError } from './enable-banking';
+import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
 import {
   acceptSuggestion,
@@ -1094,6 +1100,39 @@ api.put('/bank/app', async (c) => {
   return c.body(null, 204);
 });
 
+/** La procedura guidata: chiavi create nel browser, registrazione, attivazione. */
+api.put('/bank/app/draft', async (c) => {
+  const pair = await input(c, bankDraftInput);
+  await withBank(() => startDraft(c.env, c.get('me').id, pair));
+  return c.body(null, 204);
+});
+api.delete('/bank/app/draft', async (c) => {
+  await c.env.DB.prepare('DELETE FROM bank_app_drafts WHERE member_id = ?')
+    .bind(c.get('me').id)
+    .run();
+  return c.body(null, 204);
+});
+api.post('/bank/app/register', async (c) => {
+  const { command, email } = await input(c, bankRegisterInput);
+  const token = panelToken(command);
+  if (!token)
+    return fail(
+      400,
+      'Nel testo incollato manca il codice di accesso: copia tutto il riquadro.',
+    );
+  const details = bankAppDetails(new URL(c.req.url).origin, email);
+  await withBank(() => registerDraft(c.env, c.get('me').id, token, details));
+  return c.body(null, 204);
+});
+api.post('/bank/app/check', async (c) => {
+  const { appId } = await input(c, bankCheckInput);
+  const url = redirectUrl(new URL(c.req.url).origin);
+  const active = await withBank(() =>
+    checkDraft(c.env, c.get('me').id, url, appId),
+  );
+  return c.json({ active });
+});
+
 api.delete('/bank/app', async (c) => {
   const { meta } = await c.env.DB.prepare(
     `DELETE FROM bank_apps WHERE member_id = ?1 AND NOT EXISTS (
@@ -1162,8 +1201,18 @@ api.get('/bank/callback', async (c) => {
   const state = c.req.query('state');
   if (!code || !state) return back('Autorizzazione annullata.');
   try {
-    await finishConnection(c.env, c.get('me'), state, code);
+    const accountId = await finishConnection(c.env, c.get('me'), state, code);
+    const empty =
+      accountId &&
+      (await c.env.DB.prepare(
+        `SELECT 1 FROM accounts WHERE id = ?1 AND kind IN ('bank', 'savings')
+          AND opening_balance = 0
+          AND NOT EXISTS (SELECT 1 FROM transactions WHERE account_id = ?1)`,
+      )
+        .bind(accountId)
+        .first());
     await syncBanks(c.env);
+    if (empty) await openingFromBank(c.env.DB, accountId);
   } catch (cause) {
     if (cause instanceof BankError) return back(cause.message);
     throw cause;
