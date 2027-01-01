@@ -24,8 +24,10 @@ import {
   completeTransfers,
   debitedOn,
   settleFamily,
+  settleHistory,
 } from './family-money';
 import { updateRecurring } from './recurring';
+import { forgetPages, HISTORY_PENDING, historyUntil } from './bank-history';
 
 export const SOURCE = 'Open banking';
 /** Oltre i 90 giorni molte banche chiedono una nuova conferma. */
@@ -44,14 +46,11 @@ const message = (cause: unknown) =>
     : 'Aggiornamento non riuscito. Cash riprova domani.';
 
 interface BankRow {
-  id: string;
   ref: string;
   date: string;
   description: string;
   notes: string;
   amount: number;
-  categoryId: string | null;
-  transferId: string | null;
 }
 
 /** Gli stati dei pagamenti fatti ma non ancora registrati dalla banca. */
@@ -61,7 +60,7 @@ const PENDING = ['PDNG', 'HOLD'];
 export function readTransactions(
   list: BankTransaction[],
   statuses = ['BOOK'],
-): Omit<BankRow, 'id' | 'categoryId' | 'transferId'>[] {
+): BankRow[] {
   const seen = new Map<string, number>();
   const refs = new Set<string>();
   return list.flatMap((item) => {
@@ -213,40 +212,16 @@ const balanceCents = (balance?: { balance_amount: { amount: string } }) =>
     ? (centsFromNumber(Number(balance.balance_amount.amount)) ?? null)
     : null;
 
-async function syncAccount(
-  db: D1Database,
-  bank: EnableBanking,
-  target: Target,
-  today: string,
-): Promise<number> {
-  const { accountId, createdBy } = target;
-  const last = await db
-    .prepare(
-      `SELECT max(date) AS date FROM transactions
-        WHERE account_id = ? AND (import_key IS NOT NULL OR bank_ref IS NOT NULL)`,
-    )
-    .bind(accountId)
-    .first<{ date: string | null }>();
-  const oldest = shiftDays(today, -MAX_HISTORY_DAYS);
-  const known = target.syncedTo ?? last?.date;
-  const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
-  const from = resumed > oldest ? resumed : oldest;
-  const list = await bank.transactions(target.uid, from);
-  const fetched = readTransactions(list);
-  const refs = new Set(fetched.map((row) => row.ref));
-  const pending = readTransactions(
-    // Chi è ancora in attesa può non avere una data.
-    list.map((item) => ({
-      ...item,
-      transaction_date:
-        item.transaction_date ?? item.booking_date ?? item.value_date ?? today,
-    })),
-    PENDING,
-  )
-    .filter((row) => !refs.has(row.ref))
-    .map(({ date, amount, description }) => ({ date, amount, description }));
-  const { booked: balance, spendable } = await bank.balance(target.uid);
+/** Con più movimenti il periodo letto li comprende comunque. */
+const MAX_REFS = 1000;
 
+/** Separa i movimenti nuovi da quelli che in Cash ci sono già. */
+export async function matchRows(
+  db: D1Database,
+  accountId: string,
+  fetched: BankRow[],
+  from: string,
+): Promise<{ fresh: BankRow[]; claimed: Claim[] }> {
   const dates = fetched.map((row) => row.date).sort();
   const { results: stored } = await db
     .prepare(
@@ -258,12 +233,11 @@ async function syncAccount(
     )
     .bind(
       accountId,
-      shiftDays(dates[0] ?? today, -6),
-      shiftDays(dates.at(-1) ?? today, 6),
-      JSON.stringify(fetched.map((row) => row.ref)),
+      shiftDays(dates[0] ?? from, -6),
+      shiftDays(dates.at(-1) ?? from, 6),
+      JSON.stringify(fetched.slice(0, MAX_REFS).map((row) => row.ref)),
     )
     .all<Stored>();
-  if (!target.syncedTo) await refuseCopy(db, target, fetched);
 
   // Alcune banche numerano i movimenti del giorno e potrebbero rinumerarli: il
   // codice vale solo se anche il resto coincide.
@@ -311,27 +285,129 @@ async function syncAccount(
     ...row,
     ref: byRef.has(row.ref) ? `${row.ref}~${row.amount}` : row.ref,
   }));
+  return { fresh, claimed };
+}
+
+interface Claim {
+  id: string;
+  ref: string;
+}
+const chunks = <T>(list: T[], size = 500): T[][] =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, index) =>
+    list.slice(index * size, (index + 1) * size),
+  );
+
+/** Dà il codice della banca ai movimenti che c'erano già. */
+export function claimStatements(db: D1Database, claimed: Claim[]) {
+  const parts = chunks(claimed).map((part) => JSON.stringify(part));
+  return [
+    // In due passi, perché due movimenti possono scambiarsi il codice.
+    ...parts.map((part) =>
+      db
+        .prepare(
+          `UPDATE transactions SET bank_ref = 'cambio:' || id
+            WHERE id IN (SELECT value ->> 'id' FROM json_each(?))`,
+        )
+        .bind(part),
+    ),
+    ...parts.map((part) =>
+      db
+        .prepare(
+          `UPDATE transactions SET bank_ref = (
+              SELECT value ->> 'ref' FROM json_each(?1)
+              WHERE value ->> 'id' = transactions.id)
+            WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))`,
+        )
+        .bind(part),
+    ),
+  ];
+}
+
+/** Prepara i movimenti nuovi di un conto, con la loro categoria. */
+export async function bankRows(
+  db: D1Database,
+  accountId: string,
+  fresh: BankRow[],
+) {
   const categories = fresh.length ? await loadCategorizer(db) : undefined;
+  return fresh.map((row) => ({
+    ...row,
+    id: crypto.randomUUID(),
+    accountId,
+    categoryId: CARD_SETTLEMENT.test(row.notes)
+      ? null
+      : (categories!.bank(row.notes) ??
+        categories!.bank(row.description) ??
+        null),
+    excluded: 0,
+  }));
+}
+type NewRow = Awaited<ReturnType<typeof bankRows>>[number];
+
+export const insertStatements = (
+  db: D1Database,
+  rows: NewRow[],
+  createdBy: string,
+) =>
+  chunks(rows).map((part) =>
+    db
+      .prepare(
+        `INSERT INTO transactions (id, date, description, amount, account_id,
+            category_id, notes, excluded, bank_ref, created_by)
+          SELECT value ->> 'id', value ->> 'date', value ->> 'description',
+            value ->> 'amount', value ->> 'accountId', value ->> 'categoryId',
+            value ->> 'notes', value ->> 'excluded', value ->> 'ref', ?2
+          FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING`,
+      )
+      .bind(JSON.stringify(part), createdBy),
+  );
+
+async function syncAccount(
+  db: D1Database,
+  bank: EnableBanking,
+  target: Target,
+  today: string,
+): Promise<number> {
+  const { accountId, createdBy } = target;
+  const last = await db
+    .prepare(
+      `SELECT max(date) AS date FROM transactions
+        WHERE account_id = ? AND (import_key IS NOT NULL OR bank_ref IS NOT NULL)`,
+    )
+    .bind(accountId)
+    .first<{ date: string | null }>();
+  const oldest = shiftDays(today, -MAX_HISTORY_DAYS);
+  const known = target.syncedTo ?? last?.date;
+  const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
+  const from = resumed > oldest ? resumed : oldest;
+  const list = await bank.transactions(target.uid, from);
+  const fetched = readTransactions(list);
+  const refs = new Set(fetched.map((row) => row.ref));
+  const pending = readTransactions(
+    // Chi è ancora in attesa può non avere una data.
+    list.map((item) => ({
+      ...item,
+      transaction_date:
+        item.transaction_date ?? item.booking_date ?? item.value_date ?? today,
+    })),
+    PENDING,
+  )
+    .filter((row) => !refs.has(row.ref))
+    .map(({ date, amount, description }) => ({ date, amount, description }));
+  const { booked: balance, spendable } = await bank.balance(target.uid);
+
+  if (!target.syncedTo) await refuseCopy(db, target, fetched);
+  const { fresh, claimed } = await matchRows(db, accountId, fetched, from);
   const loans = await debitedOn(db, 'loan', accountId);
   // Con due mutui sullo stesso conto non si sa quale rata è stata pagata.
   const loanId = loans.length === 1 ? loans[0] : undefined;
 
-  const inserts: Record<string, unknown>[] = [];
+  const added = await bankRows(db, accountId, fresh);
   for (const row of fresh) {
-    inserts.push({
-      ...row,
-      id: crypto.randomUUID(),
-      accountId,
-      categoryId: CARD_SETTLEMENT.test(row.notes)
-        ? null
-        : (categories!.bank(row.notes) ?? categories!.bank(row.description)),
-      transferId: null,
-      excluded: 0,
-    });
     if (row.amount < 0 && loanId && LOAN_PAYMENT.test(row.notes)) {
       const capital = await loanCapital(db, loanId, row);
       if (capital)
-        inserts.push({
+        added.push({
           id: crypto.randomUUID(),
           accountId: loanId,
           ref: `rata:${row.ref}`,
@@ -340,40 +416,16 @@ async function syncAccount(
           notes: 'La rata intera è tra le uscite del conto',
           amount: capital,
           categoryId: null,
-          transferId: null,
           excluded: 1,
         });
     }
   }
 
-  const claims = JSON.stringify(claimed);
+  const inserts = insertStatements(db, added, createdBy);
+  const claims = claimStatements(db, claimed);
   const results = await db.batch([
-    // In due passi, perché due movimenti possono scambiarsi il codice.
-    db
-      .prepare(
-        `UPDATE transactions SET bank_ref = 'cambio:' || id
-          WHERE id IN (SELECT value ->> 'id' FROM json_each(?))`,
-      )
-      .bind(claims),
-    db
-      .prepare(
-        `UPDATE transactions SET bank_ref = (
-            SELECT value ->> 'ref' FROM json_each(?1)
-            WHERE value ->> 'id' = transactions.id)
-          WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))`,
-      )
-      .bind(claims),
-    db
-      .prepare(
-        `INSERT INTO transactions (id, date, description, amount, account_id,
-            category_id, notes, excluded, transfer_id, bank_ref, created_by)
-          SELECT value ->> 'id', value ->> 'date', value ->> 'description',
-            value ->> 'amount', value ->> 'accountId', value ->> 'categoryId',
-            value ->> 'notes', value ->> 'excluded', value ->> 'transferId',
-            value ->> 'ref', ?2
-          FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING`,
-      )
-      .bind(JSON.stringify(inserts), createdBy),
+    ...claims,
+    ...inserts,
     db
       .prepare(
         `UPDATE bank_login_accounts SET synced_to = ?, balance = ?,
@@ -391,7 +443,9 @@ async function syncAccount(
   ]);
   if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
-  return results[2]!.meta.changes;
+  return results
+    .slice(claims.length, claims.length + inserts.length)
+    .reduce((sum, result) => sum + result.meta.changes, 0);
 }
 
 /**
@@ -489,6 +543,8 @@ export async function syncBanks(
       name: string;
       logins: number;
     }>();
+  // Se l'unione di uno storico si è fermata a metà, prima si completa.
+  await settleHistory(db);
   let added = 0;
   const errors: string[] = [];
   for (const login of logins) {
@@ -787,7 +843,18 @@ export async function startConnection(
   // Un minuto di margine: la banca rifiuta una durata oltre il massimo.
   const validUntil = new Date(Date.now() + (seconds - 60) * 1000).toISOString();
   const state = crypto.randomUUID();
+  // Lo storico si recupera una volta per conto: chiederlo ancora può costare
+  // una conferma in più.
+  const read = target.loginId
+    ? await env.DB.prepare(
+        `SELECT min(history_from IS NOT NULL) AS read FROM bank_login_accounts
+          WHERE login_id = ? AND account_id IS NOT NULL`,
+      )
+        .bind(target.loginId)
+        .first<number | null>('read')
+    : null;
   const { url } = await bank.authorize({
+    history: !read,
     aspsp,
     validUntil,
     state,
@@ -897,11 +964,12 @@ export async function finishConnection(
     db
       .prepare(
         `INSERT INTO bank_logins
-          (id, bank, member_id, own_app, session_id, valid_until)
-          VALUES (?, ?, ?, ?, ?, ?)
+          (id, bank, member_id, own_app, session_id, valid_until, history_until)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET own_app = excluded.own_app,
             session_id = excluded.session_id,
-            valid_until = excluded.valid_until, last_error = NULL`,
+            valid_until = excluded.valid_until,
+            history_until = excluded.history_until, last_error = NULL`,
       )
       .bind(
         loginId,
@@ -910,7 +978,10 @@ export async function finishConnection(
         request.ownApp,
         session.session_id,
         session.access?.valid_until ?? request.validUntil,
+        historyUntil(),
       ),
+    // Le chiavi delle pagine valgono solo per il consenso di prima.
+    ...forgetPages(db, 'login_id', loginId),
     db
       .prepare('UPDATE bank_login_accounts SET uid = NULL WHERE login_id = ?')
       .bind(loginId),
@@ -993,10 +1064,13 @@ export async function automationState(
         l.last_error AS lastError
       FROM bank_logins l JOIN members m ON m.id = l.member_id
       ORDER BY l.bank, m.name, l.id`),
-    db.prepare(`SELECT id, login_id AS connectionId, name, kind,
-        account_id AS accountId, uid IS NOT NULL AS available, balance,
-        balance_date AS balanceDate, spendable, pending
-      FROM bank_login_accounts ORDER BY name, id`),
+    db.prepare(`SELECT b.id, b.login_id AS connectionId, b.name, b.kind,
+        b.account_id AS accountId, b.uid IS NOT NULL AS available, b.balance,
+        b.balance_date AS balanceDate, b.spendable, b.pending,
+        b.history_from AS historyFrom, b.history_added AS historyAdded,
+        ${HISTORY_PENDING} AS historyPending
+      FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
+      ORDER BY b.name, b.id`),
     db.prepare(
       "SELECT value FROM settings WHERE key = 'forwarding_confirmation'",
     ),
@@ -1015,6 +1089,7 @@ export async function automationState(
     bankAccounts: accounts.results.map((row) => ({
       ...row,
       available: Boolean(row.available),
+      historyPending: Boolean(row.historyPending),
       pending: JSON.parse(row.pending) as BankAccount['pending'],
     })),
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,

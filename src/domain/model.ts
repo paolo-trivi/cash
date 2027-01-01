@@ -422,6 +422,16 @@ export interface BankAccount {
   spendable: number | null;
   /** Pagamenti non ancora registrati: non sono movimenti e non contano. */
   pending: PendingPayment[];
+  /** Il primo giorno dello storico recuperato; `null`: non ancora. */
+  historyFrom: string | null;
+  historyAdded: number;
+  /** Lo storico si può leggere adesso, senza una nuova autorizzazione. */
+  historyPending: boolean;
+}
+/** Un passo del recupero dello storico; `read` quando un conto è completo. */
+export interface HistoryStep {
+  done: boolean;
+  read?: { accountId: string; from: string; added: number };
 }
 export interface PendingPayment {
   date: string;

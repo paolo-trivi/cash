@@ -198,6 +198,8 @@ export async function enableBanking(
       return found;
     },
     authorize: (input: {
+      /** Anche oltre i 90 giorni: la banca può chiedere una conferma in più. */
+      history: boolean;
       aspsp: Aspsp;
       validUntil: string;
       state: string;
@@ -208,8 +210,7 @@ export async function enableBanking(
           valid_until: input.validUntil,
           balances: true,
           transactions: true,
-          // Lo storico è già in Cash: evita una seconda conferma alla banca.
-          transactions_extended_history: false,
+          transactions_extended_history: input.history,
         },
         aspsp: { name: input.aspsp.name, country: input.aspsp.country },
         state: input.state,
@@ -242,6 +243,15 @@ export async function enableBanking(
         // Disponibile adesso, a fine giornata, oppure previsto.
         spendable: first('ITAV', 'CLAV', 'XPCD'),
       };
+    },
+    /** Una pagina di tutto ciò che la banca conserva, anche vuota. */
+    history(uid: string, key: string | null) {
+      const query = new URLSearchParams({ strategy: 'longest' });
+      if (key) query.set('continuation_key', key);
+      return read<{
+        transactions: BankTransaction[];
+        continuation_key?: string | null;
+      }>(`/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
     },
     async transactions(uid: string, from: string): Promise<BankTransaction[]> {
       const all: BankTransaction[] = [];

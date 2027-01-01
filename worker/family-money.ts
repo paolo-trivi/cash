@@ -267,6 +267,48 @@ export async function settleFamily(db: D1Database): Promise<void> {
   await linkTransfers(db);
 }
 
+const KEPT = 'saldi-carte:';
+
+/**
+ * Lo storico può portare addebiti di carte già pagati da tempo: il debito di
+ * oggi non deve cambiare. Il saldo si segna nella stessa operazione che aggiunge
+ * lo storico, così si ritrova anche se ci si ferma a metà.
+ */
+export const keepCardBalances = (db: D1Database, key: string) =>
+  db
+    .prepare(
+      `INSERT INTO settings (key, value)
+        SELECT ?, json_group_object(id, balance) FROM (
+          SELECT a.id, a.opening_balance + ifnull(sum(t.amount), 0) AS balance
+            FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
+            WHERE a.kind = 'card' GROUP BY a.id)
+        WHERE true ON CONFLICT DO NOTHING`,
+    )
+    .bind(KEPT + key);
+
+/** Sistema trasferimenti e carte dopo lo storico, senza toccare i saldi. */
+export async function settleHistory(db: D1Database): Promise<void> {
+  const { results } = await db
+    .prepare('SELECT key FROM settings WHERE key LIKE ?')
+    .bind(`${KEPT}%`)
+    .all<{ key: string }>();
+  if (!results.length) return;
+  await settleFamily(db);
+  for (const { key } of results)
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE accounts SET opening_balance = kept.value - (
+              SELECT ifnull(sum(amount), 0) FROM transactions
+                WHERE account_id = accounts.id)
+            FROM json_each((SELECT value FROM settings WHERE key = ?)) kept
+            WHERE accounts.id = kept.key`,
+        )
+        .bind(key),
+      db.prepare('DELETE FROM settings WHERE key = ?').bind(key),
+    ]);
+}
+
 /** Scrive sull'altro conto il lato mancante di un movimento. */
 export const otherSide = (
   db: D1Database,

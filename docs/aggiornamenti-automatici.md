@@ -30,6 +30,18 @@ Si può chiudere e riprendere in qualsiasi momento. Se la banca restituisce altr
 
 L'accesso al pannello e la scelta dei conti restano sul sito di Enable Banking: servono la tua email e il consenso della banca, che nessun'app può dare al posto tuo.
 
+### Storico
+
+Dopo l'autorizzazione Cash recupera da solo tutti i movimenti che la banca conserva. Quanto si va indietro dipende dalla banca: di solito almeno un anno. Molte danno lo storico completo solo nella prima ora, quindi tieni Cash aperto finché non avvisa di aver finito. Se lo chiudi, alla riapertura riprende da dove era arrivato.
+
+- **Chi aveva collegato la banca prima** trova **Recupera storico** in **Conti → Aggiornamenti automatici**. Serve una nuova autorizzazione, e la banca può chiedere una conferma in più.
+- **Saldi:** non cambiano, perché i movimenti vecchi erano già compresi.
+- **Doppioni:** i movimenti già presenti si riconoscono. Nel periodo di un estratto importato Cash non ne aggiunge altri, perché l'estratto è già completo.
+- **Mutuo:** le vecchie rate non riducono di nuovo il debito, che resta quello di oggi.
+- **Ancora più indietro:** importa gli estratti conto scaricati dal sito della banca.
+
+### Durata
+
 L'autorizzazione dura quanto permette la banca, al massimo 180 giorni. Cash avvisa due settimane prima della scadenza: basta premere **Rinnova**.
 
 ### Più persone in famiglia

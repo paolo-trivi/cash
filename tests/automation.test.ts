@@ -16,7 +16,12 @@ import {
 } from 'vitest';
 import { readableDescription } from '../src/domain/bank-text';
 import { categorizer } from '../src/domain/categorize';
-import type { Bootstrap, Transaction, Wealth } from '../src/domain/model';
+import type {
+  Bootstrap,
+  Transaction,
+  Wealth,
+  HistoryStep,
+} from '../src/domain/model';
 import { parsePaypalReceipt } from '../src/domain/paypal';
 import { reconcile } from '../src/domain/reconcile';
 import { pairTransfers, type Movable } from '../src/domain/transfers';
@@ -29,6 +34,11 @@ import { ORIGIN, testEnv } from './helpers';
 
 const today = romeDate();
 const ago = (days: number) => shiftDays(today, -days);
+
+interface AuthBody {
+  state: string;
+  access: { transactions_extended_history: boolean };
+}
 
 describe('riconciliazione', () => {
   const row = (date: string, amount: number, text = '') => ({
@@ -284,6 +294,9 @@ describe('sincronizzazione', () => {
   let rowsByUid: Record<string, unknown[]>;
   let application: Record<string, unknown>;
   let extraBalances: unknown[];
+  /** Le pagine dello storico completo; senza, la banca non ne ha. */
+  let history: Record<string, unknown[][]>;
+  let historyFailure: ((page: number) => Response | undefined) | undefined;
   /** Le registrazioni arrivate al pannello di Enable Banking. */
   let registered: { token: string | null; body: Record<string, unknown> }[];
   let panel: () => Response;
@@ -482,6 +495,16 @@ describe('sincronizzazione', () => {
           ],
         });
       const uid = url.pathname.split('/')[2]!;
+      if (url.searchParams.get('strategy') === 'longest') {
+        const page = Number(url.searchParams.get('continuation_key') ?? 0);
+        const failed = historyFailure?.(page);
+        if (failed) return failed;
+        const pages = history[uid] ?? [[]];
+        return Response.json({
+          transactions: pages[page],
+          continuation_key: page + 1 < pages.length ? String(page + 1) : null,
+        });
+      }
       if (rowsByUid[uid])
         return Response.json({ transactions: rowsByUid[uid] });
       // Due pagine: la seconda contiene l'ultima riga.
@@ -507,6 +530,8 @@ describe('sincronizzazione', () => {
     consent = BANK_ACCOUNTS;
     rowsByUid = {};
     extraBalances = [];
+    history = {};
+    historyFailure = undefined;
     registered = [];
     panel = () => Response.json({ app_id: OWN_APP });
     application = {
@@ -519,6 +544,7 @@ describe('sincronizzazione', () => {
         'paypal_receipts',
         'settings',
         'bank_requests',
+        'bank_history_pages',
         'bank_login_accounts',
         'bank_logins',
         'bank_apps',
@@ -635,6 +661,233 @@ describe('sincronizzazione', () => {
     await sync();
     expect(await all()).toHaveLength(2);
     expect(await row()).toMatchObject({ spendable: null, pending: [] });
+  });
+
+  const step = () => call<HistoryStep>('POST', '/bank/history', {});
+  /** Come fa l'app: un passo dopo l'altro, finché c'è da leggere. */
+  const recover = async () => {
+    const reads: NonNullable<HistoryStep['read']>[] = [];
+    for (let count = 0; count < 50; count += 1) {
+      const { status, body } = await step();
+      expect(status).toBe(200);
+      if (body.done) return reads;
+      if (body.read) reads.push(body.read);
+    }
+    throw new Error('Lo storico non finisce.');
+  };
+  const balances = async () =>
+    Object.fromEntries(
+      (await call<Bootstrap>('GET', '/bootstrap')).body.accounts.map((item) => [
+        item.name,
+        item.balance,
+      ]),
+    );
+  const bankAccount = async (id: string) =>
+    (await state()).bankAccounts.find((item) => item.accountId === id)!;
+
+  it('a chi collega la banca dà tutto lo storico, con lo stesso saldo', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    const recent = tx('n1', ago(2), -5_00, 'BAR DEMO');
+    rowsByUid = { 'conto-uid': [recent] };
+    // Pagine vuote nel mezzo, e più di quante ne legga un solo passo.
+    history = {
+      'conto-uid': [
+        [recent],
+        [],
+        ...Array.from({ length: 45 }, (_, index) => [
+          tx(`v${index}`, ago(200 + index), -1_00 - index, 'SPESA VECCHIA'),
+        ]),
+        [],
+      ],
+    };
+    await connect(id);
+    expect(
+      (calls.find((item) => item.path === '/auth')!.body as AuthBody).access
+        .transactions_extended_history,
+    ).toBe(true);
+    expect(await balances()).toEqual({ Conto: 123_45 });
+    expect(await bankAccount(id)).toMatchObject({
+      historyPending: true,
+      historyFrom: null,
+    });
+
+    expect(await recover()).toEqual([
+      { accountId: id, from: ago(244), added: 45 },
+    ]);
+    expect(await all()).toHaveLength(46);
+    expect(await balances()).toEqual({ Conto: 123_45 });
+    expect(await bankAccount(id)).toMatchObject({
+      historyPending: false,
+      historyFrom: ago(244),
+      historyAdded: 45,
+    });
+    // Le letture chieste da chi è presente lo dicono alla banca.
+    expect(
+      calls.findLast((item) => item.path.includes('longest'))!.psu,
+    ).not.toEqual({});
+
+    // La lettura del giorno dopo non aggiunge nulla.
+    await sync();
+    expect(await all()).toHaveLength(46);
+    expect(await recover()).toEqual([]);
+  });
+
+  it('recupera lo storico di chi è già collegato, senza doppioni', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    // Un estratto già importato, con date e testi un po' diversi.
+    await call('POST', '/imports', {
+      fileName: 'estratto.xlsx',
+      rows: [
+        importRow(id, { date: ago(150), amount: -30_00 }),
+        importRow(id, { date: ago(120), amount: -20_00 }),
+        importRow(id, { date: ago(119), amount: -20_00 }),
+      ],
+      coverage: { accountId: id, from: ago(160), to: ago(100) },
+    });
+    const recent = tx('n1', ago(2), -5_00, 'BAR DEMO');
+    rowsByUid = { 'conto-uid': [recent] };
+    await connect(id);
+    // Come chi si era collegato prima che Cash leggesse lo storico.
+    await env.DB.prepare('UPDATE bank_logins SET history_until = NULL').run();
+    expect(await bankAccount(id)).toMatchObject({
+      historyPending: false,
+      historyFrom: null,
+    });
+    expect(await recover()).toEqual([]);
+
+    history = {
+      'conto-uid': [
+        [
+          recent,
+          tx('a', ago(118), -20_00, 'POS ALTRO TESTO'),
+          tx('b', ago(119), -20_00, 'POS ALTRO TESTO'),
+          tx('c', ago(148), -30_00, 'POS ALTRO TESTO'),
+          // Nel periodo dell'estratto, che è completo: non è un movimento nuovo.
+          tx('d', ago(130), -99_00, 'RIGA NON ABBINATA'),
+          tx('e', ago(170), -7_00, 'PRIMA DELL ESTRATTO'),
+        ],
+      ],
+    };
+    const [login] = (await state()).connections;
+    await call('POST', '/bank/connect', { connectionId: login!.id });
+    const auth = calls.findLast((item) => item.path === '/auth')!
+      .body as AuthBody;
+    expect(auth.access.transactions_extended_history).toBe(true);
+    await call('GET', `/bank/callback?code=abc&state=${auth.state}`);
+    expect(await recover()).toEqual([
+      { accountId: id, from: ago(170), added: 1 },
+    ]);
+    expect((await all()).map((item) => item.amount).sort()).toEqual(
+      [-5_00, -7_00, -20_00, -20_00, -30_00].sort(),
+    );
+    expect(await balances()).toEqual({ Conto: 123_45 });
+
+    // Lo storico si chiede una volta: poi il rinnovo ha una conferma sola.
+    await call('POST', '/bank/connect', { connectionId: login!.id });
+    expect(
+      (calls.findLast((item) => item.path === '/auth')!.body as AuthBody).access
+        .transactions_extended_history,
+    ).toBe(false);
+  });
+
+  it('unisce i vecchi bonifici in famiglia quando arriva l’altro lato', async () => {
+    const mine = await account('Mio', { bank: 'Intesa Sanpaolo' });
+    const other = await account('Altro');
+    const code = '0123456789012345';
+    await importRows([
+      importRow(other, {
+        date: ago(300),
+        amount: -50_00,
+        description: `Bonifico disposto ${code}`,
+      }),
+    ]);
+    const before = (await balances()).Altro;
+    history = {
+      'conto-uid': [[tx('b1', ago(300), 50_00, `BONIFICO RICEVUTO ${code}`)]],
+    };
+    await connect(mine);
+    await recover();
+    const items = await all();
+    expect(items).toHaveLength(2);
+    expect(items[0]!.transferId).not.toBeNull();
+    expect(items[0]!.transferId).toBe(items[1]!.transferId);
+    expect(await balances()).toEqual({ Mio: 123_45, Altro: before });
+  });
+
+  it('lo storico non cambia il debito di carte e mutui', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    const card = await account('Carta', { kind: 'card', debitAccountId: id });
+    const loan = await account('Mutuo', {
+      kind: 'loan',
+      openingBalance: -1000_00,
+      debitAccountId: id,
+    });
+    await call('POST', '/transactions', {
+      ...SPENT,
+      date: ago(230),
+      amount: -40_00,
+      accountId: card,
+    });
+    const before = await balances();
+    history = {
+      'conto-uid': [
+        [
+          tx('s', ago(200), -40_00, 'ADDEBITO SALDO CARTA DI CREDITO'),
+          tx('m', ago(210), -500_00, 'RATA MUTUO QUOTA CAPITALE 30000'),
+        ],
+      ],
+    };
+    await connect(id);
+    await recover();
+    expect(await balances()).toEqual({ ...before, Conto: 123_45 });
+    const items = await all();
+    // L'addebito è ora un trasferimento verso la carta.
+    expect(items.filter((item) => item.transferId)).toHaveLength(2);
+    expect(items.filter((item) => item.accountId === loan)).toHaveLength(0);
+  });
+
+  it('riprende lo storico interrotto e non lascia mai dati a metà', async () => {
+    const id = await account('Conto', { bank: 'Intesa Sanpaolo' });
+    history = {
+      'conto-uid': Array.from({ length: 6 }, (_, index) => [
+        tx(`v${index}`, ago(200 + index), -1_00, `SPESA ${index}`),
+      ]),
+    };
+    await connect(id);
+    historyFailure = (page) =>
+      page === 2
+        ? Response.json({ error: 'ASPSP_RATE_LIMIT_EXCEEDED' }, { status: 429 })
+        : undefined;
+    expect((await step()).status).toBe(502);
+    expect(await all()).toHaveLength(0);
+    const before = calls.length;
+    historyFailure = undefined;
+    // Riparte dalla terza pagina, non dalla prima.
+    expect((await recover())[0]).toMatchObject({ added: 6 });
+    expect(
+      calls.slice(before).filter((item) => item.path.includes('longest')),
+    ).toHaveLength(4);
+
+    // Con una chiave rifiutata ricomincia da capo; scaduto il tempo, smette.
+    await env.DB.prepare(
+      'UPDATE bank_login_accounts SET history_from = NULL',
+    ).run();
+    historyFailure = (page) =>
+      page === 1
+        ? Response.json({ error: 'WRONG_CONTINUATION_KEY' }, { status: 422 })
+        : undefined;
+    expect((await step()).status).toBe(502);
+    historyFailure = undefined;
+    expect((await recover())[0]).toMatchObject({ added: 0 });
+    expect(await all()).toHaveLength(6);
+
+    await env.DB.prepare(
+      `UPDATE bank_login_accounts SET history_from = NULL`,
+    ).run();
+    await env.DB.prepare(
+      `UPDATE bank_logins SET history_until = '2020-01-01T00:00:00.000Z'`,
+    ).run();
+    expect((await step()).body).toEqual({ done: true });
   });
 
   it('distingue righe identiche senza identificativo della banca', async () => {
