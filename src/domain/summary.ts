@@ -37,7 +37,7 @@ export function categoryLabel(
 }
 
 /** Trasferimenti, movimenti esclusi e categorie escluse non fanno totale. */
-export function countedTransactions(
+function countable(
   transactions: Transaction[],
   categories: Category[],
 ): Transaction[] {
@@ -53,6 +53,41 @@ export function countedTransactions(
       !(item.categoryId && excluded.has(item.categoryId)),
   );
 }
+
+/** La parte eccezionale, con il segno del movimento. */
+const exceptionalPart = ({
+  amount,
+  exceptional,
+}: Pick<Transaction, 'amount' | 'exceptional'>): number =>
+  // La banca può correggere l'importo dopo la scelta.
+  Math.sign(amount) * Math.min(exceptional ?? 0, Math.abs(amount));
+
+/**
+ * I movimenti dei totali. La parte eccezionale non c'è: con poco storico, un
+ * solo acquisto grande cambierebbe medie, confronti e budget.
+ */
+export const countedTransactions = (
+  transactions: Transaction[],
+  categories: Category[],
+  withExceptional = false,
+): Transaction[] =>
+  countable(transactions, categories).flatMap((item) => {
+    const part = withExceptional ? 0 : exceptionalPart(item);
+    if (!part) return [item];
+    return part === item.amount
+      ? []
+      : [{ ...item, amount: item.amount - part }];
+  });
+
+/** Solo la parte eccezionale di ogni movimento, da mostrare a parte. */
+export const exceptionalTransactions = (
+  transactions: Transaction[],
+  categories: Category[],
+): Transaction[] =>
+  countable(transactions, categories).flatMap((item) => {
+    const amount = exceptionalPart(item);
+    return amount ? [{ ...item, amount }] : [];
+  });
 
 /**
  * `available` è il denaro che si può spendere; `net` è il patrimonio, con il
@@ -252,7 +287,7 @@ export interface TransactionFilter {
   accountId: string;
   categoryId: string;
   memberId: string;
-  direction: '' | 'expense' | 'income' | 'transfer';
+  direction: '' | 'expense' | 'income' | 'transfer' | 'exceptional';
 }
 export const EMPTY_FILTER: TransactionFilter = {
   query: '',
@@ -289,6 +324,11 @@ export function filterTransactions(
     if (filter.memberId && item.paidBy !== filter.memberId) return false;
     if (filter.direction === 'transfer' && !item.transferId) return false;
     if (
+      filter.direction === 'exceptional' &&
+      (item.transferId || item.excluded || !item.exceptional)
+    )
+      return false;
+    if (
       (filter.direction === 'expense' || filter.direction === 'income') &&
       (item.transferId || item.amount > 0 !== (filter.direction === 'income'))
     )
@@ -303,7 +343,7 @@ export function filterTransactions(
     if (!words.length) return true;
     const amount = (Math.abs(item.amount) / 100).toFixed(2);
     const text = fold(
-      `${item.description} ${item.notes} ${categoryLabel(categories, item.categoryId)} ${amount} ${amount.replace('.', ',')}`,
+      `${item.description} ${item.notes} ${item.event ?? ''} ${categoryLabel(categories, item.categoryId)} ${amount} ${amount.replace('.', ',')}`,
     );
     return words.every((word) => text.includes(word));
   });

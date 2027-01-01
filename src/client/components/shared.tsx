@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/empty';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { SelectField } from '@/components/ui/selection-field';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { monthIt } from '@/lib/format';
@@ -255,6 +256,29 @@ export function TextField({
         onChange={(event) => onChange(event.target.value)}
       />
       {description ? <FieldDescription>{description}</FieldDescription> : null}
+    </Field>
+  );
+}
+
+/** Testo libero, per ricordarsi che cos'è. */
+export function NotesField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>Note (facoltative)</FieldLabel>
+      <Textarea
+        id={id}
+        value={value}
+        maxLength={1000}
+        placeholder="Che cos’è, per chi, perché…"
+        onChange={(event) => onChange(event.target.value)}
+      />
     </Field>
   );
 }
