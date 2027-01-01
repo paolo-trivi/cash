@@ -6,7 +6,13 @@ import {
   TriangleAlert,
   Unlink,
 } from 'lucide-react';
-import type { AccountInput, BankAccount, BankConnection } from '@domain/model';
+import {
+  canReceive,
+  type Account,
+  type AccountInput,
+  type BankAccount,
+  type BankConnection,
+} from '@domain/model';
 import { Amount } from '@/components/Amount';
 import { authorizeBank, BankWizard } from '@/components/BankWizard';
 import { ChoiceField, ConfirmDialog } from '@/components/shared';
@@ -46,9 +52,19 @@ function useConnectionName() {
   };
 }
 
-/** Avvisa quando una banca non si aggiorna più o sta per smettere. */
+/** Il conto di Cash che dovrebbe avere lo stesso saldo della banca. */
+const sameBalance = (accounts: Account[], row: BankAccount) => {
+  const account = accounts.find((item) => item.id === row.accountId);
+  return account &&
+    row.balance !== null &&
+    (account.kind === 'bank' || account.kind === 'savings')
+    ? account
+    : undefined;
+};
+
+/** Avvisa quando una banca non si aggiorna più, sta per smettere o non torna. */
 export function AutomationAlert() {
-  const { automation } = useStore();
+  const { accounts, automation } = useStore();
   const nameOf = useConnectionName();
   const problems = automation.connections.flatMap((item) => {
     if (item.lastError) return [`${nameOf(item)}: ${item.lastError}`];
@@ -61,6 +77,17 @@ export function AutomationAlert() {
         ]
       : [];
   });
+  // È la prova che nulla è doppio o manca.
+  for (const row of automation.bankAccounts) {
+    const account = sameBalance(accounts, row);
+    const connection = automation.connections.find(
+      (item) => item.id === row.connectionId,
+    );
+    if (account && !connection?.lastError && account.balance !== row.balance)
+      problems.push(
+        `«${account.name}»: il saldo non coincide con quello della banca.`,
+      );
+  }
   if (!problems.length) return null;
   return (
     <div
@@ -79,13 +106,8 @@ export function AutomationAlert() {
 /** Se il saldo di Cash è diverso da quello della banca, lo fa combaciare. */
 function AlignBalance({ row }: { row: BankAccount }) {
   const { accounts, act } = useStore();
-  const account = accounts.find((item) => item.id === row.accountId);
-  if (
-    !account ||
-    (account.kind !== 'bank' && account.kind !== 'savings') ||
-    account.balance === row.balance
-  )
-    return null;
+  const account = sameBalance(accounts, row);
+  if (!account || account.balance === row.balance) return null;
   const difference = row.balance! - account.balance;
   const align = () => {
     const input: AccountInput = {
@@ -246,15 +268,17 @@ export function AutomationCard() {
                     Rinnova
                   </Button>
                 ) : null}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Scollega ${name}`}
-                  disabled={busy}
-                  onClick={() => setRemoving(connection)}
-                >
-                  <Unlink aria-hidden="true" />
-                </Button>
+                {connection.memberId === me.id ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Scollega ${name}`}
+                    disabled={busy}
+                    onClick={() => setRemoving(connection)}
+                  >
+                    <Unlink aria-hidden="true" />
+                  </Button>
+                ) : null}
               </div>
               {automation.bankAccounts
                 .filter((item) => item.connectionId === connection.id)
@@ -263,34 +287,45 @@ export function AutomationCard() {
                     key={item.id}
                     className="grid items-end gap-3 sm:grid-cols-2"
                   >
-                    <ChoiceField
-                      label={`${item.name}${item.kind === 'CARD' ? ' (carta)' : ''}`}
-                      options={[
-                        { value: '', label: 'Non importare' },
-                        ...accounts
-                          .filter(
-                            (account) =>
-                              account.id === item.accountId ||
-                              !automation.bankAccounts.some(
-                                (row) => row.accountId === account.id,
-                              ),
+                    {connection.memberId === me.id ? (
+                      <ChoiceField
+                        label={`${item.name}${item.kind === 'CARD' ? ' (carta)' : ''}`}
+                        options={[
+                          { value: '', label: 'Non importare' },
+                          ...accounts
+                            .filter(
+                              (account) =>
+                                account.id === item.accountId ||
+                                (canReceive(item.kind, account.kind) &&
+                                  (!account.ownerId ||
+                                    account.ownerId === me.id) &&
+                                  !automation.bankAccounts.some(
+                                    (row) => row.accountId === account.id,
+                                  )),
+                            )
+                            .map((account) => ({
+                              value: account.id,
+                              label: account.name,
+                            })),
+                        ]}
+                        value={item.accountId ?? ''}
+                        onChange={(value) =>
+                          void act(
+                            () =>
+                              api('PUT', `/bank/accounts/${item.id}`, {
+                                accountId: value || null,
+                              }),
+                            'Conto abbinato',
                           )
-                          .map((account) => ({
-                            value: account.id,
-                            label: account.name,
-                          })),
-                      ]}
-                      value={item.accountId ?? ''}
-                      onChange={(value) =>
-                        void act(
-                          () =>
-                            api('PUT', `/bank/accounts/${item.id}`, {
-                              accountId: value || null,
-                            }),
-                          'Conto abbinato',
-                        )
-                      }
-                    />
+                        }
+                      />
+                    ) : (
+                      <p className="text-sm">
+                        {accounts.find(
+                          (account) => account.id === item.accountId,
+                        )?.name ?? `${item.name}: non importato`}
+                      </p>
+                    )}
                     <p className="text-xs text-muted-foreground">
                       {!item.available ? (
                         'Non compreso nell’ultima autorizzazione.'

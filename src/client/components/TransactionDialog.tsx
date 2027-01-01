@@ -1,9 +1,11 @@
 import { useId, useState } from 'react';
+import { cn } from 'cn';
 import { ArrowLeftRight, Trash2, Unlink } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import type { Transaction, TransactionInput } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
 import { matchRule } from '@domain/rules';
+import { Amount } from '@/components/Amount';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -171,6 +173,8 @@ export function TransactionDialog({
   // Finché non si sceglie una categoria vale quella delle regole.
   const categoryId = chosenCategory ?? matchRule(description, rules) ?? '';
   const linked = transaction?.transferId ?? null;
+  // Importo e conto li decide la banca: cambiarli sposterebbe il saldo.
+  const synced = transaction?.synced ?? false;
   const canRemember =
     !linked && categoryId && matchRule(description, rules) !== categoryId;
 
@@ -234,7 +238,7 @@ export function TransactionDialog({
       onClose={onClose}
       disabled={!accountId}
       footer={
-        transaction ? (
+        transaction && !synced ? (
           <Button
             type="button"
             variant="destructive"
@@ -251,10 +255,22 @@ export function TransactionDialog({
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
       <div className="grid grid-cols-2 gap-4">
-        <div className="max-md:col-span-2">
+        {synced ? (
+          <div className="col-span-2 rounded-lg bg-muted p-3">
+            <p className="text-xl font-semibold tabular-nums">
+              <Amount cents={transaction!.amount} plus />
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {accounts.find((item) => item.id === accountId)?.name} · dalla
+              banca: importo e conto non si cambiano. Se non deve contare,
+              escludilo dai totali.
+            </p>
+          </div>
+        ) : null}
+        <div className={cn('max-md:col-span-2', synced && 'hidden')}>
           <DirectionField value={direction} onChange={setDirection} />
         </div>
-        <div className="max-md:col-span-2">
+        <div className={cn('max-md:col-span-2', synced && 'hidden')}>
           <TextField
             label="Importo (€)"
             value={amount}
@@ -291,12 +307,14 @@ export function TransactionDialog({
           onChange={setDate}
           required
         />
-        <ChoiceField
-          label="Conto"
-          options={accountOptions}
-          value={accountId}
-          onChange={setAccountId}
-        />
+        {synced ? null : (
+          <ChoiceField
+            label="Conto"
+            options={accountOptions}
+            value={accountId}
+            onChange={setAccountId}
+          />
+        )}
         <div className="max-md:col-span-2 md:order-last">
           <ChoiceField
             label="Pagato da"

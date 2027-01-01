@@ -5,8 +5,9 @@ export interface Movable {
   date: string;
   amount: number;
   text: string;
-  /** Appena letto: le coppie già viste, e magari separate a mano, non tornano. */
-  fresh: boolean;
+  /** Intestatario e IBAN del conto, se la banca li ha dati. */
+  holder?: string | null;
+  iban?: string | null;
 }
 
 const MOVE =
@@ -14,53 +15,122 @@ const MOVE =
 const FEE = /^(?:costo|comm)/i;
 const PURCHASE = /\bpagamento bancomat pay\b/i;
 const DAY = 86_400_000;
+/** Giorni fra i due lati: di più, se si sa di chi è l'altro conto. */
+const KNOWN_DAYS = 7;
+const GUESS_DAYS = 3;
+
+/** Codici di operazione in comune; un IBAN dice solo di chi è il conto. */
 const codes = (text: string) =>
-  new Set(text.toUpperCase().match(/[A-Z\d]{12,}/g) ?? []);
+  new Set(
+    (text.toUpperCase().match(/[A-Z\d]{12,}/g) ?? []).filter(
+      (code) => /\d/.test(code) && !/^[A-Z]{2}\d{2}[A-Z]\d{10}/.test(code),
+    ),
+  );
+const words = (text: string) => text.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+
+const TO = /\b(?:a favore di|verso|beneficiario:?)\s+(.+)/i;
+const FROM =
+  /\b(?:disposto da|ricevuto da|ordinante:?|da)\s+(?!voi\b|parte\b)(.+)/i;
+const END =
+  /\s*(?:\b(?:data|iban|identific|cod|mitt|benef|bic|cro|trn|causale|per)\b|[|:;]|\d{3,}).*$/i;
+
+/** La persona a cui va, o da cui viene, il denaro. */
+export function party(text: string, outgoing: boolean): string | undefined {
+  const name = (outgoing ? TO : FROM).exec(text)?.[1]?.replace(END, '').trim();
+  return name && words(name).length ? name : undefined;
+}
+
+/** Nome e cognome, in qualunque ordine; la banca può troncare l'ultimo. */
+function sameName(text: string, holder: string): 'yes' | 'maybe' | 'no' {
+  const found = words(text);
+  const names = words(holder);
+  const common = names.filter((name) =>
+    found.some((word) => word === name || name.startsWith(word)),
+  ).length;
+  if (names.length > 1 && common > 1) return 'yes';
+  return common ? 'maybe' : 'no';
+}
+
+/** Cosa dice una riga sul proprietario dell'altro conto. */
+function evidence(row: Movable, other: Movable): 'yes' | 'maybe' | 'no' {
+  if (other.iban && row.text.replace(/\s/g, '').includes(other.iban))
+    return 'yes';
+  if (!other.holder) return 'maybe';
+  const named = party(row.text, row.amount < 0);
+  if (named) return sameName(named, other.holder);
+  // Fra due conti della stessa persona il suo nome non dice nulla.
+  return row.holder !== other.holder &&
+    sameName(row.text, other.holder) === 'yes'
+    ? 'yes'
+    : 'maybe';
+}
 
 /**
  * Riconosce i trasferimenti fra conti della famiglia: importo opposto, conti
- * diversi e al massimo tre giorni di distanza. Decide un codice in comune o, se
- * manca, il fatto che la coppia sia l'unica possibile. Nel dubbio non unisce.
+ * diversi e date vicine. Decide un codice in comune, poi il nome o l'IBAN
+ * dell'altro intestatario. Senza, unisce solo se non c'è altra possibilità; se
+ * una delle righe nomina un estraneo, mai.
  */
 export function pairTransfers(rows: Movable[]): [string, string][] {
   const usable = rows.filter(
-    ({ text }) => MOVE.test(text) && !FEE.test(text) && !PURCHASE.test(text),
+    ({ text }) => !FEE.test(text) && !PURCHASE.test(text),
   );
-  const incoming = usable.filter((row) => row.amount > 0);
+  const incoming = new Map<number, Movable[]>();
+  for (const row of usable)
+    if (row.amount > 0)
+      incoming.set(row.amount, [...(incoming.get(row.amount) ?? []), row]);
   const candidates = usable
     .filter((row) => row.amount < 0)
     .flatMap((out) =>
-      incoming
-        .filter(
-          (into) =>
-            into.amount === -out.amount &&
-            into.accountId !== out.accountId &&
-            Math.abs(Date.parse(into.date) - Date.parse(out.date)) <= 3 * DAY,
-        )
-        .map((into) => {
-          const known = codes(into.text);
-          return {
-            out,
-            into,
-            code: [...codes(out.text)].some((item) => known.has(item)),
-          };
-        }),
-    );
-  const used = new Set<string>();
+      (incoming.get(-out.amount) ?? []).flatMap((into) => {
+        const days =
+          Math.abs(Date.parse(into.date) - Date.parse(out.date)) / DAY;
+        if (into.accountId === out.accountId || days > KNOWN_DAYS) return [];
+        const known = codes(into.text);
+        const said = [evidence(out, into), evidence(into, out)];
+        const level = [...codes(out.text)].some((code) => known.has(code))
+          ? 0
+          : said.includes('no')
+            ? undefined
+            : said.includes('yes')
+              ? 1
+              : days <= GUESS_DAYS &&
+                  MOVE.test(out.text) &&
+                  MOVE.test(into.text)
+                ? 2
+                : undefined;
+        return level === undefined ? [] : [{ out, into, days, level }];
+      }),
+    )
+    .sort((a, b) => a.level - b.level || a.days - b.days);
+
+  const used = new Set<Movable>();
   const pairs: [string, string][] = [];
-  for (const byCode of [true, false]) {
-    const open = candidates.filter(
-      ({ out, into, code }) =>
-        (code || !byCode) && !used.has(out.id) && !used.has(into.id),
-    );
-    for (const { out, into } of open) {
-      const only =
-        open.filter((item) => item.out === out || item.into === into).length ===
-        1;
-      if (!only) continue;
-      used.add(out.id).add(into.id);
-      if (out.fresh || into.fresh) pairs.push([out.id, into.id]);
-    }
+  const open = ({ out, into }: { out: Movable; into: Movable }) =>
+    !used.has(out) && !used.has(into);
+  const join = ({ out, into }: { out: Movable; into: Movable }) => {
+    used.add(out).add(into);
+    pairs.push([out.id, into.id]);
+  };
+  // Con la stessa prova e lo stesso importo, quale va con quale non cambia
+  // né i totali né i saldi: si prende la data più vicina.
+  for (const item of candidates) if (item.level < 2 && open(item)) join(item);
+
+  const guesses = candidates.filter((item) => item.level === 2 && open(item));
+  const touching = (item: (typeof guesses)[number]) =>
+    guesses.filter(({ out, into }) => out === item.out || into === item.into);
+  for (const item of guesses) {
+    if (!open(item)) continue;
+    const near = touching(item).flatMap(touching);
+    const outs = new Set(near.map(({ out }) => out));
+    const intos = new Set(near.map(({ into }) => into));
+    // Tanti invii quanti arrivi fra gli stessi due conti: sono tutti coppie.
+    const closed =
+      outs.size === intos.size &&
+      new Set([...outs].map((row) => row.accountId)).size === 1 &&
+      new Set([...intos].map((row) => row.accountId)).size === 1 &&
+      near.every((entry) => touching(entry).every((two) => near.includes(two)));
+    if (closed) join(item);
   }
   return pairs;
 }

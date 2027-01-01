@@ -76,14 +76,18 @@ export async function receive(
   if (receipt)
     statements.push(
       env.DB.prepare(
-        `INSERT INTO paypal_receipts (id, date, merchant, amount, notes)
-          VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO paypal_receipts (id, date, merchant, amount, notes, member_id)
+          VALUES (?, ?, ?, ?, ?, (SELECT id FROM members
+            WHERE email IN (SELECT value FROM json_each(?)) LIMIT 1))
+          ON CONFLICT DO NOTHING`,
       ).bind(
         receipt.id,
         receipt.date,
         receipt.merchant,
         receipt.amount,
         receipt.notes,
+        // L'inoltro lascia scritto a chi era arrivata.
+        JSON.stringify((email.to ?? []).flatMap((item) => item.address ?? [])),
       ),
     );
   await env.DB.batch(statements);

@@ -70,7 +70,6 @@ describe('trasferimenti in famiglia', () => {
     date: '2026-03-10',
     amount,
     text: 'Bonifico',
-    fresh: true,
     ...extra,
   });
   it('unisce una coppia unica, o quella con lo stesso codice', () => {
@@ -85,10 +84,6 @@ describe('trasferimenti in famiglia', () => {
     ['stesso conto', [row('1', -5), row('2', 5, { accountId: 'a' })]],
     ['lontana', [row('1', -5), row('2', 5, { date: '2026-03-14' })]],
     ['acquisto', [row('1', -5, { text: 'POS bar' }), row('2', 5)]],
-    [
-      'già vista',
-      [row('1', -5, { fresh: false }), row('2', 5, { fresh: false })],
-    ],
   ])('non unisce una coppia %s', (_name, rows) => {
     expect(pairTransfers(rows)).toEqual([]);
   });
@@ -377,6 +372,15 @@ describe('sincronizzazione', () => {
       rows,
       coverage: null,
     });
+  /** Una spesa fatta con la carta prima dell'addebito. */
+  const SPENT = {
+    date: ago(31),
+    description: 'Spesa con la carta',
+    categoryId: null,
+    paidBy: null,
+    notes: '',
+    excluded: false,
+  };
   const sync = () =>
     call<{ added: number; errors: string[] }>('POST', '/bank/sync', {});
 
@@ -605,6 +609,11 @@ describe('sincronizzazione', () => {
       kind: 'loan',
       openingBalance: -1000_00,
     });
+    await call('POST', '/transactions', {
+      ...SPENT,
+      accountId: card,
+      amount: -300_00,
+    });
     bankRows = [
       tx('c', ago(2), -300_00, 'Addebito Saldo E/c Carta Di Credito'),
       tx(
@@ -618,9 +627,13 @@ describe('sincronizzazione', () => {
     await connect(id);
     await sync();
     const items = await all();
-    expect(items).toHaveLength(5);
-    const [from] = items.filter((item) => item.amount === -300_00);
-    const [to] = items.filter((item) => item.accountId === card);
+    expect(items).toHaveLength(6);
+    const [from] = items.filter(
+      (item) => item.amount === -300_00 && item.accountId === id,
+    );
+    const [to] = items.filter(
+      (item) => item.accountId === card && item.amount > 0,
+    );
     expect(from!.transferId).toBeTruthy();
     expect(to).toMatchObject({ amount: 300_00, transferId: from!.transferId });
     expect(items.find((item) => item.accountId === loan)).toMatchObject({
@@ -932,6 +945,11 @@ describe('sincronizzazione', () => {
       const on = { kind: 'card', debitAccountId: id };
       const gold = await account('Carta oro', on);
       const blue = await account('Carta blu', on);
+      for (const [accountId, amount] of [
+        [gold, -60_00],
+        [blue, -40_00],
+      ] as const)
+        await call('POST', '/transactions', { ...SPENT, accountId, amount });
       const settle = (ref: string, days: number, digits: string) =>
         tx(
           ref,
@@ -941,7 +959,7 @@ describe('sincronizzazione', () => {
         );
       rowsByUid = { 'conto-uid': [settle('s1', 9, '11')] };
       await connect(id);
-      const [unsure] = await all();
+      const unsure = (await all()).find((item) => item.accountId === id);
       expect(unsure).toMatchObject({ transferId: null, excluded: true });
 
       // Chi collega a mano il primo addebito insegna le cifre della carta.

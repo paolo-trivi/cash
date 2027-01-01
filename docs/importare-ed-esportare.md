@@ -19,12 +19,12 @@ Un file può avere fino a 5.000 movimenti. Se sono di più, dividilo in periodi 
 
 ## Senza doppioni
 
-Puoi importare di nuovo un periodo già presente: i movimenti che Cash conosce non si ripetono. Vale anche tra un estratto e gli [aggiornamenti automatici](aggiornamenti-automatici.md).
+Puoi importare di nuovo un periodo già presente: i movimenti che Cash conosce non si ripetono. Vale anche tra un estratto, i movimenti scritti a mano e gli [aggiornamenti automatici](aggiornamenti-automatici.md). Se il file sembra di un altro conto, Cash si ferma e dice quale.
 
 In **Conti**, ogni conto mostra il periodo coperto dagli estratti e gli eventuali giorni mancanti.
 
 > [!TIP]
-> Il saldo di un conto comprende tutti i suoi movimenti. Dopo aver importato un periodo passato, controllalo e, se serve, correggilo con il saldo di oggi.
+> Il saldo di un conto comprende tutti i suoi movimenti. Se il conto è collegato alla banca, resta giusto da solo. Altrimenti, dopo aver importato un periodo passato, controllalo e, se serve, correggilo con il saldo di oggi.
 
 ## Le categorie
 

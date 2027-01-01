@@ -16,6 +16,7 @@ import {
   bankRegisterInput,
   budgetInput,
   bulkInput,
+  canReceive,
   categoryInput,
   holderInput,
   importInput,
@@ -50,6 +51,7 @@ import {
   disconnect,
   finishConnection,
   romeDate,
+  SOURCE,
   startConnection,
   syncBanks,
   updateQuotes,
@@ -58,6 +60,7 @@ import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
 import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
+import { otherSide, settleFamily } from './family-money';
 import {
   acceptSuggestion,
   deleteRecurring,
@@ -106,17 +109,21 @@ const flags = <T extends object, K extends keyof T>(
   return copy;
 };
 
+/** Il conto si aggiorna da solo: importi e saldo li decide la banca. */
+const LINKED = `EXISTS (SELECT 1 FROM bank_login_accounts b
+  WHERE b.account_id = transactions.account_id)`;
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
   created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
-  (import_key IS NOT NULL OR bank_ref IS NOT NULL) AS imported`;
+  (import_key IS NOT NULL OR bank_ref IS NOT NULL) AS imported,
+  (bank_ref IS NOT NULL AND ${LINKED}) AS synced`;
 
 async function transaction(db: D1Database, id: string): Promise<Transaction> {
   const row = await db
     .prepare(`SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE id = ?`)
     .bind(id)
     .first<Transaction>();
-  return row ? flags(row, 'excluded', 'imported') : missing();
+  return row ? flags(row, 'excluded', 'imported', 'synced') : missing();
 }
 
 /**
@@ -412,6 +419,7 @@ api.post('/accounts', async (c) => {
       debitAccount(value),
     )
     .run();
+  await settleFamily(c.env.DB);
   return c.json({ id }, 201);
 });
 api.put('/accounts/order', async (c) => {
@@ -444,6 +452,8 @@ api.put('/accounts/:id', async (c) => {
       c.req.param('id'),
     ),
   );
+  // Una carta appena abbinata al suo conto sistema anche gli addebiti passati.
+  await settleFamily(c.env.DB);
   return c.body(null, 204);
 });
 api.delete('/accounts/:id', async (c) => {
@@ -552,10 +562,45 @@ api.get('/transactions', async (c) => {
   )
     .bind(from, to)
     .all<Transaction>();
-  return c.json(results.map((row) => flags(row, 'excluded', 'imported')));
+  return c.json(
+    results.map((row) => flags(row, 'excluded', 'imported', 'synced')),
+  );
 });
+/** Il movimento vero con questo importo, se c'è già e non è in un trasferimento. */
+const realTwin = (
+  db: D1Database,
+  value: { accountId: string; amount: number; date: string },
+  days: number,
+) =>
+  db
+    .prepare(
+      `SELECT id, date FROM transactions
+        WHERE account_id = ?1 AND amount = ?2 AND transfer_id IS NULL
+          AND (bank_ref IS NOT NULL OR import_key IS NOT NULL)
+          AND abs(julianday(date) - julianday(?3)) <= ?4
+        ORDER BY abs(julianday(date) - julianday(?3)) LIMIT 1`,
+    )
+    .bind(value.accountId, value.amount, value.date, days)
+    .first<{ id: string; date: string }>();
+/** Su un conto collegato la spesa arriva da sola: a mano sarebbe un doppione. */
+async function refuseTwin(
+  db: D1Database,
+  value: { accountId: string; amount: number; date: string },
+) {
+  const linked = await db
+    .prepare('SELECT 1 FROM bank_login_accounts WHERE account_id = ?')
+    .bind(value.accountId)
+    .first();
+  const twin = linked && (await realTwin(db, value, 3));
+  if (twin)
+    fail(
+      409,
+      `La banca ha già portato un movimento con questo importo, del ${twin.date.split('-').reverse().join('/')}. Se è un altro, arriverà da solo.`,
+    );
+}
 api.post('/transactions', async (c) => {
   const value = await input(c, transactionInput);
+  await refuseTwin(c.env.DB, value);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO transactions (id, date, description, amount, account_id,
@@ -585,8 +630,8 @@ api.put('/transactions/:id', async (c) => {
     `UPDATE transactions SET date = ?1, description = ?2, amount = ?3,
         account_id = ?4, category_id = ?5, paid_by = ?6, notes = ?7,
         excluded = ?8, updated_at = datetime('now')
-      WHERE id = ?9
-        AND (transfer_id IS NULL OR (amount = ?3 AND account_id = ?4))`,
+      WHERE id = ?9 AND (amount = ?3 AND account_id = ?4
+        OR transfer_id IS NULL AND NOT (bank_ref IS NOT NULL AND ${LINKED}))`,
   )
     .bind(
       value.date,
@@ -601,8 +646,13 @@ api.put('/transactions/:id', async (c) => {
     )
     .run();
   if (!meta.changes) {
-    await transaction(c.env.DB, c.req.param('id'));
-    fail(409, 'Scollega il trasferimento prima di cambiare importo o conto.');
+    const row = await transaction(c.env.DB, c.req.param('id'));
+    fail(
+      409,
+      row.synced
+        ? 'Importo e conto arrivano dalla banca e non si cambiano.'
+        : 'Scollega il trasferimento prima di cambiare importo o conto.',
+    );
   }
   return c.body(null, 204);
 });
@@ -637,8 +687,24 @@ api.post('/transactions/bulk', async (c) => {
   const value = await input(c, bulkInput);
   const db = c.env.DB;
   const ids = JSON.stringify(value.ids);
-  if (value.action === 'delete') await db.batch(deletion(db, ids));
-  else {
+  if (value.action === 'delete') {
+    const synced = await db
+      .prepare(
+        `SELECT count(*) AS count FROM transactions
+          WHERE id IN (SELECT value FROM json_each(?))
+            AND bank_ref IS NOT NULL AND ${LINKED}`,
+      )
+      .bind(ids)
+      .first<number>('count');
+    if (synced)
+      fail(
+        409,
+        synced === 1 && value.ids.length === 1
+          ? 'Il movimento arriva dalla banca: eliminato, tornerebbe. Se non deve contare, escludilo dai totali.'
+          : `${synced} dei movimenti scelti arrivano dalla banca: eliminati, tornerebbero. Se non devono contare, escludili dai totali.`,
+      );
+    await db.batch(deletion(db, ids));
+  } else {
     const [column, next] =
       value.action === 'category'
         ? ['category_id', value.categoryId]
@@ -687,31 +753,42 @@ const insertSide = (
       side.createdBy,
     );
 
+const joinTransfer = (db: D1Database, transferId: string, id: string) =>
+  db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?, apart = 0,
+          updated_at = datetime('now') WHERE id = ? AND transfer_id IS NULL`,
+    )
+    .bind(transferId, id);
+
 api.post('/transfers', async (c) => {
   const value = await input(c, transferInput);
   const db = c.env.DB;
   const me = c.get('me').id;
-  const shared = {
-    date: value.date,
-    description: value.description,
-    notes: value.notes,
-    paidBy: me,
-    createdBy: me,
-    transferId: crypto.randomUUID(),
-  };
-  await db.batch([
-    insertSide(db, {
-      ...shared,
-      amount: -value.amount,
-      accountId: value.fromAccountId,
+  const transferId = crypto.randomUUID();
+  const sides = [
+    { accountId: value.fromAccountId, amount: -value.amount },
+    { accountId: value.toAccountId, amount: value.amount },
+  ];
+  // Un lato già arrivato dalla banca o da un estratto si collega, non si ripete.
+  const statements = await Promise.all(
+    sides.map(async (side) => {
+      const real = await realTwin(db, { ...side, date: value.date }, 5);
+      return real
+        ? joinTransfer(db, transferId, real.id)
+        : insertSide(db, {
+            ...side,
+            date: value.date,
+            description: value.description,
+            notes: value.notes,
+            paidBy: me,
+            createdBy: me,
+            transferId,
+          });
     }),
-    insertSide(db, {
-      ...shared,
-      amount: value.amount,
-      accountId: value.toAccountId,
-    }),
-  ]);
-  return c.json({ id: shared.transferId }, 201);
+  );
+  await db.batch(statements);
+  return c.json({ id: transferId }, 201);
 });
 /** Collega due movimenti esistenti, per esempio importati da due banche. */
 api.post('/transfers/link', async (c) => {
@@ -720,7 +797,8 @@ api.post('/transfers/link', async (c) => {
   const id = crypto.randomUUID();
   const { meta } = await db
     .prepare(
-      `UPDATE transactions SET transfer_id = ?1, updated_at = datetime('now')
+      `UPDATE transactions SET transfer_id = ?1, apart = 0,
+          updated_at = datetime('now')
         WHERE id IN (?2, ?3) AND EXISTS (
           SELECT 1 FROM transactions a JOIN transactions b
           WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
@@ -743,32 +821,29 @@ api.post('/transfers/from-transaction', async (c) => {
   const source = await transaction(db, transactionId);
   if (source.transferId) fail(409, 'Il movimento è già un trasferimento.');
   if (source.accountId === accountId) fail(409, 'Scegli un conto diverso.');
+  const real = await realTwin(
+    db,
+    { accountId, amount: -source.amount, date: source.date },
+    7,
+  );
   const transferId = crypto.randomUUID();
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE transactions SET transfer_id = ?, updated_at = datetime('now')
-          WHERE id = ?`,
-      )
-      .bind(transferId, source.id),
-    insertSide(db, {
-      date: source.date,
-      description: source.description,
-      amount: -source.amount,
-      accountId,
-      notes: '',
-      paidBy: source.paidBy,
-      transferId,
-      createdBy: c.get('me').id,
-    }),
-  ]);
-  return c.json({ id: transferId }, 201);
+  await db.batch(
+    real
+      ? [
+          joinTransfer(db, transferId, source.id),
+          joinTransfer(db, transferId, real.id),
+        ]
+      : otherSide(db, source.id, accountId, c.get('me').id),
+  );
+  const { transferId: id } = await transaction(db, source.id);
+  return c.json({ id }, 201);
 });
+/** Separati a mano: Cash non li unisce di nuovo. */
 api.delete('/transfers/:id', async (c) => {
   await run(
     c.env.DB.prepare(
-      `UPDATE transactions SET transfer_id = NULL, updated_at = datetime('now')
-        WHERE transfer_id = ?`,
+      `UPDATE transactions SET transfer_id = NULL, apart = 1,
+          updated_at = datetime('now') WHERE transfer_id = ?`,
     ).bind(c.req.param('id')),
   );
   return c.body(null, 204);
@@ -872,6 +947,11 @@ api.post('/recurring/:id/confirm', async (c) => {
   const value = await input(c, recurringConfirmInput);
   const db = c.env.DB;
   const id = c.req.param('id');
+  const accountId = await db
+    .prepare('SELECT account_id FROM recurring WHERE id = ?')
+    .bind(id)
+    .first<string>('account_id');
+  if (accountId) await refuseTwin(db, { ...value, accountId });
   const [created] = await db.batch([
     db
       .prepare(
@@ -919,15 +999,66 @@ api.put('/budgets', async (c) => {
 const IMPORT_CHUNK = 500;
 
 /**
- * Le righe di un estratto già arrivate con l'open banking hanno un'altra
- * descrizione: si riconoscono da importo e data, prendono la chiave
- * dell'estratto e non vengono inserite una seconda volta.
+ * Con due persone nella stessa banca è facile scegliere il conto dell'altra: se
+ * quasi tutte le righe sono già lì, e non in quello scelto, il file si ferma.
+ */
+async function refuseWrongAccount(
+  db: D1Database,
+  rows: { accountId: string; date: string; amount: number }[],
+) {
+  const { accountId } = rows[0]!;
+  if (rows.length < 3 || rows.some((row) => row.accountId !== accountId))
+    return;
+  const { results } = await db
+    .prepare(
+      `SELECT a.id, a.name, count(DISTINCT r.key) AS count
+        FROM json_each(?1) r
+          JOIN transactions t ON t.amount = r.value ->> 1
+            AND t.date = r.value ->> 0
+          JOIN accounts a ON a.id = t.account_id
+        GROUP BY a.id ORDER BY count DESC`,
+    )
+    .bind(JSON.stringify(rows.map((row) => [row.date, row.amount])))
+    .all<{ id: string; name: string; count: number }>();
+  const here = results.find((item) => item.id === accountId)?.count ?? 0;
+  const [most] = results;
+  if (most && most.count >= rows.length * 0.8 && here < rows.length * 0.5)
+    fail(
+      409,
+      `Questi movimenti sono già in «${most.name}»: controlla il conto scelto.`,
+    );
+}
+
+/**
+ * I movimenti più vecchi di quelli letti dalla banca erano già nel suo saldo:
+ * si toglie dal saldo di partenza ciò che ora si vede in dettaglio.
+ */
+const keepBankBalance = (db: D1Database, ids: string[]) =>
+  db
+    .prepare(
+      `UPDATE accounts SET opening_balance = opening_balance - old.total
+        FROM (SELECT t.account_id AS id, sum(t.amount) AS total
+          FROM transactions t WHERE t.id IN (SELECT value FROM json_each(?))
+            AND t.date < (SELECT min(date_from) FROM account_imports i
+              WHERE i.account_id = t.account_id AND i.file_name = '${SOURCE}')
+            AND EXISTS (SELECT 1 FROM bank_login_accounts b
+              WHERE b.account_id = t.account_id AND b.balance IS NOT NULL)
+          GROUP BY 1) AS old
+        WHERE accounts.id = old.id AND accounts.kind IN ('bank', 'savings')`,
+    )
+    .bind(JSON.stringify(ids))
+    .run();
+
+/**
+ * Le righe di un estratto già arrivate con l'open banking, o scritte a mano,
+ * hanno un'altra descrizione: si riconoscono da importo e data, prendono la
+ * chiave dell'estratto e non vengono inserite una seconda volta.
  */
 async function claimSynced<
   T extends Pick<
     ImportInput['rows'][number],
     'accountId' | 'date' | 'amount' | 'description' | 'notes'
-  > & { importKey: string },
+  > & { id: string; importKey: string },
 >(db: D1Database, rows: T[]): Promise<T[]> {
   const accounts = JSON.stringify([
     ...new Set(rows.map((row) => row.accountId)),
@@ -937,10 +1068,12 @@ async function claimSynced<
       .prepare(
         `SELECT id, account_id AS accountId, date, amount,
             description || ' ' || notes AS text FROM transactions
-          WHERE bank_ref IS NOT NULL AND import_key IS NULL
-            AND account_id IN (SELECT value FROM json_each(?))`,
+          WHERE import_key IS NULL
+            AND account_id IN (SELECT value FROM json_each(?1))
+            -- Un CSV di Cash riporta gli stessi movimenti, con il loro id.
+            AND id NOT IN (SELECT value FROM json_each(?2))`,
       )
-      .bind(accounts),
+      .bind(accounts, JSON.stringify(rows.map((row) => row.id))),
     db
       .prepare(
         `SELECT account_id AS accountId, import_key AS importKey
@@ -1002,6 +1135,7 @@ api.post('/imports', async (c) => {
   const value = await input(c, importInput);
   const db = c.env.DB;
   const me = c.get('me').id;
+  await refuseWrongAccount(db, value.rows);
   const keyed = withImportKeys(value.rows).map((row) => ({
     ...row,
     id: row.id ?? crypto.randomUUID(),
@@ -1064,6 +1198,11 @@ api.post('/imports', async (c) => {
         me,
       )
       .run();
+  await keepBankBalance(
+    db,
+    rows.map((row) => row.id),
+  );
+  await settleFamily(db);
   await updateRecurring(db, romeDate());
   return c.json({
     added,
@@ -1222,6 +1361,32 @@ api.post('/bank/sync', async (c) => {
 });
 api.put('/bank/accounts/:id', async (c) => {
   const { accountId } = await input(c, bankAccountInput);
+  const row = await c.env.DB.prepare(
+    `SELECT b.kind, l.member_id AS memberId, a.kind AS target,
+        a.owner_id AS ownerId
+      FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
+        LEFT JOIN accounts a ON a.id = ?1 WHERE b.id = ?2`,
+  )
+    .bind(accountId, c.req.param('id'))
+    .first<{
+      kind: string;
+      memberId: string;
+      target: Account['kind'] | null;
+      ownerId: string | null;
+    }>();
+  if (!row || (accountId && !row.target)) return missing();
+  const me = c.get('me').id;
+  if (row.memberId !== me)
+    fail(403, 'Può abbinarlo solo chi ha collegato la banca.');
+  if (row.ownerId && row.ownerId !== me)
+    fail(403, 'Il conto è di un’altra persona: scegline uno tuo o comune.');
+  if (row.target && !canReceive(row.kind, row.target))
+    fail(
+      409,
+      row.kind === 'CARD'
+        ? 'È una carta: scegli un conto di tipo Carta.'
+        : 'È un conto corrente: scegli un conto corrente, un risparmio o una carta prepagata.',
+    );
   const taken = await c.env.DB.prepare(
     'SELECT 1 FROM bank_login_accounts WHERE account_id = ? AND id <> ?',
   )
@@ -1237,6 +1402,12 @@ api.put('/bank/accounts/:id', async (c) => {
   return c.body(null, 204);
 });
 api.delete('/bank/connections/:id', async (c) => {
+  const other = await c.env.DB.prepare(
+    'SELECT 1 FROM bank_logins WHERE id = ? AND member_id <> ?',
+  )
+    .bind(c.req.param('id'), c.get('me').id)
+    .first();
+  if (other) fail(403, 'Può scollegarla solo chi ha collegato la banca.');
   if (!(await disconnect(c.env, c.req.param('id')))) missing();
   return c.body(null, 204);
 });

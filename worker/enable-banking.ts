@@ -25,12 +25,16 @@ export interface BankTransaction {
   transaction_date?: string | null;
   creditor?: { name?: string | null } | null;
   debtor?: { name?: string | null } | null;
+  creditor_account?: { iban?: string | null } | null;
+  debtor_account?: { iban?: string | null } | null;
   bank_transaction_code?: { description?: string | null } | null;
   remittance_information?: string[] | null;
 }
 export interface BankAccountResource {
   uid?: string | null;
   identification_hash: string;
+  account_id?: { iban?: string | null } | null;
+  /** Gli intestatari. */
   name?: string | null;
   details?: string | null;
   product?: string | null;

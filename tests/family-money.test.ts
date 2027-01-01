@@ -1,0 +1,586 @@
+import { exportPKCS8, generateKeyPair } from 'jose';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { shiftDays } from '../src/domain/dates';
+import type { Bootstrap, Transaction } from '../src/domain/model';
+import { countedTransactions, totals } from '../src/domain/summary';
+import { createApp } from '../worker/app';
+import { matchReceipts, romeDate } from '../worker/automation';
+import type { Env } from '../worker/env';
+import { ORIGIN, testEnv } from './helpers';
+
+/**
+ * Il denaro che gira in famiglia non deve mai contare due volte né sparire,
+ * qualunque sia l'ordine in cui conti, carte e file arrivano in Cash.
+ */
+const today = romeDate();
+const ago = (days: number) => shiftDays(today, -days);
+
+describe('soldi che girano in famiglia', () => {
+  let env: Env;
+  let dispose: () => Promise<void>;
+  const ANNA = 'anna@example.com';
+  const app = createApp(async () => ANNA);
+  const LOGIN = 'accesso';
+  let rows: Record<string, unknown[]>;
+  let balance: Record<string, number>;
+
+  const tx = (
+    ref: string | null,
+    days: number,
+    amount: number,
+    text: string,
+    extra = {},
+  ) => ({
+    entry_reference: ref,
+    transaction_amount: {
+      currency: 'EUR',
+      amount: (Math.abs(amount) / 100).toFixed(2),
+    },
+    credit_debit_indicator: amount < 0 ? 'DBIT' : 'CRDT',
+    status: 'BOOK',
+    booking_date: ago(days),
+    remittance_information: [text],
+    ...extra,
+  });
+  const call = async <T = { error: string }>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ) => {
+    const response = await app.request(
+      `${ORIGIN}/api${path}`,
+      {
+        method,
+        headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      env,
+    );
+    const text = await response.text();
+    return {
+      status: response.status,
+      body: (text ? JSON.parse(text) : undefined) as T,
+    };
+  };
+  const boot = async () => (await call<Bootstrap>('GET', '/bootstrap')).body;
+  const account = async (name: string, extra = {}) =>
+    (
+      await call<{ id: string }>('POST', '/accounts', {
+        name,
+        kind: 'bank',
+        bank: 'Intesa Sanpaolo',
+        ownerId: null,
+        openingBalance: 0,
+        archived: false,
+        ...extra,
+      })
+    ).body.id;
+  const all = async () =>
+    (
+      await call<Transaction[]>(
+        'GET',
+        '/transactions?from=2000-01-01&to=2099-12-31',
+      )
+    ).body;
+  /** Entrate e uscite della famiglia, come le mostra la panoramica. */
+  const family = async () => {
+    const { income, expense } = totals(
+      countedTransactions(await all(), (await boot()).categories),
+    );
+    return { income, expense };
+  };
+  const sync = async () =>
+    (await call<{ added: number; errors: string[] }>('POST', '/bank/sync', {}))
+      .body;
+  /** Un conto già autorizzato, come dopo il consenso della banca. */
+  const link = async (
+    accountId: string,
+    holder = '',
+    kind = 'CACC',
+    memberId?: string,
+  ) => {
+    const me = memberId ?? (await boot()).me.id;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO bank_logins (id, bank, member_id, session_id, valid_until)
+          VALUES (?1, 'Intesa Sanpaolo', ?2, 's', '2999-01-01')
+          ON CONFLICT DO NOTHING`,
+      ).bind(LOGIN + me, me),
+      env.DB.prepare(
+        `INSERT INTO bank_login_accounts
+          (id, login_id, uid, name, kind, account_id, holder)
+          VALUES (?1, ?2, ?1, 'Conto', ?4, ?1, nullif(?3, ''))`,
+      ).bind(accountId, LOGIN + me, holder, kind),
+    ]);
+  };
+  const importRows = (
+    accountId: string,
+    list: [days: number, amount: number, description: string][],
+  ) =>
+    call<{ added: number; present: number; error: string }>(
+      'POST',
+      '/imports',
+      {
+        fileName: 'demo.xlsx',
+        coverage: null,
+        rows: list.map(([days, amount, description]) => ({
+          accountId,
+          date: ago(days),
+          description,
+          amount,
+          categoryId: null,
+          paidBy: null,
+          notes: '',
+          excluded: false,
+          transferId: null,
+        })),
+      },
+    );
+  const manual = (accountId: string, days: number, amount: number) => ({
+    date: ago(days),
+    description: 'A mano',
+    amount,
+    accountId,
+    categoryId: null,
+    paidBy: null,
+    notes: '',
+    excluded: false,
+  });
+
+  beforeAll(async () => {
+    ({ env, dispose } = await testEnv());
+    const { privateKey } = await generateKeyPair('RS256', {
+      extractable: true,
+    });
+    env.EB_PRIVATE_KEY = await exportPKCS8(privateKey);
+    env.EB_APP_ID = 'app-demo';
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const [, , uid, what] = new URL(String(input)).pathname.split('/');
+      return Response.json(
+        what === 'balances'
+          ? {
+              balances:
+                balance[uid!] === undefined
+                  ? []
+                  : [
+                      {
+                        balance_type: 'CLBD',
+                        balance_amount: {
+                          currency: 'EUR',
+                          amount: (balance[uid!]! / 100).toFixed(2),
+                        },
+                      },
+                    ],
+            }
+          : { transactions: rows[uid!] ?? [] },
+      );
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    await dispose();
+  });
+  beforeEach(async () => {
+    rows = {};
+    balance = {};
+    await env.DB.batch(
+      [
+        'paypal_receipts',
+        'bank_login_accounts',
+        'bank_logins',
+        'transactions',
+        'account_imports',
+        'accounts',
+      ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    );
+  });
+
+  const TO_B = 'Trasferimento denaro Verso BRUNO BIANCHI data 01.01';
+  const FROM_A = 'ACCREDITO Da ANNA ROSSI data: 01.01';
+  const A = 'ROSSI ANNA';
+  const B = 'BIANCHI BRUNO';
+  const couple = async () => {
+    const a = await account('Conto A');
+    const b = await account('Conto B');
+    await link(a, A);
+    await link(b, B);
+    return { a, b };
+  };
+  const NOTHING = { income: 0, expense: 0 };
+
+  describe('trasferimenti', () => {
+    it('due invii uguali negli stessi giorni', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 3, -50_00, TO_B), tx('2', 2, -50_00, TO_B)],
+        [b]: [tx('1', 3, 50_00, FROM_A), tx('2', 2, 50_00, FROM_A)],
+      };
+      await sync();
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('un bonifico che arriva cinque giorni dopo', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 6, -50_00, TO_B)],
+        [b]: [tx('1', 1, 50_00, FROM_A)],
+      };
+      await sync();
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('un testo che Cash non conosce, ma con il nome', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, 'SEPA Credit Transfer to Bruno Bianchi')],
+        [b]: [tx('1', 2, 50_00, 'SCT from ANNA ROSSI')],
+      };
+      await sync();
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('l’IBAN dell’altro conto basta, senza nomi', async () => {
+      const { a, b } = await couple();
+      const iban = 'XX00DEMO0000000000000000001';
+      await env.DB.prepare(
+        'UPDATE bank_login_accounts SET iban = ?, holder = NULL WHERE id = ?',
+      )
+        .bind(iban, b)
+        .run();
+      rows = {
+        [a]: [tx('1', 6, -50_00, 'SCT', { creditor_account: { iban } })],
+        [b]: [tx('1', 2, 50_00, 'SCT')],
+      };
+      await sync();
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('non unisce una spesa e un regalo di altri, solo perché uguali', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [
+          tx(
+            '1',
+            2,
+            -50_00,
+            'Bonifico da voi disposto a favore di Carlo Verdi',
+          ),
+        ],
+        [b]: [tx('1', 1, 50_00, 'Bonifico disposto da ELENA NERI')],
+      };
+      await sync();
+      expect(await family()).toEqual({ income: 50_00, expense: 50_00 });
+    });
+    it('il secondo conto arriva da un file', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      await link(a, A);
+      rows = { [a]: [tx('1', 2, -50_00, 'Bonifico a B')] };
+      await sync();
+      await importRows(b, [[2, 50_00, 'Bonifico da A']]);
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('chi lo segna a mano, con l’altro lato già arrivato, non lo raddoppia', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, 'Causale strana')],
+        [b]: [tx('1', 1, 50_00, 'Altra causale')],
+      };
+      await sync();
+      const out = (await all()).find((item) => item.amount < 0)!;
+      await call('POST', '/transfers/from-transaction', {
+        transactionId: out.id,
+        accountId: b,
+      });
+      expect(await all()).toHaveLength(2);
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('un trasferimento scritto a mano dopo la lettura non lo raddoppia', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, 'Causale strana')],
+        [b]: [tx('1', 1, 50_00, 'Altra causale')],
+      };
+      await sync();
+      await call('POST', '/transfers', {
+        date: ago(2),
+        description: 'Ad B',
+        amount: 50_00,
+        fromAccountId: a,
+        toAccountId: b,
+        notes: '',
+      });
+      expect(await all()).toHaveLength(2);
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('verso un conto non collegato, impara dal primo', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      await link(a, A);
+      rows = { [a]: [tx('1', 9, -50_00, TO_B)] };
+      await sync();
+      const [first] = await all();
+      await call('POST', '/transfers/from-transaction', {
+        transactionId: first!.id,
+        accountId: b,
+      });
+      rows[a]!.push(tx('2', 1, -70_00, TO_B));
+      await sync();
+      expect(await family()).toEqual(NOTHING);
+      const { accounts } = await boot();
+      expect(accounts.find((item) => item.id === b)!.balance).toBe(120_00);
+
+      // Quando l'altro conto si collega, i due lati ci sono già.
+      await link(b, B);
+      rows[b] = [tx('1', 9, 50_00, FROM_A), tx('2', 1, 70_00, FROM_A)];
+      await sync();
+      expect(await all()).toHaveLength(4);
+      expect(await family()).toEqual(NOTHING);
+    });
+    it('separato a mano, resta separato', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, TO_B)],
+        [b]: [tx('1', 2, 50_00, FROM_A)],
+      };
+      await sync();
+      const [one] = await all();
+      await call('DELETE', `/transfers/${one!.transferId}`);
+      rows[a]!.push(tx('2', 0, -1_00, 'Bar'));
+      await sync();
+      expect((await all()).every((item) => !item.transferId)).toBe(true);
+    });
+  });
+
+  describe('carte', () => {
+    const SETTLEMENT = 'Addebito Saldo E/c Carta Di Credito';
+    it('la carta letta prima del conto non riceve due accrediti', async () => {
+      const a = await account('Conto');
+      const card = await account('Carta', {
+        kind: 'card',
+        debitAccountId: a,
+      });
+      await link(card, '', 'CARD');
+      rows = {
+        [card]: [
+          tx('p', 20, -30_00, 'Negozio'),
+          tx('s', 2, 30_00, 'Pagamento estratto conto'),
+        ],
+        [a]: [tx('s', 2, -30_00, SETTLEMENT)],
+      };
+      await sync();
+      await link(a);
+      await sync();
+      const { accounts } = await boot();
+      expect(accounts.find((item) => item.id === card)!.balance).toBe(0);
+      expect(await family()).toEqual({ income: 0, expense: 30_00 });
+    });
+    it('la carta aggiunta dopo non raddoppia le spese già addebitate', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = {
+        [a]: [
+          tx('old', 80, -90_00, SETTLEMENT),
+          tx('s', 2, -30_00, SETTLEMENT),
+        ],
+      };
+      await sync();
+      // Senza la carta, l'addebito è l'unica traccia di quelle spese.
+      expect(await family()).toEqual({ income: 0, expense: 120_00 });
+      const card = await account('Carta', {
+        kind: 'card',
+        debitAccountId: a,
+      });
+      await link(card, '', 'CARD');
+      rows[card] = [tx('p', 31, -30_00, 'Negozio')];
+      await sync();
+      expect(await family()).toEqual({ income: 0, expense: 120_00 });
+    });
+    it('trova da sola il conto che paga la carta', async () => {
+      const { a } = await couple();
+      const card = await account('Carta', { kind: 'card' });
+      await link(card, A, 'CARD');
+      // Due conti collegati: quello giusto è dello stesso accesso.
+      const other = (
+        await call<{ id: string }>('POST', '/members', {
+          name: `Bruno ${crypto.randomUUID().slice(0, 6)}`,
+          accountIds: [],
+        })
+      ).body.id;
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO bank_logins (id, bank, member_id, session_id, valid_until)
+            VALUES ('altro', 'Intesa Sanpaolo', ?, 's', '2999-01-01')`,
+        ).bind(other),
+        env.DB.prepare(
+          "UPDATE bank_login_accounts SET login_id = 'altro' WHERE holder = ?",
+        ).bind(B),
+      ]);
+      await call('POST', '/transactions', manual(card, 31, -30_00));
+      rows = { [a]: [tx('s', 2, -30_00, SETTLEMENT)] };
+      await sync();
+      expect(await family()).toEqual({ income: 0, expense: 30_00 });
+    });
+    it('una carta non si abbina a un conto corrente', async () => {
+      const { a, b } = await couple();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE bank_login_accounts SET account_id = NULL, kind = 'CARD' WHERE id = ?",
+        ).bind(a),
+        env.DB.prepare(
+          'UPDATE bank_login_accounts SET account_id = NULL WHERE id = ?',
+        ).bind(b),
+      ]);
+      const match = (id: string, accountId: string) =>
+        call('PUT', `/bank/accounts/${id}`, { accountId });
+      expect((await match(a, a)).status).toBe(409);
+      expect((await match(b, b)).status).toBe(204);
+    });
+    it('riconosce l’addebito della carta anche di altre banche', async () => {
+      const a = await account('Conto');
+      const card = await account('Carta', {
+        kind: 'card',
+        debitAccountId: a,
+      });
+      await link(a);
+      await call('POST', '/transactions', manual(card, 31, -30_00));
+      rows = {
+        [a]: [tx('s', 2, -30_00, 'Addebito estratto conto carta di credito')],
+      };
+      await sync();
+      expect(await family()).toEqual({ income: 0, expense: 30_00 });
+    });
+  });
+
+  describe('letture ripetute', () => {
+    it('la banca cambia i codici: nessun doppione', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = { [a]: [tx('x1', 2, -5_00, 'Bar'), tx('x2', 1, -7_00, 'Forno')] };
+      await sync();
+      rows = { [a]: [tx('y1', 2, -5_00, 'Bar'), tx('y2', 1, -7_00, 'Forno')] };
+      await sync();
+      expect(await all()).toHaveLength(2);
+    });
+    it('la banca riassegna i numeri del giorno: nessun movimento perso', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = { [a]: [tx('g-1', 0, -5_00, 'Bar')] };
+      await sync();
+      rows = {
+        [a]: [tx('g-1', 0, -7_00, 'Forno'), tx('g-2', 0, -5_00, 'Bar')],
+      };
+      await sync();
+      await sync();
+      expect((await all()).map((item) => item.amount).sort()).toEqual([
+        -5_00, -7_00,
+      ]);
+    });
+    it('un conto della banca spostato su un altro conto di Cash non si copia', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      await link(a);
+      rows = {
+        [a]: [1, 2, 3, 4].map((n) => tx(`r${n}`, n, -n * 100, `Spesa ${n}`)),
+      };
+      await sync();
+      await call('PUT', `/bank/accounts/${a}`, { accountId: b });
+      await sync();
+      expect(await all()).toHaveLength(4);
+    });
+    it('non si cambia né si elimina ciò che dice la banca', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar')] };
+      await sync();
+      const [row] = await all();
+      const edit = (extra: object) =>
+        call('PUT', `/transactions/${row!.id}`, {
+          ...manual(a, 1, -5_00),
+          ...extra,
+        });
+      expect((await edit({ amount: -6_00 })).status).toBe(409);
+      expect((await edit({ description: 'Colazione' })).status).toBe(204);
+      const removed = await call('POST', '/transactions/bulk', {
+        action: 'delete',
+        ids: [row!.id],
+      });
+      expect(removed.status).toBe(409);
+      expect(removed.body.error).toMatch(/escludi/i);
+    });
+    it('scrivere a mano una spesa già letta non la raddoppia', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar')] };
+      await sync();
+      expect(
+        (await call('POST', '/transactions', manual(a, 1, -5_00))).status,
+      ).toBe(409);
+      expect(await all()).toHaveLength(1);
+    });
+  });
+
+  describe('file e automatico insieme', () => {
+    it('un estratto riconosce i movimenti scritti a mano', async () => {
+      const a = await account('Conto');
+      await call('POST', '/transactions', manual(a, 3, -5_00));
+      await importRows(a, [[2, -5_00, 'Bar Centro']]);
+      expect(await all()).toHaveLength(1);
+    });
+    it('un estratto vecchio non sposta il saldo di un conto collegato', async () => {
+      const a = await account('Conto');
+      await link(a);
+      balance = { [a]: 100_00 };
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar')] };
+      await sync();
+      await importRows(a, [[200, -40_00, 'Vecchia spesa']]);
+      const { accounts } = await boot();
+      expect(accounts[0]!.balance).toBe(100_00);
+    });
+    it('un estratto nel conto sbagliato si ferma', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      const list: [number, number, string][] = [
+        [5, -5_00, 'Bar'],
+        [4, -7_00, 'Forno'],
+        [3, -9_00, 'Mercato'],
+      ];
+      await importRows(a, list);
+      const wrong = await importRows(b, list);
+      expect(wrong.status).toBe(409);
+      expect(wrong.body.error).toMatch(/Conto A/);
+      expect(await all()).toHaveLength(3);
+    });
+  });
+
+  it('la ricevuta PayPal di una persona non finisce sul conto dell’altra', async () => {
+    const me = (await boot()).me.id;
+    const other = (
+      await call<{ id: string }>('POST', '/members', {
+        name: `Bruno ${crypto.randomUUID().slice(0, 6)}`,
+        accountIds: [],
+      })
+    ).body.id;
+    const mine = await account('Conto A', { ownerId: me });
+    const theirs = await account('Conto B', { ownerId: other });
+    await importRows(theirs, [[2, -9_99, 'PayPal']]);
+    await importRows(mine, [[1, -9_99, 'PayPal Europe']]);
+    await env.DB.prepare(
+      `INSERT INTO paypal_receipts (id, date, merchant, amount, member_id)
+        VALUES ('r', ?, 'Musica', 999, ?)`,
+    )
+      .bind(ago(3), me)
+      .run();
+    await matchReceipts(env.DB);
+    expect(
+      (await all()).find((item) => item.description === 'Musica (PayPal)')
+        ?.accountId,
+    ).toBe(mine);
+  });
+});
