@@ -8,7 +8,10 @@ import {
 import {
   budgetsToWatch,
   childQuestions,
+  comparedTo,
+  monthLeft,
   netLabel,
+  spendingChanges,
   toDo,
   topCategories,
   yearLabel,
@@ -17,10 +20,18 @@ import type {
   Account,
   BankAccount,
   BankConnection,
+  Category,
   Transaction,
 } from '../src/domain/model';
 import { scopeOf } from '../src/domain/owners';
-import type { BudgetProgress, Slice } from '../src/domain/summary';
+import { previousPeriod } from '../src/domain/periods';
+import {
+  type BudgetProgress,
+  countedTransactions,
+  expensesByCategory,
+  type Slice,
+  totals,
+} from '../src/domain/summary';
 
 const account = (id: string, extra: Partial<Account> = {}): Account =>
   ({
@@ -272,5 +283,151 @@ describe('differenza fra entrate e uscite', () => {
   it('dice a quale anno si riferisce il totale', () => {
     expect(yearLabel('2027', '2027-01-02')).toBe('Da inizio anno');
     expect(yearLabel('2026', '2027-01-02')).toBe('In tutto il 2026');
+  });
+});
+
+describe('Ti restano', () => {
+  const today = '2027-01-10';
+  const bill = (nextDate: string, amount = -100_00, active = true) => ({
+    nextDate,
+    amount,
+    active,
+  });
+  const left = (items: ReturnType<typeof bill>[], period = '2027-01') =>
+    monthLeft(1_000_00, items, period, today);
+
+  it('toglie dal saldo le uscite che scadono entro la fine del mese', () => {
+    expect(
+      left([bill(today), bill('2027-01-31', -50_00), bill('2027-02-01')]),
+    ).toEqual({ toPay: 150_00, left: 850_00 });
+  });
+  it('conta anche quelle in ritardo, non ancora registrate', () => {
+    expect(left([bill('2026-12-22')])).toEqual({
+      toPay: 100_00,
+      left: 900_00,
+    });
+  });
+  it('non conta le sospese e non somma le entrate attese', () => {
+    expect(
+      left([
+        bill('2027-01-20'),
+        bill('2027-01-20', -70_00, false),
+        bill('2027-01-27', 2_000_00),
+      ]),
+    ).toEqual({ toPay: 100_00, left: 900_00 });
+  });
+  it('senza più nulla da pagare resta tutto il saldo', () => {
+    expect(left([bill('2027-02-20')])).toEqual({ toPay: 0, left: 1_000_00 });
+  });
+  it('può mancare qualcosa', () => {
+    expect(left([bill('2027-01-20', -1_200_00)])?.left).toBe(-200_00);
+  });
+  it('senza scadenze da pagare, o fuori dal mese in corso, non c’è', () => {
+    expect(left([])).toBeUndefined();
+    expect(
+      left([bill('2027-01-27', 2_000_00), bill('2027-01-20', -1, false)]),
+    ).toBeUndefined();
+    for (const period of ['2026-12', '2027-02', '2027'])
+      expect(left([bill('2027-01-20')], period)).toBeUndefined();
+  });
+});
+
+describe('Cosa è cambiato', () => {
+  const slice = (id: string, amount: number) =>
+    ({ id, name: id, amount, count: 1, children: [] }) satisfies Slice;
+  const names = (items: { id: string }[]) => items.map(({ id }) => id);
+
+  it('divide chi è salito e chi è sceso, dalla differenza più grande', () => {
+    const { more, less } = spendingChanges(
+      [slice('casa', 90), slice('auto', 80), slice('bar', 10), slice('tv', 1)],
+      [slice('casa', 70), slice('bar', 40), slice('auto', 20), slice('tv', 5)],
+    );
+    expect(more).toEqual([
+      { id: 'auto', name: 'auto', now: 80, before: 20, diff: 60 },
+      { id: 'casa', name: 'casa', now: 90, before: 70, diff: 20 },
+    ]);
+    expect(names(less)).toEqual(['bar', 'tv']);
+  });
+  it('comprende una categoria nuova e una sparita', () => {
+    const { more, less } = spendingChanges(
+      [slice('regali', 50)],
+      [slice('viaggi', 30)],
+    );
+    expect(more).toMatchObject([{ id: 'regali', before: 0, diff: 50 }]);
+    expect(less).toMatchObject([{ id: 'viaggi', now: 0, diff: -30 }]);
+  });
+  it('tace su chi non è cambiato; a parità segue il nome', () => {
+    const { more, less } = spendingChanges(
+      [slice('b', 20), slice('a', 20), slice('uguale', 5)],
+      [slice('uguale', 5)],
+    );
+    expect(names(more)).toEqual(['a', 'b']);
+    expect(less).toEqual([]);
+  });
+  it('le differenze sommano a quella delle uscite, senza eccezionali', () => {
+    const categories = [
+      { id: 'casa', name: 'Casa', parentId: null },
+      { id: 'mobili', name: 'Mobili', parentId: 'casa' },
+      { id: 'spesa', name: 'Spesa', parentId: null },
+      { id: 'giri', name: 'Giri', parentId: null, excluded: true },
+    ] as Category[];
+    const move = (categoryId: string | null, amount: number, extra = {}) =>
+      ({ categoryId, amount, date: '2027-01-02', ...extra }) as Transaction;
+    const now = countedTransactions(
+      [
+        move('mobili', -900_00, { exceptional: 800_00 }),
+        move('spesa', -60_00),
+        // Un rimborso riduce la spesa.
+        move('spesa', 20_00),
+        move('giri', -500_00),
+        move(null, -5_00),
+      ],
+      categories,
+    );
+    const before = countedTransactions(
+      [move('casa', -30_00), move('spesa', -70_00)],
+      categories,
+    );
+    const { more, less } = spendingChanges(
+      expensesByCategory(now, categories),
+      expensesByCategory(before, categories),
+    );
+    expect(more.map(({ id, diff }) => [id, diff])).toEqual([
+      ['casa', 70_00],
+      ['none', 5_00],
+    ]);
+    expect(less.map(({ id, diff }) => [id, diff])).toEqual([['spesa', -30_00]]);
+    expect([...more, ...less].reduce((sum, { diff }) => sum + diff, 0)).toBe(
+      totals(now, categories).expense - totals(before, categories).expense,
+    );
+  });
+});
+
+describe('con che cosa si confronta', () => {
+  const than = (period: string, today: string, long?: boolean) =>
+    comparedTo(previousPeriod(period, today), period, long);
+
+  it('un mese in corso: i primi giorni del mese prima', () => {
+    expect(than('2027-01', '2027-01-02')).toBe('al 1–2 dic');
+    expect(than('2027-01', '2027-01-02', true)).toBe('al 1–2 dicembre');
+    expect(than('2027-01', '2027-01-01', true)).toBe('al 1° dicembre');
+  });
+  it('un mese chiuso: il mese prima, per nome', () => {
+    expect(than('2026-12', '2027-01-02')).toBe('a novembre');
+    expect(than('2026-09', '2027-01-02')).toBe('ad agosto');
+    expect(than('2027-03', '2027-03-31')).toBe('a febbraio');
+  });
+  it('un anno o due date: con l’anno', () => {
+    expect(than('2026', '2027-01-02')).toBe('al 2025');
+    expect(than('2027', '2027-01-02')).toBe('al 1–2 gen 2026');
+    expect(than('2026-03-19_2026-03-29', '2027-01-02')).toBe(
+      'all’8–18 mar 2026',
+    );
+    expect(than('2026-07-01_2026-09-30', '2027-01-02')).toBe(
+      'ad apr – giu 2026',
+    );
+    expect(than('2026-03-10_2026-04-18', '2027-01-02')).toBe(
+      'al 29 gen – 9 mar 2026',
+    );
   });
 });

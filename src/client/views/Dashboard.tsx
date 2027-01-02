@@ -17,6 +17,7 @@ import { isLate } from '@domain/recurring';
 import type { Recurring, Transaction } from '@domain/model';
 import { exchanges, inScope, scopes, SHARED } from '@domain/owners';
 import { isWholeMonths, periodRange, previousPeriod } from '@domain/periods';
+import { registerNow } from '@domain/schedule';
 import {
   balances,
   budgetProgress,
@@ -47,6 +48,7 @@ import {
 import { RecurringActions } from '@/components/RecurringActions';
 import { PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
+import { SpendingChanges } from '@/components/SpendingChanges';
 import { ToDoRow } from '@/components/ToDo';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
@@ -61,23 +63,20 @@ import {
 } from '@/components/ui/card';
 import { Welcome } from '@/components/Welcome';
 import { bankAlerts } from '@/lib/bank-alerts';
-import { dueIt, monthIt, percent, periodIt } from '@/lib/format';
+import { dueIt, percent } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
 import {
   budgetsToWatch,
+  comparedTo,
   DUE_SHOWN,
   LATEST_SHOWN,
+  monthLeft,
   netLabel,
   topCategories,
   yearLabel,
 } from '@/lib/overview';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
-
-export const FLOW_SERIES = [
-  { key: 'income', label: 'Entrate', color: 'var(--income)' },
-  { key: 'expense', label: 'Uscite', color: 'var(--expense)' },
-];
 
 function DueRow({ item, today }: { item: Recurring; today: string }) {
   const { categories } = useStore();
@@ -104,7 +103,7 @@ function DueRow({ item, today }: { item: Recurring; today: string }) {
       <span className="shrink-0 font-medium tabular-nums">
         <Amount cents={item.amount} plus />
       </span>
-      {late || !item.matchText ? (
+      {registerNow(item, today) ? (
         // Sul telefono il pulsante va a capo: l'importo resta sempre intero.
         <span className="max-md:w-full max-md:pl-11">
           <RecurringActions item={item} />
@@ -127,6 +126,45 @@ function SeeAll({ label = 'Vedi tutti', to }: { label?: string; to: string }) {
         {label}
       </Button>
     </CardAction>
+  );
+}
+
+/** Dal saldo a ciò che si può ancora spendere, come in un conto a mente. */
+function LeftRow({ toPay, left }: { toPay: number; left: number }) {
+  return (
+    <a
+      href="/scadenze"
+      className="flex min-h-[2.75rem] items-center gap-2 border-t py-2 pr-3.5 pl-4 tabular-nums outline-none hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-primary/10"
+      onClick={(event) => {
+        event.preventDefault();
+        navigate('/scadenze');
+      }}
+    >
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
+          {toPay ? (
+            <>
+              <span>Da pagare entro fine mese</span>
+              <span className="ml-auto">
+                <Amount cents={toPay} />
+              </span>
+            </>
+          ) : (
+            'Niente da pagare entro fine mese'
+          )}
+        </span>
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-medium">
+          {left < 0 ? 'Ti mancano' : 'Ti restano'}
+          <span className="ml-auto text-base font-semibold tracking-tight">
+            <Amount cents={Math.abs(left)} />
+          </span>
+        </span>
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </a>
   );
 }
 
@@ -346,6 +384,7 @@ export function Dashboard() {
     useStore();
   const [editing, setEditing] = useState<Transaction>();
   const [importing, setImporting] = useState(false);
+  const [explaining, setExplaining] = useState(false);
 
   if (!accounts.length) return <Welcome />;
 
@@ -366,16 +405,28 @@ export function Dashboard() {
   const before = previousPeriod(period, today);
   // Senza movimenti prima, per esempio con un conto appena aggiunto, il
   // confronto direbbe solo che prima non c'erano dati.
-  const earlier = inRange(counted, periodRange(before));
-  const previous = earlier.length ? totals(earlier, categories) : undefined;
-  const compare = (now: number, then: number | undefined) =>
-    then === undefined ? null : (
-      <>
-        <Amount cents={now - then} plus /> su{' '}
-        {isMonth
-          ? monthIt(before).split(' ')[0]!.toLowerCase()
-          : periodIt(before)}
-      </>
+  const beforeRange = periodRange(before);
+  const earlier = inRange(counted, beforeRange);
+  // I primi giorni di un mese possono essere vuoti anche se i dati ci sono.
+  const known =
+    earlier.length > 0 ||
+    (isMonth &&
+      before.length !== 7 &&
+      counted.some((item) => item.date < beforeRange.from));
+  const previous = known ? totals(earlier, categories) : undefined;
+  /** `opens`: il segno che toccando si legge il perché. */
+  const compare = (now: number, then: number | undefined, opens = false) =>
+    then === undefined || (!now && !then) ? null : (
+      <span className="block min-w-0">
+        <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
+          <Amount cents={now - then} plus />
+          {opens ? (
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+          ) : null}
+        </span>
+        rispetto{' '}
+        <span className="inline-block">{comparedTo(before, period)}</span>
+      </span>
     );
   const exceptional = exceptionalTransactions(latest, categories);
   // Un periodo in corso si ferma a oggi: il resto sembrerebbe una pausa.
@@ -390,6 +441,9 @@ export function Dashboard() {
   const year = range.to.slice(0, 4);
   const yearly = totals(inRange(counted, periodRange(year)), categories);
   const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
+  const { available } = balances(own);
+  const left = monthLeft(available, ours(recurring), period, today);
+  const slices = expensesByCategory(inPeriod, categories);
   const due = ours(recurring).filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
@@ -408,11 +462,12 @@ export function Dashboard() {
         ]}
       >
         {/* Sul telefono di chi e quando stanno su una riga sola. */}
-        <div className="flex items-center gap-2 max-md:w-full">
-          <div className="max-md:w-[7.25rem] max-md:shrink-0 empty:hidden">
+        <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap">
+          <div className="max-md:min-w-0 max-md:shrink-0 max-md:grow max-md:basis-[7.25rem] empty:hidden">
             <PersonPicker compact />
           </div>
-          <div className="min-w-0 flex-1">
+          {/* Con il testo molto grande il mese va a capo, intero. */}
+          <div className="min-w-0 flex-1 max-md:grow-[999] max-md:basis-40">
             <PeriodPicker />
           </div>
         </div>
@@ -423,7 +478,8 @@ export function Dashboard() {
           hero
           title="Saldo di oggi"
           icon={Wallet}
-          value={<Amount cents={balances(own).available} living />}
+          value={<Amount cents={available} living />}
+          foot={left ? <LeftRow {...left} /> : null}
           action={
             <a
               href="/patrimonio"
@@ -454,7 +510,17 @@ export function Dashboard() {
           value={<Amount cents={current.expense} living />}
           trend={progressByDay.expense}
         >
-          {compare(current.expense, previous?.expense)}
+          {previous && (current.expense || previous.expense) ? (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="-mx-2 -my-1.5 min-h-[2.75rem] w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring active:bg-muted"
+              onClick={() => setExplaining(true)}
+            >
+              {compare(current.expense, previous.expense, true)}
+              <span className="sr-only">: cosa è cambiato</span>
+            </button>
+          ) : null}
         </StatCard>
         <StatCard
           row
@@ -488,7 +554,7 @@ export function Dashboard() {
         <div className="grid min-w-0 grid-cols-1 gap-4 md:gap-5">
           <CategoriesBlock
             key={`${period} ${scope}`}
-            slices={expensesByCategory(inPeriod, categories)}
+            slices={slices}
             exceptional={
               exceptional.length
                 ? exceptional.reduce((sum, item) => sum + item.amount, 0)
@@ -529,6 +595,19 @@ export function Dashboard() {
         <TransactionDialog
           transaction={editing}
           onClose={() => setEditing(undefined)}
+        />
+      ) : null}
+      {explaining ? (
+        <SpendingChanges
+          than={comparedTo(before, period, true)}
+          now={slices}
+          before={expensesByCategory(earlier, categories)}
+          exceptional={
+            exceptional.length > 0 ||
+            exceptionalTransactions(inRange(all, beforeRange), categories)
+              .length > 0
+          }
+          onClose={() => setExplaining(false)}
         />
       ) : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}

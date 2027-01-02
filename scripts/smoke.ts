@@ -1153,7 +1153,12 @@ const oneView: Flow = async (page, origin) => {
   await tab('Movimenti');
   await chip.click();
   await chip.waitFor({ state: 'detached' });
-  const all = await spent();
+  // I totali si aggiornano un attimo dopo l'etichetta: si aspetta che cambino.
+  let all = await spent();
+  for (let i = 0; i < 50 && all === mine; i++) {
+    await page.waitForTimeout(100);
+    all = await spent();
+  }
   check(all !== mine, 'Vista: tornando a Famiglia i totali non cambiano.');
   await tab('Panoramica');
   check(
@@ -1178,6 +1183,208 @@ const ownProfile: Flow = async (page, origin) => {
 const VIEW_FLOWS = [oneView, ownProfile];
 
 // --- fine Vista per persona e benvenuto (gruppo N2) ---
+
+// --- N1 · Numeri nuovi: inizio ---------------------------------------------
+
+/**
+ * È il 2 gennaio 2021: il confronto parla dei primi giorni di dicembre, «Ti
+ * restano» c'è nel mese in corso e non in uno passato, e toccando il confronto
+ * si legge cosa è cambiato.
+ */
+const newNumbers: Flow = async (page, origin, errors) => {
+  await page.goto(origin);
+  const [account] = await accounts(page);
+  check(account, 'Numeri nuovi: manca il conto di prova.');
+  const { categories } = await send<{
+    categories: {
+      id: string;
+      name: string;
+      parentId: string | null;
+      income: boolean;
+      excluded: boolean;
+    }[];
+  }>(page, 'GET', 'bootstrap');
+  const [grown, shrunk] = categories.filter(
+    (item) => !item.parentId && !item.income && !item.excluded,
+  );
+  check(grown && shrunk, 'Numeri nuovi: mancano due categorie di spesa.');
+  for (const [date, categoryId, amount] of [
+    ['2020-11-10', grown.id, -20_00],
+    ['2020-12-01', shrunk.id, -100_00],
+    ['2020-12-20', grown.id, -900_00],
+    ['2021-01-02', grown.id, -150_00],
+  ] as const)
+    await send(page, 'POST', 'transactions', {
+      ...movement(account.id, date, { description: 'Numeri nuovi' }),
+      categoryId,
+      amount,
+    });
+  for (const [amount, nextDate] of [
+    [-30_00, '2021-01-20'],
+    // Fuori dal conto: il mese dopo, e un'entrata attesa.
+    [-500_00, '2021-02-01'],
+    [700_00, '2021-01-27'],
+  ] as const)
+    await send(page, 'POST', 'recurring', {
+      id: crypto.randomUUID(),
+      description: `Numeri nuovi ${nextDate}`,
+      amount,
+      accountId: account.id,
+      categoryId: null,
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate,
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+      remindDays: null,
+    });
+
+  // Solo il browser crede che sia quel giorno; le altre prove tengono il loro.
+  const context = await page
+    .context()
+    .browser()!
+    .newContext({
+      viewport: page.viewportSize(),
+      locale: 'it-IT',
+      // Con ciò che il browser ricorda: il benvenuto è già stato chiuso.
+      storageState: await page.context().storageState(),
+    });
+  try {
+    const then = await context.newPage();
+    then.on('pageerror', (error) => errors.push(error.message));
+    then.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await then.clock.setFixedTime(new Date('2021-01-02T12:00:00'));
+    await then.goto(origin);
+    const summary = then.getByRole('group', { name: 'Riepilogo' });
+    await summary.waitFor();
+    const read = async () =>
+      ((await summary.textContent()) ?? '').replace(/\s+/g, ' ');
+
+    const compare = summary.getByRole('button', { name: /cosa è cambiato$/ });
+    const said = ((await compare.textContent()) ?? '').replace(/\s+/g, ' ');
+    check(
+      said.startsWith('+50,00 €') && said.includes('rispetto al 1–2 dic'),
+      `Confronto: il 2 gennaio dice «${said}».`,
+    );
+    const { height } = (await compare.boundingBox())!;
+    check(height >= 44, `Confronto: si tocca in ${height} punti.`);
+
+    const cents = (text: string | undefined) =>
+      Number((text ?? '').replace(/[^\d-]/g, ''));
+    const now = await read();
+    const amounts =
+      /Saldo di oggi.*?(-?[\d.]+,\d\d) €.*?Da pagare entro fine mese ?([\d.]+,\d\d) €Ti (restano|mancano) ?([\d.]+,\d\d) €/.exec(
+        now,
+      );
+    check(amounts, `Ti restano: non si legge in «${now}».`);
+    const left = cents(amounts[4]) * (amounts[3] === 'restano' ? 1 : -1);
+    check(
+      cents(amounts[2]) === 30_00 && left === cents(amounts[1]) - 30_00,
+      `Ti restano: «${now}» non è il saldo meno 30 €.`,
+    );
+    // Anche con la riga in più, i numeri stanno nel primo schermo.
+    await firstScreen(then, origin, errors);
+    const bar = (await then
+      .getByRole('navigation', { name: 'Sezioni' })
+      .boundingBox())!;
+    const net = (await summary
+      .getByText('Entrate meno uscite', { exact: true })
+      .boundingBox())!;
+    check(
+      net.y + net.height <= bar.y,
+      'Ti restano: la differenza esce dal primo schermo.',
+    );
+
+    await compare.click();
+    const panel = then.getByRole('dialog', {
+      name: 'Cosa è cambiato rispetto al 1–2 dicembre',
+    });
+    await panel.waitFor();
+    const text = ((await panel.textContent()) ?? '').replace(/\s+/g, ' ');
+    const [more = '', less = ''] = text.split('Hai speso di meno in');
+    check(
+      more.includes(`${grown.name}150,00 €, prima 0,00 €+150,00 €`) &&
+        less.includes(`${shrunk.name}0,00 €, prima 100,00 €-100,00 €`),
+      `Cosa è cambiato: «${text}».`,
+    );
+    await panel.getByRole('button', { name: 'Vedi in Analisi' }).click();
+    await then.waitForURL(`${origin}/analisi`);
+
+    await then.goto(origin);
+    // Mancano 18 giorni: come in Scadenze, «Registra» non è in evidenza.
+    await then.getByText('Numeri nuovi 2021-01-20').waitFor();
+    check(
+      !(await then
+        .getByRole('button', { name: 'Registra Numeri nuovi 2021-01-20' })
+        .count()),
+      'Panoramica: «Registra» compare su una scadenza lontana.',
+    );
+    // Con il testo al 200% il mese non finisce sulle frecce.
+    await then.addStyleTag({ content: 'html { font-size: 200% !important }' });
+    const month = (await then
+      .getByText('Gennaio 2021', { exact: true })
+      .boundingBox())!;
+    const [previous, next] = await Promise.all(
+      ['Periodo precedente', 'Periodo successivo'].map(
+        async (name) =>
+          (await then.getByRole('button', { name }).boundingBox())!,
+      ),
+    );
+    check(
+      month.x >= previous!.x + previous!.width - 1 &&
+        month.x + month.width <= next!.x + 1,
+      'Testo al 200%: il mese si sovrappone alle frecce.',
+    );
+
+    // Con gli importi nascosti neanche il pannello mostra cifre.
+    await then.goto(origin);
+    await then
+      .getByRole('button', { name: 'Nascondi importi' })
+      .filter({ visible: true })
+      .click();
+    // Da capo: il passaggio animato mostra ancora un po' di cifre.
+    await then.goto(origin);
+    await compare.waitFor();
+    const masked = await read();
+    await compare.click();
+    await panel.getByText('Hai speso di più in').waitFor();
+    for (const text of [masked, (await panel.textContent()) ?? ''])
+      check(
+        !/\d\s?€/.test(text),
+        `Numeri nuovi: con gli importi nascosti si legge «${text}».`,
+      );
+    await then.keyboard.press('Escape');
+    await then
+      .getByRole('button', { name: 'Mostra importi' })
+      .filter({ visible: true })
+      .click();
+
+    // Dicembre è chiuso: si confronta intero, e non c'è nulla da pagare.
+    await then.goto(origin);
+    await then.getByRole('button', { name: 'Periodo precedente' }).click();
+    await summary.getByText('rispetto a novembre').first().waitFor();
+    check(
+      /\+980,00 € ?rispetto a novembre/.test(await read()),
+      `Mese chiuso: «${await read()}».`,
+    );
+    check(
+      !/Ti (restano|mancano)|Da pagare/.test(await read()),
+      'Ti restano: la riga c’è anche in un mese passato.',
+    );
+    await then.getByRole('button', { name: 'Periodo successivo' }).click();
+    await summary.getByRole('link', { name: /^Da pagare/ }).click();
+    await then.waitForURL(`${origin}/scadenze`);
+  } finally {
+    await context.close();
+  }
+};
+
+// --- N1 · Numeri nuovi: fine -----------------------------------------------
 
 async function usable(origin: string) {
   const browser = await chromium.launch(
@@ -1285,6 +1492,8 @@ async function usable(origin: string) {
       analysisStart,
       spokenCharts,
       ...VIEW_FLOWS,
+      // N1: in fondo, perché lascia scadenze di un altro anno.
+      newNumbers,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
