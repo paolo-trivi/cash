@@ -101,7 +101,6 @@ interface Settlement {
   amount: number;
   excluded: number;
   ref: string;
-  createdBy: string;
 }
 
 /**
@@ -130,7 +129,7 @@ async function settleCards(db: D1Database): Promise<void> {
       db
         .prepare(
           `SELECT t.id, t.date, t.description, t.notes, t.amount, t.excluded,
-              ifnull(t.bank_ref, t.id) AS ref, t.created_by AS createdBy
+              ifnull(t.bank_ref, t.id) AS ref
             FROM transactions t WHERE t.account_id = ? AND t.amount < 0
               AND ${open('t')}
               AND t.description || ' ' || t.notes LIKE '%cart_ di credito%'
@@ -224,6 +223,16 @@ async function settleCards(db: D1Database): Promise<void> {
       balance.set(card, balance.get(card)! - row.amount);
       const transferId = crypto.randomUUID();
       await db.batch([
+        // Prima si prende l'addebito, e solo se è ancora libero: tutto il
+        // resto dipende da questo, così due elaborazioni insieme non scrivono
+        // due accrediti.
+        db
+          .prepare(
+            `UPDATE transactions SET transfer_id = ?1, excluded = 0,
+                updated_at = datetime('now')
+              WHERE id = ?2 AND transfer_id IS NULL AND apart = 0`,
+          )
+          .bind(transferId, row.id),
         // La carta può avere già il suo accredito, letto dalla banca.
         db
           .prepare(
@@ -231,7 +240,8 @@ async function settleCards(db: D1Database): Promise<void> {
                 SELECT id FROM transactions WHERE account_id = ?2
                   AND transfer_id IS NULL AND apart = 0 AND amount = ?3
                   AND date BETWEEN ?4 AND ?5
-                ORDER BY abs(julianday(date) - julianday(?6)) LIMIT 1)`,
+                ORDER BY abs(julianday(date) - julianday(?6)) LIMIT 1)
+              AND EXISTS (SELECT 1 FROM transactions WHERE transfer_id = ?1)`,
           )
           .bind(
             transferId,
@@ -245,25 +255,19 @@ async function settleCards(db: D1Database): Promise<void> {
           .prepare(
             `INSERT INTO transactions (id, date, description, amount,
                 account_id, transfer_id, bank_ref, created_by)
-              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (
-                SELECT 1 FROM transactions WHERE transfer_id = ?6)`,
+              SELECT ?1, date, description, -amount, ?2, transfer_id, ?3,
+                created_by
+              FROM transactions WHERE id = ?4 AND transfer_id = ?5
+                AND NOT EXISTS (SELECT 1 FROM transactions
+                  WHERE transfer_id = ?5 AND id <> ?4)`,
           )
           .bind(
             crypto.randomUUID(),
-            row.date,
-            row.description,
-            -row.amount,
             card,
-            transferId,
             `carta:${row.ref}`,
-            row.createdBy,
+            row.id,
+            transferId,
           ),
-        db
-          .prepare(
-            `UPDATE transactions SET transfer_id = ?1, excluded = 0,
-                updated_at = datetime('now') WHERE id = ?2`,
-          )
-          .bind(transferId, row.id),
       ]);
     }
   }

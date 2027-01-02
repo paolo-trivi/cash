@@ -64,15 +64,27 @@ export async function signer(kid: string) {
  * una seconda richiesta arrivata nel frattempo. Restituisce come tornare al
  * database vero.
  */
-export function meanwhile(env: Env, action: () => Promise<unknown>) {
+export function meanwhile(
+  env: Env,
+  action: () => Promise<unknown>,
+  /** Solo dal blocco che contiene un'istruzione con questo testo. */
+  text?: string,
+) {
   const real = env.DB;
   let done = false;
+  let armed = text === undefined;
   env.DB = new Proxy(real, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key);
       if (typeof value !== 'function') return value;
+      if (key === 'prepare')
+        return (sql: string) => {
+          if (text !== undefined && sql.includes(text)) armed = true;
+          return target.prepare(sql);
+        };
       if (key !== 'batch' || done) return value.bind(target) as unknown;
       return async (statements: D1PreparedStatement[]) => {
+        if (!armed) return target.batch(statements);
         done = true;
         await action();
         return target.batch(statements);

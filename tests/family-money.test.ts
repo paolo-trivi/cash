@@ -14,6 +14,7 @@ import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import { matchReceipts, romeDate } from '../worker/automation';
 import type { Env } from '../worker/env';
+import { settleFamily } from '../worker/family-money';
 import { breaking, meanwhile, ORIGIN, testEnv } from './helpers';
 
 /**
@@ -685,6 +686,38 @@ describe('soldi che girano in famiglia', () => {
       await sync();
       await link(a);
       await sync();
+      const { accounts } = await boot();
+      expect(accounts.find((item) => item.id === card)!.balance).toBe(0);
+      expect(await family()).toEqual({ income: 0, expense: 30_00 });
+    });
+    it('due elaborazioni insieme non raddoppiano l’accredito sulla carta', async () => {
+      const a = await account('Conto');
+      const card = await account('Carta', { kind: 'card', debitAccountId: a });
+      await link(a);
+      await link(card, '', 'CARD');
+      rows = {
+        [card]: [
+          tx('p', 20, -30_00, 'Negozio'),
+          tx('s', 2, 30_00, 'Pagamento estratto conto'),
+        ],
+        [a]: [tx('s', 2, -30_00, SETTLEMENT)],
+      };
+      // Una seconda elaborazione finisce mentre la prima sta per scrivere.
+      const restore = meanwhile(
+        env,
+        () => settleFamily(env.DB),
+        'SET transfer_id = ?1, excluded = 0',
+      );
+      try {
+        await sync();
+      } finally {
+        restore();
+      }
+      const list = await all();
+      expect(list).toHaveLength(3);
+      const sides = list.filter((item) => item.transferId);
+      expect(sides.map((item) => item.amount).sort()).toEqual([-30_00, 30_00]);
+      expect(new Set(sides.map((item) => item.transferId)).size).toBe(1);
       const { accounts } = await boot();
       expect(accounts.find((item) => item.id === card)!.balance).toBe(0);
       expect(await family()).toEqual({ income: 0, expense: 30_00 });
