@@ -201,7 +201,14 @@ describe('soldi che girano in famiglia', () => {
         'transactions',
         'account_imports',
         'accounts',
-      ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+      ]
+        .map((table) => env.DB.prepare(`DELETE FROM ${table}`))
+        // Resta solo chi è entrato: i nomi di famiglia decidono i giroconti.
+        .concat(
+          env.DB.prepare(
+            "DELETE FROM members WHERE email LIKE 'senza-accesso:%'",
+          ),
+        ),
     );
   });
 
@@ -277,14 +284,172 @@ describe('soldi che girano in famiglia', () => {
       await sync();
       expect(await family()).toEqual({ income: 50_00, expense: 50_00 });
     });
-    it('il secondo conto arriva da un file', async () => {
+    const person = (name: string) =>
+      call('POST', '/members', { name, accountIds: [] });
+    const BOTH = { income: 500_00, expense: 500_00 };
+    const FREE_OUT = 'BONIFICO SEPA MARIO ROSSI IDRAULICA FATTURA 12';
+    const FREE_IN = 'BONIFICO SEPA MARIA BIANCHI REGALO';
+    /** Ogni riga con quella a cui è proposta. */
+    const hints = async () =>
+      Object.fromEntries((await all()).map((item) => [item.id, item.hintId]));
+    const proposal = async () => {
+      const [out, into] = (await all()).sort((x, y) => x.amount - y.amount);
+      return { out: out!, into: into! };
+    };
+    const pending = async () => (await boot()).transferHints.count;
+
+    it('il secondo conto arriva da un file, con il nome di chi riceve', async () => {
+      await person('Bruno Bianchi');
       const a = await account('Conto A');
       const b = await account('Conto B');
       await link(a, A);
-      rows = { [a]: [tx('1', 2, -50_00, 'Bonifico a B')] };
+      rows = { [a]: [tx('1', 2, -50_00, TO_B)] };
       await sync();
       await importRows(b, [[2, 50_00, 'Bonifico da A']]);
       expect(await family()).toEqual(NOTHING);
+      expect(await pending()).toBe(0);
+    });
+    it('due bonifici di estranei con lo stesso importo restano due movimenti', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      await importRows(a, [
+        [3, -500_00, 'Bonifico a favore di Mario Rossi Idraulica fattura 12'],
+      ]);
+      await importRows(b, [
+        [2, 500_00, 'Bonifico ricevuto da Maria Bianchi regalo'],
+      ]);
+      expect(await family()).toEqual(BOTH);
+      expect(Object.values(await hints())).toEqual([null, null]);
+      expect(await pending()).toBe(0);
+    });
+    it.each([
+      [
+        'un conto collegato e uno da file',
+        async () => {
+          const a = await account('Conto A');
+          const b = await account('Conto B');
+          await link(a, A);
+          rows = { [a]: [tx('1', 3, -500_00, FREE_OUT)] };
+          await sync();
+          await importRows(b, [[2, 500_00, FREE_IN]]);
+          return { a, b };
+        },
+      ],
+      [
+        'due conti collegati',
+        async () => {
+          const { a, b } = await couple();
+          rows = {
+            [a]: [tx('1', 3, -500_00, FREE_OUT)],
+            [b]: [tx('1', 2, 500_00, FREE_IN)],
+          };
+          await sync();
+          return { a, b };
+        },
+      ],
+    ])('senza una prova non unisce ma propone: %s', async (_name, setup) => {
+      const { a, b } = await setup();
+      expect(await family()).toEqual(BOTH);
+      const { out, into } = await proposal();
+      expect(await hints()).toEqual({ [out.id]: into.id, [into.id]: out.id });
+      expect([out.hintAccountId, into.hintAccountId]).toEqual([b, a]);
+      expect(await boot()).toMatchObject({
+        transferHints: { count: 1, latest: out.date },
+      });
+    });
+    const proposed = async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, 'Bonifico a B')],
+        [b]: [tx('1', 2, 50_00, 'Bonifico da A')],
+      };
+      await sync();
+      expect(await pending()).toBe(1);
+      return { a, b, ...(await proposal()) };
+    };
+    const ids = (pair: { out: Transaction; into: Transaction }) => ({
+      firstId: pair.out.id,
+      secondId: pair.into.id,
+    });
+    it('una proposta confermata diventa un trasferimento', async () => {
+      const pair = await proposed();
+      expect(await family()).toEqual({ income: 50_00, expense: 50_00 });
+      expect((await call('POST', '/transfers/link', ids(pair))).status).toBe(
+        201,
+      );
+      expect(await family()).toEqual(NOTHING);
+      expect(await pending()).toBe(0);
+      expect(Object.values(await hints())).toEqual([null, null]);
+    });
+    it('una proposta rifiutata non torna', async () => {
+      const pair = await proposed();
+      expect((await call('POST', '/transfers/dismiss', ids(pair))).status).toBe(
+        204,
+      );
+      expect((await call('POST', '/transfers/dismiss', ids(pair))).status).toBe(
+        409,
+      );
+      rows[pair.a]!.push(tx('2', 0, -1_00, 'Bar'));
+      await sync();
+      expect(await pending()).toBe(0);
+      expect((await all()).every((item) => !item.transferId)).toBe(true);
+    });
+    it('la proposta sparisce se una riga viene esclusa, e torna con lei', async () => {
+      const pair = await proposed();
+      const exclude = (excluded: boolean) =>
+        call('POST', '/transactions/bulk', {
+          action: 'excluded',
+          ids: [pair.into.id],
+          excluded,
+        });
+      await exclude(true);
+      expect(await pending()).toBe(0);
+      expect(Object.values(await hints())).toEqual([null, null]);
+      await exclude(false);
+      expect(await pending()).toBe(1);
+    });
+    it('la proposta sparisce se una riga viene eliminata', async () => {
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      await link(a, A);
+      rows = { [a]: [tx('1', 3, -500_00, FREE_OUT)] };
+      await sync();
+      await importRows(b, [[2, 500_00, FREE_IN]]);
+      const { out, into } = await proposal();
+      expect(await pending()).toBe(1);
+      await call('POST', '/transactions/bulk', {
+        action: 'delete',
+        ids: [into.id],
+      });
+      expect(await pending()).toBe(0);
+      expect(await hints()).toEqual({ [out.id]: null });
+      // Alla lettura seguente non resta traccia della proposta.
+      await sync();
+      expect(
+        await env.DB.prepare(
+          'SELECT count(*) AS n FROM transactions WHERE transfer_hint IS NOT NULL',
+        ).first('n'),
+      ).toBe(0);
+    });
+    it('una proposta aperta non fa nascere un terzo movimento', async () => {
+      await person('Bruno');
+      const a = await account('Conto A');
+      const b = await account('Conto B');
+      const c = await account('Conto C');
+      await link(a, A);
+      rows = { [a]: [tx('1', 9, -50_00, TO_B)] };
+      await sync();
+      const [first] = await all();
+      // Cash impara che «Bruno Bianchi» è il conto B.
+      await call('POST', '/transfers/from-transaction', {
+        transactionId: first!.id,
+        accountId: b,
+      });
+      await importRows(c, [[1, 70_00, 'Bonifico']]);
+      rows[a]!.push(tx('2', 1, -70_00, TO_B));
+      await sync();
+      expect(await pending()).toBe(1);
+      expect(await all()).toHaveLength(4);
     });
     it('chi lo segna a mano, con l’altro lato già arrivato, non lo raddoppia', async () => {
       const { a, b } = await couple();

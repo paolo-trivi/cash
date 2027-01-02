@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import {
+  ArrowLeftRight,
   ChevronRight,
   CornerDownRight,
   CreditCard,
@@ -114,6 +115,40 @@ export function AutomationAlert() {
       <span className="min-w-0 flex-1">{problems.join(' ')}</span>
       <Button variant="outline" size="sm" onClick={() => navigate('/conti')}>
         Vai ai conti
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * I giroconti che Cash non ha unito da solo: non è un guasto, è una domanda.
+ * Finché nessuno risponde, i due movimenti contano come un'entrata e un'uscita.
+ */
+export function TransferHintsAlert() {
+  const { count, latest } = useStore().transferHints;
+  if (!count || !latest) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+    >
+      <ArrowLeftRight aria-hidden="true" className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        {count === 1
+          ? '1 giroconto da confermare'
+          : `${count} giroconti da confermare`}
+        : finché non decidi, contano come entrate e uscite.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          navigate(
+            `/movimenti?tipo=da-confermare&periodo=${latest.slice(0, 4)}`,
+          )
+        }
+      >
+        Controlla
       </Button>
     </div>
   );

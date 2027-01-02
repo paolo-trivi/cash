@@ -143,6 +143,19 @@ const flags = <T extends object, K extends keyof T>(
 /** Il conto si aggiorna da solo: importi e saldo li decide la banca. */
 const LINKED = `EXISTS (SELECT 1 FROM bank_login_accounts b
   WHERE b.account_id = transactions.account_id)`;
+/**
+ * L'altra riga di un giroconto proposto. Vale solo finché tutte e due sono
+ * ancora libere, opposte e non escluse: una modifica fa sparire la proposta
+ * senza che ogni salvataggio debba ricordarsene.
+ */
+const hinted = (column: string) => `(SELECT other.${column}
+  FROM transactions other
+  WHERE other.transfer_hint = transactions.transfer_hint
+    AND other.id <> transactions.id AND other.amount = -transactions.amount
+    AND other.account_id <> transactions.account_id
+    AND other.transfer_id IS NULL AND other.excluded = 0 AND other.apart = 0
+    AND transactions.transfer_id IS NULL AND transactions.excluded = 0
+    AND transactions.apart = 0)`;
 const TRANSACTION_COLUMNS = `id, date, time, description, amount,
   account_id AS accountId, category_id AS categoryId, notes, excluded,
   exceptional, event, child_use AS childUse, created_by AS createdBy, paid_by AS paidBy, transfer_id AS transferId,
@@ -150,7 +163,8 @@ const TRANSACTION_COLUMNS = `id, date, time, description, amount,
     WHERE other.transfer_id = transactions.transfer_id
       AND other.id <> transactions.id) AS transferAccountId,
   (import_key IS NOT NULL OR bank_ref IS NOT NULL) AS imported,
-  (bank_ref IS NOT NULL AND ${LINKED}) AS synced`;
+  (bank_ref IS NOT NULL AND ${LINKED}) AS synced,
+  ${hinted('id')} AS hintId, ${hinted('account_id')} AS hintAccountId`;
 
 async function transaction(db: D1Database, id: string): Promise<Transaction> {
   const row = await db
@@ -216,6 +230,7 @@ const SAME_EVENT_CENTS = 100_00;
 const SAME_EVENT_DAYS = 90;
 const UNUSUAL = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
   WHERE exceptional IS NULL AND excluded = 0 AND transfer_id IS NULL
+    AND ${hinted('id')} IS NULL
     AND recurring_id IS NULL AND date >= date('now', '-400 days')
     AND (amount <= -${UNUSUAL_CENTS} OR amount <= -${SAME_EVENT_CENTS}
       AND EXISTS (SELECT 1 FROM transactions e
@@ -245,6 +260,11 @@ const CHILD_MOVES = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
       AND (amount < 0 OR EXISTS (SELECT 1 FROM transactions l
         WHERE l.child_use = 'loan' AND l.date <= transactions.date)))
   ORDER BY date DESC, id`;
+/** I giroconti proposti degli ultimi mesi: la Panoramica chiede di deciderli. */
+const TRANSFER_HINTS = `SELECT count(*) AS count, max(date) AS latest
+  FROM transactions
+  WHERE amount < 0 AND transfer_hint IS NOT NULL
+    AND date >= date('now', '-400 days') AND ${hinted('id')} IS NOT NULL`;
 const EVENTS = `SELECT max(event) AS name, count(*) AS count,
     sum(iif(amount < 0, -1, 1) * min(exceptional, abs(amount))) AS amount
   FROM transactions
@@ -271,6 +291,7 @@ export async function readState(
     events,
     unusual,
     childMoves,
+    transferHints,
   ] = (await db.batch([
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
     db.prepare(`SELECT a.id, a.name, a.kind,
@@ -321,6 +342,7 @@ export async function readState(
     db.prepare(EVENTS),
     db.prepare(UNUSUAL),
     db.prepare(CHILD_MOVES),
+    db.prepare(TRANSFER_HINTS),
   ])) as unknown as [
     D1Result<Member>,
     D1Result<Account>,
@@ -334,6 +356,7 @@ export async function readState(
     D1Result<EventTotal>,
     D1Result<Transaction>,
     D1Result<Transaction>,
+    D1Result<Bootstrap['transferHints']>,
   ];
   // Un addebito vecchio può non essere collegato alla sua scadenza.
   const known = recurring.results.flatMap((row) => matchKeys(row.matchText));
@@ -357,6 +380,7 @@ export async function readState(
     childMoves: childMoves.results.map((row) =>
       flags(row, 'excluded', 'imported', 'synced'),
     ),
+    transferHints: transferHints.results[0] ?? { count: 0, latest: null },
     budgets: budgets.results,
     imports: imports.results,
     years: years.results.map((row) => row.year),
@@ -1286,6 +1310,22 @@ api.post('/transfers/link', async (c) => {
       'Servono due movimenti non ancora collegati, con importi opposti e su conti diversi.',
     );
   return c.json({ id }, 201);
+});
+/** «Non è un giroconto»: le due righe restano separate e Cash non lo richiede. */
+api.post('/transfers/dismiss', async (c) => {
+  const { firstId, secondId } = await input(c, transferLinkInput);
+  const { meta } = await c.env.DB.prepare(
+    `UPDATE transactions SET apart = 1, transfer_hint = NULL,
+        updated_at = datetime('now')
+      WHERE id IN (?1, ?2) AND transfer_id IS NULL AND EXISTS (
+        SELECT 1 FROM transactions a
+          JOIN transactions b ON b.transfer_hint = a.transfer_hint
+        WHERE a.id = ?1 AND b.id = ?2 AND a.id <> b.id)`,
+  )
+    .bind(firstId, secondId)
+    .run();
+  if (meta.changes !== 2) fail(409, 'Questa proposta non c’è più.');
+  return c.body(null, 204);
 });
 /** Crea sull'altro conto il lato mancante, per esempio un prelievo. */
 api.post('/transfers/from-transaction', async (c) => {

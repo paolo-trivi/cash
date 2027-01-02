@@ -287,7 +287,8 @@ export interface TransactionFilter {
   accountId: string;
   categoryId: string;
   memberId: string;
-  direction: '' | 'expense' | 'income' | 'transfer' | 'exceptional';
+  /** `hint`: i giroconti proposti, ancora da confermare. */
+  direction: '' | 'expense' | 'income' | 'transfer' | 'exceptional' | 'hint';
 }
 export const EMPTY_FILTER: TransactionFilter = {
   query: '',
@@ -323,6 +324,7 @@ export function filterTransactions(
     if (!chosen.has(item.accountId)) return false;
     if (filter.memberId && item.paidBy !== filter.memberId) return false;
     if (filter.direction === 'transfer' && !item.transferId) return false;
+    if (filter.direction === 'hint' && !item.hintId) return false;
     if (
       filter.direction === 'exceptional' &&
       (item.transferId || item.excluded || !item.exceptional)

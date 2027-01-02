@@ -87,20 +87,111 @@ describe('trasferimenti in famiglia', () => {
     text: 'Bonifico',
     ...extra,
   });
-  it('unisce una coppia unica, o quella con lo stesso codice', () => {
-    expect(pairTransfers([row('1', -5), row('2', 5)])).toEqual([['1', '2']]);
+  const NONE = { linked: [], proposed: [] };
+  const FAMILY = ['Anna Rossi', 'Bruno Bianchi'];
+  const pair = (out: string, into: string, family = FAMILY) =>
+    pairTransfers(
+      [row('1', -5, { text: out }), row('2', 5, { text: into })],
+      family,
+    );
+  it('unisce la coppia con lo stesso codice', () => {
     const code = { text: 'Bonifico 0123456789012345' };
     expect(
       pairTransfers([row('1', -5, code), row('2', 5), row('3', 5, code)]),
-    ).toEqual([['1', '3']]);
+    ).toEqual({ linked: [['1', '3']], proposed: [] });
+  });
+  it('senza una prova propone soltanto', () => {
+    expect(pairTransfers([row('1', -5), row('2', 5)])).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    expect(
+      pair(
+        'BONIFICO SEPA MARIO ROSSI IDRAULICA FATTURA 12',
+        'BONIFICO SEPA MARIA BIANCHI REGALO',
+      ),
+    ).toEqual({ linked: [], proposed: [['1', '2']] });
+  });
+  it.each([
+    ['la parola giroconto', 'Giroconto', 'Bonifico'],
+    [
+      'il nome di un familiare',
+      'Bonifico a favore di Bruno Bianchi',
+      'Bonifico',
+    ],
+    [
+      'i due nomi',
+      'Bonifico a favore di Bianchi Bruno',
+      'Bonifico ricevuto da Anna Rossi',
+    ],
+    ['un conto, non una persona', 'Giroconto verso conto deposito', 'Bonifico'],
+  ])('unisce da sola con %s', (_name, out, into) => {
+    expect(pair(out, into)).toEqual({ linked: [['1', '2']], proposed: [] });
+  });
+  it('chi nomina un estraneo non è un giroconto, anche senza intestatario', () => {
+    expect(
+      pair(
+        'Bonifico a favore di Mario Rossi Idraulica fattura 12',
+        'Bonifico ricevuto da Maria Bianchi regalo',
+        ['Anna Verdi'],
+      ),
+    ).toEqual(NONE);
+    expect(pair('Giroconto', 'Bonifico ricevuto da Maria Neri')).toEqual(NONE);
+  });
+  it('un nome a metà resta una proposta', () => {
+    // Un soprannome in Famiglia, o un parente con lo stesso cognome.
+    expect(pair('Bonifico a favore di Bruno', 'Bonifico')).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    expect(pair('Bonifico a favore di Carla Rossi', 'Bonifico')).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+  });
+  it('il proprio nome nel testo libero non prova nulla', () => {
+    const own = { holder: 'ROSSI ANNA', text: 'BONIFICO SEPA ANNA ROSSI' };
+    expect(pairTransfers([row('1', -5, own), row('2', 5)], FAMILY)).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    const other = { holder: 'ROSSI ANNA', text: 'BONIFICO SEPA BRUNO BIANCHI' };
+    expect(pairTransfers([row('1', -5, other), row('2', 5)], FAMILY)).toEqual({
+      linked: [['1', '2']],
+      proposed: [],
+    });
+  });
+  it('l’intestatario riconosciuto da un lato e un estraneo dall’altro si propone', () => {
+    expect(
+      pairTransfers(
+        [
+          row('1', -5, {
+            holder: 'ROSSI ANNA',
+            text: 'Bonifico a favore di Carlo Neri',
+          }),
+          row('2', 5, { text: 'Bonifico ricevuto da Anna Rossi' }),
+        ],
+        FAMILY,
+      ),
+    ).toEqual({ linked: [], proposed: [['1', '2']] });
+  });
+  it('in un gruppo, il giroconto certo non prende la riga sbagliata', () => {
+    expect(
+      pairTransfers([
+        row('1', -5),
+        row('2', -5, { text: 'Giroconto', date: '2026-03-11' }),
+        row('3', 5, { text: 'Giroconto', date: '2026-03-11' }),
+        row('4', 5),
+      ]),
+    ).toEqual({ linked: [['2', '3']], proposed: [['1', '4']] });
   });
   it.each([
     ['ambigua', [row('1', -5), row('2', 5), row('3', 5)]],
     ['stesso conto', [row('1', -5), row('2', 5, { accountId: 'a' })]],
     ['lontana', [row('1', -5), row('2', 5, { date: '2026-03-14' })]],
     ['acquisto', [row('1', -5, { text: 'POS bar' }), row('2', 5)]],
-  ])('non unisce una coppia %s', (_name, rows) => {
-    expect(pairTransfers(rows)).toEqual([]);
+  ])('non unisce né propone una coppia %s', (_name, rows) => {
+    expect(pairTransfers(rows)).toEqual(NONE);
   });
 });
 
@@ -1574,8 +1665,8 @@ describe('sincronizzazione', () => {
       const first = await account('Conto A', INTESA);
       const second = await account('Conto B', INTESA);
       rowsByUid = {
-        'conto-uid': [tx('a', ago(2), -50_00, 'Bonifico disposto a B')],
-        'bruno-uid': [tx('b', ago(1), 50_00, 'Bonifico ricevuto da A')],
+        'conto-uid': [tx('a', ago(2), -50_00, 'Giroconto disposto a B')],
+        'bruno-uid': [tx('b', ago(1), 50_00, 'Giroconto ricevuto da A')],
       };
       consent = [BANK_ACCOUNTS[0]!];
       await connect(first);

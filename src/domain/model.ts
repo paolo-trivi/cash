@@ -503,6 +503,9 @@ export interface Transaction extends TransactionInput {
   imported: boolean;
   /** Viene da una banca collegata: importo e conto non si cambiano. */
   synced: boolean;
+  /** Forse è un giroconto con questo movimento: lo decide una persona. */
+  hintId: string | null;
+  hintAccountId: string | null;
 }
 export interface Recurring extends RecurringInput {
   id: string;
@@ -621,6 +624,8 @@ export interface Bootstrap {
   unusual: Transaction[];
   /** Prestiti e restituzioni dei figli, e i passaggi ancora da spiegare. */
   childMoves: Transaction[];
+  /** Giroconti proposti e non ancora decisi, e la data del più recente. */
+  transferHints: { count: number; latest: string | null };
   budgets: Budget[];
   imports: AccountImport[];
   years: number[];

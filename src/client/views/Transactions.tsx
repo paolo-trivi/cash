@@ -77,7 +77,12 @@ function initialFilter(): TransactionFilter {
     categoryId: query.get('categoria') ?? '',
     accountId: query.get('conto') ?? '',
     memberId: query.get('persona') ?? '',
-    direction: query.get('tipo') === 'eccezionali' ? 'exceptional' : '',
+    direction:
+      query.get('tipo') === 'eccezionali'
+        ? 'exceptional'
+        : query.get('tipo') === 'da-confermare'
+          ? 'hint'
+          : '',
   };
 }
 
@@ -157,6 +162,16 @@ export function Transactions() {
     if (await act(() => api('POST', '/transactions/bulk', input), done))
       stopSelecting();
   };
+  // Un giroconto proposto: una persona lo conferma o dice che non lo è.
+  const [deciding, setDeciding] = useState(false);
+  const decide = async (item: Transaction, path: string, done: string) => {
+    setDeciding(true);
+    await act(
+      () => api('POST', path, { firstId: item.id, secondId: item.hintId }),
+      done,
+    );
+    setDeciding(false);
+  };
   const [first, second] = chosen;
   const linkable =
     chosen.length === 2 &&
@@ -203,6 +218,7 @@ export function Transactions() {
       { value: 'income', label: 'Entrate' },
       { value: 'transfer', label: 'Trasferimenti' },
       { value: 'exceptional', label: 'Eccezionali' },
+      { value: 'hint', label: 'Giroconti da confermare' },
     ],
     accountId: [
       {
@@ -602,6 +618,48 @@ export function Transactions() {
                             setSelected(next);
                           }}
                         />
+                      ) : undefined
+                    }
+                    footer={
+                      // Mentre si scelgono più movimenti, niente altre domande.
+                      item.hintId && !selected.size && !selecting ? (
+                        <div className="flex basis-full flex-wrap items-center gap-2 pb-2.5 text-xs text-muted-foreground md:pl-11">
+                          <span className="min-w-0 flex-1">
+                            Sembra un giroconto con «
+                            {accounts.find(
+                              (account) => account.id === item.hintAccountId,
+                            )?.name ?? 'un altro conto'}
+                            ».
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={deciding}
+                            onClick={() =>
+                              void decide(
+                                item,
+                                '/transfers/link',
+                                'Uniti come trasferimento',
+                              )
+                            }
+                          >
+                            Unisci
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={deciding}
+                            onClick={() =>
+                              void decide(
+                                item,
+                                '/transfers/dismiss',
+                                'Restano separati',
+                              )
+                            }
+                          >
+                            Non lo è
+                          </Button>
+                        </div>
                       ) : undefined
                     }
                     onOpen={() => {

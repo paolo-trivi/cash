@@ -80,6 +80,8 @@ const movement = (
   imported: false,
   transferAccountId: null,
   synced: false,
+  hintId: null,
+  hintAccountId: null,
   ...extra,
 });
 

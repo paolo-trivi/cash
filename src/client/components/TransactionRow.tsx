@@ -13,11 +13,14 @@ export function TransactionRow({
   transaction,
   showDate,
   leading,
+  footer,
   onOpen,
 }: {
   transaction: Transaction;
   showDate?: boolean;
   leading?: ReactNode;
+  /** Una domanda su questo movimento, sotto la riga e fuori dal suo pulsante. */
+  footer?: ReactNode;
   onOpen: () => void;
 }) {
   const { categories, accounts, members } = useStore();
@@ -34,7 +37,7 @@ export function TransactionRow({
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);
   return (
-    <li className="flex items-center gap-3 px-4 hover:bg-muted/40 active:bg-muted/60">
+    <li className="flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">
       {leading}
       <button
         type="button"
@@ -93,6 +96,7 @@ export function TransactionRow({
           <Amount cents={transaction.amount} plus />
         </span>
       </button>
+      {footer}
     </li>
   );
 }

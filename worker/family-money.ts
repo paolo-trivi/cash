@@ -30,7 +30,7 @@ export const linkPair = (
   db
     .prepare(
       `UPDATE transactions SET transfer_id = ?1, apart = 0,
-          updated_at = datetime('now')
+          transfer_hint = NULL, updated_at = datetime('now')
         WHERE id IN (?2, ?3) AND EXISTS (
           SELECT 1 FROM transactions a JOIN transactions b
           WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
@@ -48,7 +48,7 @@ export const claimSide = (db: D1Database, transferId: string, id: string) =>
   db
     .prepare(
       `UPDATE transactions SET transfer_id = ?1, apart = 0,
-          updated_at = datetime('now')
+          transfer_hint = NULL, updated_at = datetime('now')
         WHERE id = ?2 AND transfer_id IS NULL AND NOT EXISTS (
           SELECT 1 FROM transactions o WHERE o.transfer_id = ?1
             AND o.account_id = transactions.account_id)`,
@@ -269,12 +269,19 @@ async function settleCards(db: D1Database): Promise<void> {
   }
 }
 
-/** Unisce i due lati dei trasferimenti fra conti della famiglia. */
+/**
+ * Unisce i due lati dei trasferimenti fra conti della famiglia. Le coppie solo
+ * plausibili non si uniscono: le due righe prendono la stessa proposta, che una
+ * persona conferma o rifiuta in Movimenti.
+ */
 async function linkTransfers(db: D1Database): Promise<void> {
-  const { results } = await db
-    .prepare(
+  const [rows, names] = (await db.batch([
+    db.prepare(
+      // Le note della banca contengono già la descrizione: ripeterla farebbe
+      // leggere «da A Bonifico da A» come il nome di qualcuno.
       `SELECT t.id, t.account_id AS accountId, t.date, t.amount,
-          t.description || ' ' || t.notes AS text, b.holder, b.iban
+          iif(instr(t.notes, t.description), t.notes,
+            t.description || ' ' || t.notes) AS text, b.holder, b.iban
         FROM transactions t JOIN accounts a ON a.id = t.account_id
           LEFT JOIN bank_login_accounts b ON b.account_id = a.id
         WHERE ${open('t')} AND t.excluded = 0
@@ -284,11 +291,39 @@ async function linkTransfers(db: D1Database): Promise<void> {
                 AND date(t.date, '+7 days')
               AND o.account_id <> t.account_id
               AND ${open('o')} AND o.excluded = 0)`,
-    )
-    .all<Movable>();
-  const pairs = pairTransfers(results);
-  if (pairs.length)
-    await db.batch(pairs.map(([out, into]) => linkPair(db, out, into)));
+    ),
+    // Chi è di famiglia: le persone, e gli intestatari come li scrive la banca.
+    db.prepare(
+      `SELECT name FROM members UNION
+        SELECT holder FROM bank_login_accounts WHERE holder IS NOT NULL`,
+    ),
+  ])) as unknown as [D1Result<Movable>, D1Result<{ name: string }>];
+  const { linked, proposed } = pairTransfers(
+    rows.results,
+    names.results.map((item) => item.name),
+  );
+  // La proposta è l'id dell'uscita: non cambia da una lettura all'altra, così
+  // chi non ha novità non viene riscritto. Le proposte non più valide spariscono.
+  const hints = JSON.stringify(
+    proposed.flatMap(([out, into]) => [
+      [out, out],
+      [into, out],
+    ]),
+  );
+  await db.batch([
+    ...linked.map(([out, into]) => linkPair(db, out, into)),
+    db
+      .prepare(
+        `UPDATE transactions SET transfer_hint = n.hint
+          FROM (SELECT t.id, (SELECT h.value ->> 1 FROM json_each(?1) h
+              WHERE h.value ->> 0 = t.id) AS hint
+            FROM transactions t WHERE t.transfer_hint IS NOT NULL
+              OR t.id IN (SELECT value ->> 0 FROM json_each(?1))) n
+          WHERE transactions.id = n.id
+            AND transactions.transfer_hint IS NOT n.hint`,
+      )
+      .bind(hints),
+  ]);
 }
 
 /** Giorni dopo i quali la banca ha di sicuro registrato una spesa. */
@@ -437,6 +472,7 @@ export async function completeTransfers(
       `SELECT t.id, t.account_id AS accountId, t.amount,
           t.description || ' ' || t.notes AS text
         FROM transactions t WHERE ${open('t')} AND t.excluded = 0
+          AND t.transfer_hint IS NULL
           AND t.bank_ref IS NOT NULL AND t.created_at >= ?`,
     )
     .bind(since)

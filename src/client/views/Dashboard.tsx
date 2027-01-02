@@ -29,7 +29,10 @@ import {
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { AsciiHero } from '@/components/AsciiHero';
-import { AutomationAlert } from '@/components/AutomationCard';
+import {
+  AutomationAlert,
+  TransferHintsAlert,
+} from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
 import { MonthlyBars, ShareBar } from '@/components/charts';
 import { ChildLoanCard, ChildUseCard } from '@/components/ChildUse';
@@ -228,6 +231,7 @@ export function Dashboard() {
         <PeriodPicker />
       </PageHeader>
       <AutomationAlert />
+      <TransferHintsAlert />
       <StatGroup label="Riepilogo">
         <StatCard
           wide
