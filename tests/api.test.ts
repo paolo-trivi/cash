@@ -4,7 +4,7 @@ import type { Bootstrap, Transaction } from '../src/domain/model';
 import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
-import { meanwhile, ORIGIN, testEnv } from './helpers';
+import { invite, meanwhile, ORIGIN, testEnv } from './helpers';
 
 let env: Env;
 let dispose: () => Promise<void>;
@@ -93,6 +93,7 @@ beforeEach(async () => {
 describe('conti e movimenti', () => {
   it('calcola il saldo e registra chi inserisce e chi paga', async () => {
     const family = await account('Conto Famiglia', { openingBalance: 100_00 });
+    await invite(env.DB, 'bruno@example.com');
     const bruno = (await bootstrap('bruno@example.com')).me;
     const id = await create(
       '/transactions',
@@ -332,6 +333,7 @@ describe('conti e movimenti', () => {
     )
       .bind(holder)
       .run();
+    await invite(env.DB, 'elsa@example.com');
     const elsa = (await bootstrap('elsa@example.com')).me;
     const merge = { ...body, email: 'elsa@example.com' };
     expect((await call('PUT', `/members/${holder}`, merge)).status).toBe(409);
@@ -353,6 +355,7 @@ describe('conti e movimenti', () => {
   it('salva il profilo di chi lo scrive e non tocca ciò che manca', async () => {
     const gina = 'gina@example.com';
     const put = (body: object) => call('PUT', '/me', body, gina);
+    await invite(env.DB, gina);
     const { me } = await bootstrap(gina);
     const home = `di:${me.id}`;
     const body = { name: 'Gina', birthDate: '1990-05-20', home };
@@ -396,6 +399,7 @@ describe('conti e movimenti', () => {
       birthDate,
     });
     const email = 'ivo@example.com';
+    await invite(env.DB, email);
     const ivo = (await bootstrap(email)).me;
     await call('PUT', '/me', { name: 'Anna', home: `di:${holder}` });
     await call('PUT', `/members/${holder}`, {
@@ -667,6 +671,7 @@ describe('salvataggi ripetuti', () => {
     expect(changed.status).toBe(409);
     expect(changed.body.error).toMatch(/già stato salvato/);
     // Nemmeno un'altra persona può riusare lo stesso id.
+    await invite(env.DB, 'bruno@example.com');
     expect(
       (
         await call(

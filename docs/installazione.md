@@ -62,7 +62,7 @@ openssl rand -base64 48 | npx wrangler secret put EB_KEYS_SECRET
 
 Finché mancano i primi due segreti, Cash risponde `401` a tutti: è voluto.
 
-Ora apri l'indirizzo dell'app, entra e crea il primo conto. Per ricevere i movimenti da soli, continua con gli [aggiornamenti automatici](aggiornamenti-automatici.md).
+Ora apri l'indirizzo dell'app, entra e crea il primo conto. Il primo che entra diventa la prima persona di Cash: fallo tu. Da quel momento entra solo chi è stato aggiunto in **Famiglia**. Per ricevere i movimenti da soli, continua con gli [aggiornamenti automatici](aggiornamenti-automatici.md).
 
 ## Sul telefono
 
@@ -76,7 +76,11 @@ L'app va aperta con la connessione attiva. Quando torni su Cash dopo un po', i d
 
 **Solo per intestarle un conto o una carta.** In **Famiglia** tocca **Aggiungi persona**, scrivi il nome e scegli i conti. L'email è facoltativa e da sola non dà l'accesso.
 
-**Per farla entrare in Cash.** Con gli [accessi decisi da Cash](#decidere-gli-accessi-da-cash) basta scrivere la sua email in **Famiglia** e confermare. Altrimenti modifica gli indirizzi nella policy di Access. Se la persona è già in **Famiglia**, scrivi lì la stessa email: al primo accesso ritrova i suoi conti. Se è entrata prima, scrivila comunque: Cash propone di unire le due voci. Una persona nuova compare in **Famiglia** dopo il primo accesso. Se togli qualcuno, i suoi movimenti restano.
+**Per farla entrare in Cash.** Servono due cose: il suo indirizzo ammesso in Access, e la persona aggiunta in **Famiglia** con la stessa email. Con gli [accessi decisi da Cash](#decidere-gli-accessi-da-cash) bastano la seconda e una conferma; altrimenti aggiungi tu l'indirizzo alla policy di Access. Al primo accesso la persona ritrova la sua voce e i suoi conti.
+
+Chi supera Access ma non è in **Famiglia** viene respinto, con una frase che mostra l'indirizzo con cui è entrato: così una regola di Access troppo larga, per esempio un intero dominio, non apre i conti a chi non aspettavi. Attenzione agli indirizzi quasi uguali: per Cash `nome.cognome@` e `nomecognome@` sono due persone diverse.
+
+Se qualcuno era entrato prima di questa regola e ha due voci, scrivi la sua email in quella senza accesso: Cash propone di unirle. Se togli qualcuno, i suoi movimenti restano.
 
 ### Decidere gli accessi da Cash
 
@@ -93,7 +97,7 @@ npx wrangler secret put ACCESS_API_TOKEN    # il token appena creato
 npx wrangler secret put ACCESS_ADMINS       # la tua email; più indirizzi separati da virgole
 ```
 
-Solo gli indirizzi in `ACCESS_ADMINS` possono far entrare qualcuno o toglierlo. Lascia i tuoi nella policy originale: Cash non li modifica.
+Solo gli indirizzi in `ACCESS_ADMINS` possono far entrare qualcuno o toglierlo, e sono gli unici che entrano senza essere stati aggiunti in **Famiglia**. Lascia i tuoi nella policy originale: Cash non li modifica.
 
 ## Il tuo profilo
 

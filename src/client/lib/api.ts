@@ -4,6 +4,16 @@ export class SessionExpired extends Error {
   }
 }
 
+/** Un rifiuto di Cash, con il suo codice: chi lo riceve può reagire in modo diverso. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Vero se online c'è una versione dell'app diversa da quella aperta. */
 export async function newVersion(): Promise<boolean> {
   const current = document
@@ -45,9 +55,10 @@ export async function api<T = void>(
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => undefined);
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
       (data as { error?: string } | undefined)?.error ??
         'Errore imprevisto. Riprova.',
+      response.status,
     );
   return data as T;
 }

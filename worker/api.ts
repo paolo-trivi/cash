@@ -191,10 +191,15 @@ const MEMBER_COLUMNS = `id, name, iif(${IS_HOLDER}, NULL, email) AS email,
     NULL) AS pendingEmail, child, birth_date AS birthDate`;
 
 /**
- * Il primo accesso di un'email ammessa da Access crea il membro, o riconosce
- * quello già aggiunto in Famiglia con la stessa email.
+ * Chi entra deve essere atteso: superare Access non basta, perché una regola
+ * troppo larga («tutti quelli di un dominio») aprirebbe i conti a sconosciuti.
+ * Cash registra da sé solo:
+ * - la prima persona, quando nessuno è ancora entrato;
+ * - chi è già stato aggiunto in Famiglia con quell'email;
+ * - gli indirizzi in ACCESS_ADMINS.
  */
-async function memberFor(db: D1Database, email: string): Promise<Me> {
+async function memberFor(env: Env, email: string): Promise<Me> {
+  const db = env.DB;
   const find = db
     .prepare(
       `SELECT ${MEMBER_COLUMNS}, home, blocked FROM members WHERE email = ?`,
@@ -210,22 +215,33 @@ async function memberFor(db: D1Database, email: string): Promise<Me> {
   };
   const existing = await read();
   if (existing) return existing;
-  await db
-    .prepare('UPDATE members SET email = ?1 WHERE email = ?2')
-    .bind(email, HOLDER + email)
-    .run();
   const local = email.split('@')[0]!.split(/[._+-]/)[0] || email;
-  await db
-    .prepare(
-      'INSERT INTO members (id, email, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+  await db.batch([
+    db
+      .prepare('UPDATE members SET email = ?1 WHERE email = ?2')
+      .bind(email, HOLDER + email),
+    // Condizione e inserimento insieme: di due primi accessi ne passa uno.
+    // Figli e intestatari hanno il segnaposto e non contano come «già entrati».
+    db
+      .prepare(
+        `INSERT INTO members (id, email, name) SELECT ?1, ?2, ?3
+          WHERE ?4 OR NOT EXISTS (SELECT 1 FROM members WHERE NOT ${IS_HOLDER})
+          ON CONFLICT DO NOTHING`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        email,
+        local.charAt(0).toUpperCase() + local.slice(1),
+        Number(isAdmin(env, email)),
+      ),
+  ]);
+  return (
+    (await read()) ??
+    fail(
+      403,
+      `Cash non conosce ${email}. Chiedi a chi lo usa già di aggiungerti in Famiglia con questo indirizzo, poi riprova.`,
     )
-    .bind(
-      crypto.randomUUID(),
-      email,
-      local.charAt(0).toUpperCase() + local.slice(1),
-    )
-    .run();
-  return (await read())!;
+  );
 }
 
 /** Da questo importo Cash chiede se una spesa fuori dalle scadenze tornerà. */
@@ -417,7 +433,7 @@ api.use(async (c, next) => {
     )
       fail(415, 'Il contenuto deve essere JSON.');
   }
-  c.set('me', await memberFor(c.env.DB, c.get('email')));
+  c.set('me', await memberFor(c.env, c.get('email')));
   await next();
   c.header('Cache-Control', 'no-store');
 });

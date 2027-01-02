@@ -18,6 +18,8 @@ Il database locale sta in `.wrangler/`, separato da quello pubblicato. Per ripar
 
 Sul computer la lettura degli scontrini non funziona: usa Workers AI, che esiste solo su Cloudflare. Per questo `npm run dev` avvia Wrangler con `--local`, che non chiede un account.
 
+L'email in `.dev.vars` diventa la prima persona del database locale. Se poi la cambi, Cash ti respinge come farebbe online con uno sconosciuto: aggiungi prima la nuova email in **Famiglia**, oppure riparti da un database vuoto cancellando `.wrangler/state`.
+
 ## Comandi
 
 | Comando                     | Cosa fa                                                    |

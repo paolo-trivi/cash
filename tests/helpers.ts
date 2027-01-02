@@ -121,3 +121,25 @@ export function breaking(env: Env, text: string) {
     env.DB = real;
   };
 }
+
+/**
+ * Fa aspettare una persona, come quando la si aggiunge in Famiglia con la sua
+ * email: chi entra con un indirizzo che Cash non conosce viene respinto.
+ */
+export async function invite(db: D1Database, ...emails: string[]) {
+  for (const email of emails) {
+    const local = email.split('@')[0]!;
+    await db
+      .prepare(
+        `INSERT INTO members (id, email, name) SELECT ?1, ?2, ?3
+          WHERE NOT EXISTS (SELECT 1 FROM members WHERE email IN (?2, ?4))`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        `senza-accesso:${email}`,
+        local.charAt(0).toUpperCase() + local.slice(1),
+        email,
+      )
+      .run();
+  }
+}

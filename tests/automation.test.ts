@@ -35,7 +35,7 @@ import {
 import type { Env } from '../worker/env';
 import { receive } from '../worker/inbox';
 import { shiftDays } from '../src/domain/dates';
-import { ORIGIN, testEnv } from './helpers';
+import { invite, ORIGIN, testEnv } from './helpers';
 
 const today = romeDate();
 const ago = (days: number) => shiftDays(today, -days);
@@ -1287,6 +1287,7 @@ describe('sincronizzazione', () => {
       const first = await account('Conto A', INTESA);
       await connect(first);
 
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       const second = await account('Conto B', {
         ...INTESA,
@@ -1401,6 +1402,7 @@ describe('sincronizzazione', () => {
       expect(JSON.stringify(body)).not.toContain(row!.private_key);
 
       // La riga di una persona non vale per un'altra.
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       await env.DB.prepare('UPDATE bank_apps SET member_id = ?')
         .bind(await meId())
@@ -1540,6 +1542,7 @@ describe('sincronizzazione', () => {
     it('un conto cointestato resta a chi l’ha collegato per primo', async () => {
       const joint = await account('Cointestato', INTESA);
       await connect(joint);
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       await saveKey();
       const mine = await account('Conto B', INTESA);

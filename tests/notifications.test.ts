@@ -9,7 +9,7 @@ import { BANKS_CRON, DAILY_CRON } from '../worker/automation';
 import type { Env } from '../worker/env';
 import { NOTIFY_CRON, notifyHour } from '../worker/notifications';
 import { encrypt, fromBase64Url, toBase64Url } from '../worker/web-push';
-import { ORIGIN, testEnv } from './helpers';
+import { invite, ORIGIN, testEnv } from './helpers';
 
 const ALL: PushPrefs = {
   due: true,
@@ -370,6 +370,7 @@ it('attiva, prova, cambia persona e disattiva un dispositivo', async () => {
   const { publicKey, prefs } = await stateOf('anna', null);
   expect(prefs).toBeNull();
   expect(fromBase64Url(publicKey)).toHaveLength(65);
+  await invite(env.DB, 'bruno@example.com');
   expect((await stateOf('bruno', null)).publicKey).toBe(publicKey);
 
   for (const endpoint of [

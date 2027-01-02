@@ -22,7 +22,7 @@ import { countedTransactions, inRange } from '@domain/summary';
 import { LaunchIntro, LogoImages } from '@/components/Brand';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
-import { api, newVersion, SessionExpired } from './api';
+import { api, ApiError, newVersion, SessionExpired } from './api';
 
 interface Store extends Bootstrap {
   /** Il periodo della Panoramica: un mese, un anno o due date. */
@@ -224,6 +224,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           </span>
           <p>{error.message}</p>
           {retry}
+          {/* Chi è entrato con l'indirizzo sbagliato resterebbe fermo qui. */}
+          {error instanceof ApiError && error.status === 403 ? (
+            <a className="text-sm underline" href="/cdn-cgi/access/logout">
+              Entra con un altro indirizzo
+            </a>
+          ) : null}
         </div>
       ) : null}
       {error && value ? (
