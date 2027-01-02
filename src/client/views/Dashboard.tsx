@@ -455,7 +455,7 @@ export function Dashboard() {
         title="Panoramica"
         actions={[
           {
-            label: 'Importa movimenti',
+            label: 'Importa un estratto conto',
             icon: Upload,
             onClick: () => setImporting(true),
           },

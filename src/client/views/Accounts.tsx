@@ -53,6 +53,7 @@ import {
   EmptyState,
   FormDialog,
   PageHeader,
+  RoomyStats,
   TextField,
   useMemberOptions,
 } from '@/components/shared';
@@ -76,8 +77,8 @@ const KIND_ICONS = {
 };
 const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
   investment:
-    'Scrivi il valore di mercato: ogni volta che lo cambi, resta nello storico. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
-  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43.000,00.',
+    'Scrivi quanto vale oggi: Cash ricorda ogni cambiamento. Per un BTP, con il codice ISIN e il valore nominale, si aggiorna da solo ogni giorno con il prezzo di Borsa.',
+  loan: 'Scrivi quanto resta da restituire, con il segno meno, per esempio -43.000,00.',
 };
 /** I colori delle carte originali per le banche note, toni caldi per il resto. */
 const BANK_BRANDS: Partial<
@@ -158,7 +159,7 @@ export function AccountDialog({
     } catch (cause) {
       toast.add({
         type: 'error',
-        title: 'Elenco delle banche non disponibile',
+        title: 'Non riesco a leggere l’elenco delle banche',
         description: (cause as Error).message,
       });
     }
@@ -168,7 +169,7 @@ export function AccountDialog({
     return (
       <ConfirmDialog
         title={`Eliminare ${account.name}?`}
-        description="Il conto non ha movimenti. L’operazione non si può annullare."
+        description="Il conto non ha movimenti. Una volta eliminato non si può recuperare."
         confirmLabel="Elimina"
         onConfirm={() =>
           act(() => api('DELETE', `/accounts/${account.id}`), 'Conto eliminato')
@@ -235,7 +236,7 @@ export function AccountDialog({
         placeholder="Conto Famiglia, Personale, Carta, Contanti…"
         required
       />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <ChoiceField
           label="Tipo"
           options={ACCOUNT_KINDS.map((value) => ({
@@ -302,7 +303,7 @@ export function AccountDialog({
         />
       ) : null}
       {kind === 'investment' ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <TextField
             label="Codice ISIN del BTP (facoltativo)"
             value={isin}
@@ -326,13 +327,12 @@ export function AccountDialog({
         {child ? ' È di un figlio: resta fuori dai totali della famiglia.' : ''}
       </p>
       {account ? (
-        <div className="[&_label]:min-h-[2.75rem] [&_label]:items-center">
-          <CheckField
-            label="Archiviato: non si propone per i nuovi movimenti"
-            checked={archived}
-            onChange={setArchived}
-          />
-        </div>
+        <CheckField
+          label="Archiviato"
+          hint="Va in fondo all’elenco e non si propone per i nuovi movimenti. Il suo saldo conta ancora."
+          checked={archived}
+          onChange={setArchived}
+        />
       ) : null}
     </FormDialog>
   );
@@ -375,7 +375,7 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
                 type="button"
                 variant="outline"
                 size="icon"
-                aria-label={`Sposta su ${item.name}`}
+                aria-label={`Sposta più in alto ${item.name}`}
                 disabled={index === 0}
                 onClick={() => move(index, -1)}
               >
@@ -385,7 +385,7 @@ function OrderDialog({ onClose }: { onClose: () => void }) {
                 type="button"
                 variant="outline"
                 size="icon"
-                aria-label={`Sposta giù ${item.name}`}
+                aria-label={`Sposta più in basso ${item.name}`}
                 disabled={index === order.length - 1}
                 onClick={() => move(index, 1)}
               >
@@ -410,7 +410,7 @@ function Coverage({ accountId }: { accountId: string }) {
     <p className="text-xs">
       Movimenti dal {dateIt(ranges[0]!.from)} al {dateIt(ranges.at(-1)!.to)}.
       {gaps.length
-        ? ` Mancano: ${gaps
+        ? ` Mancano i giorni: ${gaps
             .map((gap) => `${dateIt(gap.from)} – ${dateIt(gap.to)}`)
             .join(', ')}.`
         : ''}
@@ -421,7 +421,11 @@ function Coverage({ accountId }: { accountId: string }) {
 /** Il microchip delle carte originali. */
 function CardChip() {
   return (
-    <svg viewBox="0 0 44 34" aria-hidden="true" className="h-6 w-8 shrink-0">
+    <svg
+      viewBox="0 0 44 34"
+      aria-hidden="true"
+      className="h-6 w-8 shrink-0 @max-[15rem]:hidden"
+    >
       <rect width="44" height="34" rx="5" fill="#C9963A" />
       <rect x="14" width="16" height="34" fill="#B8852A" />
       <rect y="11" width="44" height="12" fill="#B8852A" />
@@ -448,7 +452,7 @@ function AccountCard({
     <div
       className={cn(
         // Sul telefono è alta quanto ciò che contiene.
-        'relative isolate flex min-w-0 md:min-h-40 flex-col justify-between overflow-hidden rounded-2xl bg-linear-to-br gap-1 px-4 py-2.5 md:gap-3 md:py-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
+        '@container relative isolate flex min-w-0 md:min-h-40 flex-col justify-between overflow-hidden rounded-2xl bg-linear-to-br gap-1 px-4 py-2.5 md:gap-3 md:py-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
         brand?.card ?? KIND_CARDS[account.kind],
         // Grigia, ma con le scritte ben leggibili.
         account.archived && 'grayscale',
@@ -462,7 +466,10 @@ function AccountCard({
         {account.kind === 'bank' || account.kind === 'card' ? (
           <CardChip />
         ) : (
-          <Icon aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
+          <Icon
+            aria-hidden="true"
+            className="mt-0.5 size-6 shrink-0 @max-[15rem]:hidden"
+          />
         )}
         <div className="min-w-0 flex-1">
           <h3 className="line-clamp-2 leading-6 font-semibold wrap-anywhere">
@@ -480,7 +487,7 @@ function AccountCard({
           <img
             src={brand.logo}
             alt=""
-            className={cn('mt-0.5 w-auto', brand.logoClass)}
+            className={cn('mt-0.5 w-auto @max-[15rem]:hidden', brand.logoClass)}
           />
         ) : null}
         <Button
@@ -495,7 +502,7 @@ function AccountCard({
       </div>
       <div className="grid gap-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums">
+          <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums @max-[15rem]:text-[12cqw]">
             <Amount cents={account.balance} living />
           </p>
           <button
@@ -522,7 +529,7 @@ function AccountCard({
         <SourceNote account={account} />
         {account.quotedAt ? (
           <p className="text-xs">
-            Quotazione letta il {dateIt(account.quotedAt.slice(0, 10))}.
+            Prezzo di Borsa letto il {dateIt(account.quotedAt.slice(0, 10))}.
           </p>
         ) : null}
       </div>
@@ -628,33 +635,36 @@ export function Accounts() {
       {accounts.length ? (
         <>
           <div className="md:hidden">
-            <StatGroup label="Saldi">
-              <StatCard
-                wide
-                hero
-                title="Disponibile"
-                icon={WalletCards}
-                value={<Amount cents={available} living />}
-              >
-                {net === available ? null : (
-                  <>
-                    Patrimonio con investimenti e debiti: <Amount cents={net} />
-                  </>
-                )}
-              </StatCard>
-              <BankStatus
-                onConnect={connect}
-                className="col-span-2 border-t px-4"
-              />
-            </StatGroup>
+            <RoomyStats>
+              <StatGroup label="Saldi">
+                <StatCard
+                  wide
+                  hero
+                  title="Saldo di oggi"
+                  icon={WalletCards}
+                  value={<Amount cents={available} living />}
+                >
+                  {net === available ? null : (
+                    <>
+                      Con gli investimenti, meno i debiti:{' '}
+                      <Amount cents={net} />
+                    </>
+                  )}
+                </StatCard>
+                <BankStatus
+                  onConnect={connect}
+                  className="col-span-2 border-t px-4"
+                />
+              </StatGroup>
+            </RoomyStats>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-4 max-md:hidden">
             <p className="text-sm text-muted-foreground">
-              Disponibile <Amount cents={available} />
+              Saldo di oggi <Amount cents={available} />
               {net === available ? null : (
                 <>
                   {' '}
-                  · Patrimonio con investimenti e debiti <Amount cents={net} />
+                  · Con gli investimenti, meno i debiti <Amount cents={net} />
                 </>
               )}
             </p>

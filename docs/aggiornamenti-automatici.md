@@ -88,7 +88,7 @@ Nelle impostazioni di una carta o di un mutuo, **Addebito su** indica il conto d
 - **Carta:** l'addebito mensile diventa un trasferimento verso la carta, così le spese non si contano due volte, anche se la carta si aggiunge dopo. Se in Cash non ci sono le spese pagate da quell'addebito, resta un'uscita. Con più carte sullo stesso conto, Cash le distingue dalle ultime due cifre degli addebiti precedenti o dalla somma del mese. Se non è sicuro, esclude l'addebito dai totali.
 - **Mutuo:** la quota capitale di ogni rata riduce il debito, mentre la rata intera resta tra le uscite. Con due mutui sullo stesso conto, il debito va aggiornato a mano.
 
-Un movimento scritto a mano su un mutuo o su un investimento cambia solo il saldo: nasce escluso da entrate e uscite. Per contarlo lo stesso, riaprilo e togli la spunta **Escludi dai totali e dai budget**.
+Un movimento scritto a mano su un mutuo o su un investimento cambia solo il saldo: non conta tra entrate e uscite. Per contarlo lo stesso, riaprilo e togli la spunta **Non contare nei totali**.
 
 Se **Addebito su** è vuoto, vale il conto corrente dello stesso accesso alla banca. L'addebito della carta si riconosce da descrizioni come «addebito estratto conto carta di credito»; la rata del mutuo, per ora, solo da quelle di Intesa Sanpaolo.
 

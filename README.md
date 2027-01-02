@@ -34,16 +34,16 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 
 ## Cosa fa
 
-- **Panoramica:** saldo di oggi, entrate, uscite e risparmio del mese, prossime scadenze, budget, categorie più grandi e ultimi movimenti. Una riga «Da fare» raccoglie ciò che aspetta una risposta: banche da rinnovare, giroconti da confermare, domande di Cash. Si sceglie di chi sono i conti (tutta la famiglia o una persona) e il periodo: un mese, un anno o due date.
+- **Panoramica:** saldo di oggi, entrate, uscite e risparmio del mese, prossime scadenze, budget da tenere d'occhio, categorie più grandi e ultimi movimenti. Una riga raccoglie le cose da controllare: banche da rinnovare, trasferimenti da confermare, domande di Cash. Si sceglie di chi sono i conti (tutta la famiglia o una persona) e il periodo: un mese, un anno o due date.
 - **Movimenti:** ricerca, filtri, modifiche a più movimenti insieme e trasferimenti fra conti, che non contano come spese. Di ognuno si sa chi l'ha inserito e chi ha pagato.
 - **Scontrini:** fotografi lo scontrino e Cash compila importo, data e negozio; tu controlli e salvi. Se la stessa spesa arriva anche dalla banca, conta una volta sola.
 - **Scadenze:** mutuo, bollette, abbonamenti e assicurazioni, con il costo al mese e all'anno. Cash riconosce gli addebiti e segnala ritardi e rincari.
 - **Rimborsi:** carichi il 730 e Cash calcola quanto deve ancora tornare dalle spese a rate, come ristrutturazioni e mobili, anno per anno. Il PDF si legge sul dispositivo.
-- **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
+- **Analisi:** gli ultimi dodici mesi, o il periodo che scegli: entrate e uscite, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
 - **Patrimonio:** quanto valgono insieme conti, investimenti e debiti, giorno per giorno. Di ogni investimento mostra andamento, guadagno o perdita e cedole.
 - **Spese eccezionali:** un acquisto grande o una festa restano nel saldo, ma fuori da medie, confronti e budget. Cash chiede da solo se una spesa insolita tornerà, e un evento unisce le spese della stessa occasione.
 - **Budget:** un limite mensile per categoria, con quanto resta da spendere, al netto dei rimborsi.
-- **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
+- **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo di oggi.
 - **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia, ognuna di spesa o di entrate. Un rimborso messo nella categoria della spesa la riduce, invece di contare come entrata. Le regole assegnano le categorie in base alla descrizione.
 - **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
 - **Aggiornamenti automatici:** una procedura guidata collega la banca; poi i movimenti arrivano quattro volte al giorno e il valore dei BTP ogni mattina; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
@@ -61,7 +61,7 @@ Cash si aggiunge alla schermata Home e si apre come le altre app. Le sezioni pi�
 
 Cash cerca nei movimenti i pagamenti che si ripetono e li propone: basta confermare o scartare. Da quel momento abbina ogni addebito alla sua scadenza, calcola la data successiva e avvisa se l'importo aumenta o il pagamento non arriva.
 
-### Un anno a colpo d'occhio
+### Dodici mesi a colpo d'occhio
 
 ![Analisi dell'anno: entrate e uscite per mese, andamento di una categoria e flusso delle uscite](docs/images/analisi.webp)
 
