@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { chromium } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 
 const state = mkdtempSync(join(tmpdir(), 'cash-smoke-'));
 const servers: ChildProcess[] = [];
@@ -59,6 +59,227 @@ async function closed(origin: string) {
     check(status === 401, `${path} risponde ${status} invece di 401.`);
   }
 }
+
+/** Una richiesta a Cash dalla pagina aperta, con la sua stessa identità. */
+const send = <T>(page: Page, method: string, path: string, body?: object) =>
+  page.evaluate(
+    async ({ method, path, body }) => {
+      const response = await fetch(`/api/${path}`, {
+        method,
+        ...(body
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            }
+          : {}),
+      });
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+      return (response.status === 204 ? undefined : await response.json()) as T;
+    },
+    { method, path, body },
+  );
+interface Listed {
+  id: string;
+  name: string;
+  openingBalance: number;
+  balance: number;
+  count: number;
+}
+const accounts = async (page: Page) =>
+  (await send<{ accounts: Listed[] }>(page, 'GET', 'bootstrap')).accounts;
+const described = async (page: Page, description: string) =>
+  (
+    await send<{ description: string }[]>(
+      page,
+      'GET',
+      'transactions?from=2000-01-01&to=2099-12-31',
+    )
+  ).filter((item) => item.description === description).length;
+const movement = (accountId: string, date: string, extra: object) => ({
+  date,
+  accountId,
+  categoryId: null,
+  paidBy: null,
+  notes: '',
+  excluded: false,
+  ...extra,
+});
+
+/**
+ * I passaggi in cui un errore cambia i soldi o li mostra a chi non deve. Ogni
+ * flusso legge saldi e conteggi prima e dopo: non dipende dagli altri.
+ */
+type Flow = (page: Page, origin: string, errors: string[]) => Promise<void>;
+
+/** La risposta si perde dopo che Cash ha salvato: riprovando resta un movimento. */
+const lostAnswer: Flow = async (page, origin, errors) => {
+  await page.goto(origin);
+  await page
+    .getByRole('button', { name: 'Nuovo movimento' })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Nuovo movimento' });
+  await dialog.getByLabel('Importo (€)').fill('7,77');
+  await dialog.getByLabel('Descrizione').fill('Risposta persa');
+  let lost = false;
+  await page.route('**/api/transactions', async (route) => {
+    if (lost || route.request().method() !== 'POST') return route.fallback();
+    lost = true;
+    // Il server riceve e salva; la risposta non arriva al browser.
+    const reply = await route.fetch();
+    check(
+      reply.ok(),
+      `Risposta persa: il salvataggio risponde ${reply.status()}.`,
+    );
+    await route.abort('connectionreset');
+  });
+  const save = dialog.getByRole('button', { name: 'Salva' });
+  await save.click();
+  await dialog.getByRole('alert').waitFor({ timeout: 15_000 });
+  check(lost, 'Risposta persa: la richiesta non è passata di qui.');
+  await save.click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
+  await page.unroute('**/api/transactions');
+  const saved = await described(page, 'Risposta persa');
+  check(saved === 1, `Risposta persa: i movimenti sono ${saved} invece di 1.`);
+  // L'interruzione voluta lascia un errore di rete in console: solo quello.
+  const index = errors.findIndex((text) => /ERR_CONNECTION_RESET/.test(text));
+  check(index >= 0, 'Risposta persa: manca l’errore di rete atteso.');
+  errors.splice(index, 1);
+};
+
+/** Cambiare solo il nome non riporta indietro il saldo, se nel frattempo è cambiato. */
+const renameKeepsBalance: Flow = async (page, origin) => {
+  const [before] = await accounts(page);
+  check(before, 'Rinomina: manca il conto di prova.');
+  await page.goto(`${origin}/conti`);
+  await page.getByRole('button', { name: `Modifica ${before.name}` }).click();
+  const dialog = page.getByRole('dialog', { name: 'Modifica conto' });
+  await dialog.waitFor();
+  // Con la finestra aperta arriva un movimento, come da un altro telefono.
+  await send(page, 'POST', 'transactions', {
+    ...movement(before.id, new Date().toISOString().slice(0, 10), {
+      description: 'Arrivato nel frattempo',
+      amount: -5_00,
+    }),
+  });
+  await dialog.getByLabel('Nome', { exact: true }).fill('Conto rinominato');
+  await dialog.getByRole('button', { name: 'Salva' }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
+  const after = (await accounts(page)).find((item) => item.id === before.id)!;
+  check(after.name === 'Conto rinominato', 'Rinomina: il nome non è cambiato.');
+  check(
+    after.openingBalance === before.openingBalance,
+    `Rinomina: il saldo iniziale è passato da ${before.openingBalance} a ${after.openingBalance}.`,
+  );
+  check(
+    after.balance === before.balance - 5_00,
+    `Rinomina: il saldo è ${after.balance} invece di ${before.balance - 5_00}.`,
+  );
+};
+
+/** Lo stesso file importato due volte non aggiunge nulla e non sposta il saldo. */
+const importTwice: Flow = async (page, origin) => {
+  const [account] = await accounts(page);
+  check(account, 'Importazione: manca il conto di prova.');
+  const file = {
+    name: 'cash-prova.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'Data;Descrizione;Importo;Conto',
+        `03/01/2026;Importato uno;-10,00;${account.name}`,
+        `04/01/2026;Importato due;-20,50;${account.name}`,
+      ].join('\n'),
+    ),
+  };
+  const run = async (added: number, present: number) => {
+    await page.goto(`${origin}/movimenti`);
+    await page.getByRole('button', { name: 'Altre azioni' }).click();
+    await page.getByRole('button', { name: 'Importa', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importa movimenti' });
+    await dialog.getByLabel('File').setInputFiles(file);
+    await dialog.getByRole('button', { name: 'Importa 2 movimenti' }).click();
+    await page
+      .getByText(`Aggiunti: ${added} moviment`)
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .catch(() => {
+        throw new Error(`Importazione: non compare «Aggiunti: ${added}».`);
+      });
+    await page.getByText(`Già presenti: ${present}.`).first().waitFor();
+  };
+  await run(2, 0);
+  const once = (await accounts(page)).find((item) => item.id === account.id)!;
+  check(
+    once.balance === account.balance - 30_50 &&
+      once.count === account.count + 2,
+    'Importazione: il primo file non ha aggiunto due movimenti.',
+  );
+  await run(0, 2);
+  const twice = (await accounts(page)).find((item) => item.id === account.id)!;
+  check(
+    twice.balance === once.balance && twice.count === once.count,
+    `Importazione ripetuta: saldo ${twice.balance} invece di ${once.balance}, ${twice.count} movimenti invece di ${once.count}.`,
+  );
+};
+
+/** Con «Nascondi importi» non resta un solo importo a schermo, grafici compresi. */
+const hiddenAmounts: Flow = async (page, origin) => {
+  // Come testo: questo file si compila senza i tipi del browser.
+  const euros = () =>
+    page.evaluate<number>(`[
+      document.body.textContent ?? '',
+      ...[...document.querySelectorAll('[aria-label], [title]')].map(
+        (item) =>
+          (item.getAttribute('aria-label') ?? '') +
+          ' ' +
+          (item.getAttribute('title') ?? ''),
+      ),
+    ].filter((text) => /\\d\\s?€/.test(text)).length`);
+  const open = async (path: string, text: string) => {
+    await page.goto(origin + path);
+    await page.getByText(text).filter({ visible: true }).first().waitFor();
+    // Il dettaglio che compare passando sopra le colonne.
+    const bars = page.getByRole('figure', {
+      name: /^Entrate e uscite per mese/,
+    });
+    if (await bars.count()) await bars.first().hover();
+    await page.locator('.recharts-bar-rectangle').first().waitFor();
+  };
+  const pages: [string, string][] = [
+    ['/', 'Saldo di oggi'],
+    ['/analisi', 'Entrate e uscite'],
+  ];
+  // La prova contraria: se gli importi non si vedessero mai, il controllo
+  // qui sotto passerebbe a vuoto.
+  for (const [path, text] of pages) {
+    await open(path, text);
+    check(await euros(), `Nascondi importi: in ${path} non vedo importi.`);
+  }
+  await page
+    .getByRole('button', { name: 'Nascondi importi' })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Mostra importi' }).first().waitFor();
+  const size = page.viewportSize()!;
+  // Sul computer Analisi disegna anche il grafico dei flussi.
+  for (const viewport of [size, { width: 1280, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    for (const [path, text] of pages) {
+      await open(path, text);
+      const left = await euros();
+      check(
+        !left,
+        `Nascondi importi: in ${path} a ${viewport.width} px restano ${left} importi.`,
+      );
+    }
+  }
+  await page.setViewportSize(size);
+  await page.getByRole('button', { name: 'Mostra importi' }).first().click();
+};
 
 async function usable(origin: string) {
   const browser = await chromium.launch(
@@ -140,6 +361,15 @@ async function usable(origin: string) {
         });
     }
     check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
+    for (const flow of [
+      lostAnswer,
+      renameKeepsBalance,
+      importTwice,
+      hiddenAmounts,
+    ]) {
+      await flow(page, origin, errors);
+      check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
+    }
   } finally {
     await browser.close();
   }
@@ -170,7 +400,7 @@ try {
     ),
   );
   console.log(
-    'Cash si avvia, è chiuso agli estranei e tutte le sezioni si aprono.',
+    'Cash si avvia, è chiuso agli estranei, tutte le sezioni si aprono e i quattro flussi critici tengono.',
   );
 } finally {
   for (const { pid } of servers)

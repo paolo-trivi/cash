@@ -11,8 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from 'cn';
-import { eur } from '@domain/money';
-import { useAmountsHidden } from '@/components/Amount';
+import { useAmountsHidden, useEuroText } from '@/components/Amount';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   axisEuro,
@@ -43,6 +42,11 @@ export function MonthlyBars({
   const isMobile = useIsMobile();
   // Su più di un anno lo stesso mese torna: serve l'anno, e non c'è posto per tutti.
   const long = data.length > 12;
+  const hidden = useAmountsHidden();
+  const euro = useEuroText();
+  const below = data.some((row) =>
+    series.some((item) => Number(row[item.key]) < 0),
+  );
   return (
     <figure aria-label={label} className="min-w-0">
       {series.length > 1 ? (
@@ -67,6 +71,10 @@ export function MonthlyBars({
             margin={{ top: 8, right: 0, left: 0, bottom: 0 }}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
+            {/* Un mese con più rimborsi che spese scende sotto lo zero. */}
+            {below ? (
+              <ReferenceLine y={0} stroke="var(--color-muted-foreground)" />
+            ) : null}
             <XAxis
               dataKey="month"
               tickFormatter={
@@ -78,7 +86,9 @@ export function MonthlyBars({
               tick={{ fill: 'var(--color-muted-foreground)' }}
             />
             <YAxis
-              tickFormatter={axisEuro}
+              tickFormatter={(cents: number) =>
+                hidden ? '·:-=' : axisEuro(cents)
+              }
               tickLine={false}
               axisLine={false}
               width={isMobile ? 58 : 64}
@@ -105,7 +115,7 @@ export function MonthlyBars({
                           {item.name}
                         </span>
                         <span className="ml-auto pl-3 font-medium tabular-nums">
-                          {eur(Number(item.value))}
+                          {euro(Number(item.value))}
                         </span>
                       </p>
                     ))}
@@ -161,6 +171,7 @@ export function TrendLine({
 }) {
   const isMobile = useIsMobile();
   const hidden = useAmountsHidden();
+  const euro = useEuroText();
   // Un solo punto pieno non fa una linea: il tratteggio arriva fino a lui.
   const data = points.map((point, index) => ({
     ...point,
@@ -233,13 +244,13 @@ export function TrendLine({
                       {dateIt(point.date)}
                     </p>
                     <p className="text-sm font-semibold tabular-nums">
-                      {hidden ? '·:-=+*#' : eur(point.value)}
+                      {euro(point.value)}
                     </p>
                     {point.details?.map(([name, cents]) => (
                       <p key={name} className="flex gap-3">
                         <span className="text-muted-foreground">{name}</span>
                         <span className="ml-auto tabular-nums">
-                          {hidden ? '·:-=+*#' : eur(cents)}
+                          {euro(cents)}
                         </span>
                       </p>
                     ))}
@@ -290,7 +301,8 @@ export function ShareBar({
       <span
         className={cn('block h-full rounded-full bg-expense', className)}
         style={{
-          width: `${max > 0 ? Math.min(100, (value / max) * 100) : 0}%`,
+          // Un rimborso più alto della spesa dà un valore negativo: barra vuota.
+          width: `${max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0}%`,
         }}
       />
     </span>

@@ -10,7 +10,7 @@ import {
 import type { AccessState, Bootstrap } from '../src/domain/model';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
-import { ORIGIN, testEnv } from './helpers';
+import { invite, ORIGIN, testEnv } from './helpers';
 
 const ADMIN = 'anna@example.com';
 const BRUNO = 'bruno@example.com';
@@ -150,6 +150,7 @@ describe('accessi decisi da Cash', () => {
   it('solo chi amministra decide, e non può chiudersi fuori', async () => {
     const id = await add('carla@example.com', 'Carla');
     const me = (await call<Bootstrap>('GET', '/bootstrap')).body.me.id;
+    await invite(env.DB, BRUNO);
     await call('GET', '/bootstrap', undefined, BRUNO);
     expect(await access(BRUNO)).toEqual({
       ready: true,
@@ -211,5 +212,82 @@ describe('accessi decisi da Cash', () => {
     expect(await access()).toEqual({ ready: false, admin: false, members: {} });
     expect(await grant(id)).toBe(409);
     expect(await status('DELETE', `/members/${id}`)).toBe(204);
+  });
+});
+
+describe('chi può entrare', () => {
+  const STRANGER = 'sconosciuto@example.com';
+  const enter = (email: string) =>
+    call<Bootstrap & { error?: string }>('GET', '/bootstrap', undefined, email);
+  const emails = async () =>
+    (
+      await env.DB.prepare('SELECT email FROM members ORDER BY email').all<{
+        email: string;
+      }>()
+    ).results.map((row) => row.email);
+
+  beforeEach(() => {
+    // Nessun amministratore: vale solo la regola di Cash.
+    delete env.ACCESS_ADMINS;
+  });
+
+  it('chi supera Access ma non è atteso viene respinto, senza lasciare tracce', async () => {
+    expect((await enter(ADMIN)).status).toBe(200);
+    const refused = await enter(STRANGER);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toContain(STRANGER);
+    expect(refused.body.error).toContain('Famiglia');
+    expect(await emails()).toEqual([ADMIN]);
+    // Nemmeno le altre richieste passano.
+    expect(await status('GET', '/transactions', undefined, STRANGER)).toBe(403);
+  });
+
+  it('il primo che entra è la prima persona, anche con figli e intestatari già scritti', async () => {
+    await env.DB.prepare(
+      `INSERT INTO members (id, email, name, child) VALUES
+        ('figlio', 'senza-accesso:figlio', 'Leo', 1),
+        ('nonna', 'senza-accesso:nonna@example.com', 'Nonna', 0)`,
+    ).run();
+    const first = await enter(BRUNO);
+    expect(first.status).toBe(200);
+    expect(first.body.me.name).toBe('Bruno');
+    // Da qui in poi la porta è chiusa a chi non è atteso.
+    expect((await enter(STRANGER)).status).toBe(403);
+  });
+
+  it('chi è stato aggiunto in Famiglia entra con quell’indirizzo, e prende quella voce', async () => {
+    await enter(ADMIN);
+    const id = await add(BRUNO, 'Bruno B.');
+    const entered = await enter(BRUNO);
+    expect(entered.status).toBe(200);
+    expect(entered.body.me).toMatchObject({ id, name: 'Bruno B.' });
+    expect(await emails()).toEqual([ADMIN, BRUNO]);
+  });
+
+  it('di due primi accessi insieme ne passa uno solo', async () => {
+    const both = await Promise.all([enter(ADMIN), enter(BRUNO)]);
+    expect(both.map((item) => item.status).sort()).toEqual([200, 403]);
+    expect(await emails()).toHaveLength(1);
+  });
+
+  it('la stessa persona che entra due volte insieme resta una sola', async () => {
+    const both = await Promise.all([enter(ADMIN), enter(ADMIN)]);
+    expect(both.map((item) => item.status)).toEqual([200, 200]);
+    expect(await emails()).toEqual([ADMIN]);
+  });
+
+  it('un indirizzo in ACCESS_ADMINS entra senza invito', async () => {
+    await enter(ADMIN);
+    env.ACCESS_ADMINS = `${ADMIN}, Altra@Example.com`;
+    expect((await enter('altra@example.com')).status).toBe(200);
+    expect((await enter(STRANGER)).status).toBe(403);
+  });
+
+  it('togliere l’accesso alla prima persona non riapre la porta', async () => {
+    await enter(ADMIN);
+    await env.DB.prepare('UPDATE members SET blocked = 1').run();
+    expect((await enter(ADMIN)).status).toBe(403);
+    expect((await enter(STRANGER)).status).toBe(403);
+    expect(await emails()).toEqual([ADMIN]);
   });
 });

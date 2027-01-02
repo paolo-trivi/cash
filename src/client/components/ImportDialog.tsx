@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { parseCashCsv, type CashCsvRow } from '@domain/csv';
 import type { ImportInput, ImportResult, ImportRow } from '@domain/model';
 import { MAX_IMPORT_ROWS } from '@domain/model';
@@ -47,13 +47,17 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string>();
   const [accountId, setAccountId] = useState('');
   const fileId = useId();
+  // Solo l'ultimo file scelto conta: uno grande può finire di leggersi dopo.
+  const latest = useRef(0);
 
   const choose = async (file: File | undefined) => {
+    const request = ++latest.current;
     setParsed(undefined);
     setError(undefined);
     if (!file) return;
     try {
       const next = await parseFile(file);
+      if (request !== latest.current) return;
       const count =
         next.kind === 'bank' ? next.statement.rows.length : next.rows.length;
       if (!count)
@@ -71,7 +75,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           : [];
       setAccountId(sameBank.length === 1 ? sameBank[0]!.id : '');
     } catch (cause) {
-      setError((cause as Error).message);
+      if (request === latest.current) setError((cause as Error).message);
     }
   };
 

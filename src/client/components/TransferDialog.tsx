@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { localDate } from '@domain/dates';
-import type { ChildUse, TransferInput } from '@domain/model';
+import type { ChildUse, TransferCreate, TransferResult } from '@domain/model';
 import { plainEuro } from '@domain/money';
 import { api } from '@/lib/api';
 import { useStore } from '@/lib/store';
@@ -11,7 +11,9 @@ import {
   useAccountOptions,
 } from './shared';
 import { ChildUseField, useChildOf } from './ChildUse';
-import { requireCents } from './TransactionDialog';
+import { CheckField, requireCents } from './TransactionDialog';
+import { Amount } from './Amount';
+import { dateIt } from '@/lib/format';
 
 export function TransferDialog({
   start,
@@ -22,6 +24,8 @@ export function TransferDialog({
   onClose: () => void;
 }) {
   const { reload } = useStore();
+  // Uno per finestra: riprovare dopo una risposta persa non lo raddoppia.
+  const [transferId] = useState(() => crypto.randomUUID());
   const accounts = useAccountOptions();
   const other = (id?: string) =>
     accounts.find((item) => item.value !== id)?.value ?? '';
@@ -43,13 +47,71 @@ export function TransferDialog({
         ? { child: taker, direction: 'in' as const }
         : undefined;
   const childUse = chosen ?? (question?.direction === 'in' ? 'repaid' : 'loan');
+  // Movimenti già presenti che il trasferimento ha preso con sé.
+  const [linked, setLinked] = useState<TransferResult['linked']>();
+  const [apart, setApart] = useState<string[]>([]);
+  if (linked)
+    return (
+      <FormDialog
+        title="Trasferimento salvato"
+        description={
+          linked.length > 1
+            ? 'Questi movimenti c’erano già: ora sono i due lati del trasferimento e non contano fra entrate e uscite.'
+            : 'Questo movimento c’era già: ora fa parte del trasferimento e non conta fra entrate e uscite.'
+        }
+        submitLabel="Va bene"
+        hideCancel
+        onSubmit={async () => {
+          if (apart.length)
+            await api('POST', `/transfers/${transferId}/separate`, {
+              ids: apart,
+              date,
+              description,
+            });
+          await reload();
+        }}
+        onClose={() => {
+          void reload();
+          onClose();
+        }}
+      >
+        {linked.map((item) => (
+          <div key={item.id} className="grid gap-2 rounded-lg border p-3">
+            <p className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate font-medium">
+                {item.description}
+              </span>
+              <Amount cents={item.amount} plus />
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {dateIt(item.date)} ·{' '}
+              {accounts.find((account) => account.value === item.accountId)
+                ?.label ?? 'Altro conto'}
+            </p>
+            <CheckField
+              label="È lo stesso movimento"
+              checked={!apart.includes(item.id)}
+              onChange={(same) =>
+                setApart((now) =>
+                  same ? now.filter((id) => id !== item.id) : [...now, item.id],
+                )
+              }
+            />
+          </div>
+        ))}
+        <p className="text-sm text-muted-foreground">
+          Togli la spunta se è un’altra cosa: torna com’era e il trasferimento
+          resta.
+        </p>
+      </FormDialog>
+    );
   return (
     <FormDialog
       title="Nuovo trasferimento"
       description="Sposta denaro fra due conti senza contarlo come entrata o uscita."
       disabled={accounts.length < 2}
       onSubmit={async () => {
-        await api('POST', '/transfers', {
+        const result = await api<TransferResult>('POST', '/transfers', {
           date,
           description,
           amount: requireCents(amount),
@@ -57,7 +119,13 @@ export function TransferDialog({
           toAccountId: to,
           notes: '',
           ...(question && childUse ? { childUse } : {}),
-        } satisfies TransferInput);
+          id: transferId,
+        } satisfies TransferCreate);
+        if (result.linked.length) {
+          // Senza ricaricare: la scheda che ha aperto la finestra può sparire.
+          setLinked(result.linked);
+          return false;
+        }
         await reload();
       }}
       onClose={onClose}

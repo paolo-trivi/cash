@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import { CHILD_USE_LABELS } from '@domain/children';
 import { localDate } from '@domain/dates';
 import type { Transaction } from '@domain/model';
+import { reversalOf } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { dateShort } from '@/lib/format';
 import { CategoryTag, CategoryTile } from '@/lib/icons';
@@ -13,11 +14,14 @@ export function TransactionRow({
   transaction,
   showDate,
   leading,
+  footer,
   onOpen,
 }: {
   transaction: Transaction;
   showDate?: boolean;
   leading?: ReactNode;
+  /** Una domanda su questo movimento, sotto la riga e fuori dal suo pulsante. */
+  footer?: ReactNode;
   onOpen: () => void;
 }) {
   const { categories, accounts, members } = useStore();
@@ -30,11 +34,13 @@ export function TransactionRow({
       : transferId
         ? 'Trasferimento'
         : transaction.event,
+    // Un accredito in una categoria di spesa riduce la spesa, e va detto.
+    transferId || excluded ? null : reversalOf(categories, transaction),
     accounts.find((item) => item.id === transaction.accountId)?.name,
     members.find((item) => item.id === transaction.paidBy)?.name,
   ].filter(Boolean);
   return (
-    <li className="flex items-center gap-3 px-4 hover:bg-muted/40 active:bg-muted/60">
+    <li className="flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">
       {leading}
       <button
         type="button"
@@ -93,6 +99,7 @@ export function TransactionRow({
           <Amount cents={transaction.amount} plus />
         </span>
       </button>
+      {footer}
     </li>
   );
 }

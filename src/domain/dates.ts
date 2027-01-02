@@ -21,6 +21,20 @@ const MONTHS: Record<Exclude<Frequency, 'weekly'>, number> = {
   yearly: 12,
 };
 
+const ROME_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' });
+const ROME_HOUR = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Rome',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+/**
+ * Il giorno e l'ora in Italia, ovunque si trovi chi guarda. Li usano il server
+ * e le notifiche: chi è all'estero vede gli stessi giorni che Cash applica.
+ */
+export const romeDate = (now = new Date()): string => ROME_DATE.format(now);
+export const romeHour = (now = new Date()): number =>
+  Number(ROME_HOUR.format(now));
+
 /** Il giorno di calendario locale, non quello UTC. */
 export const localDate = (date = new Date()): string =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()]

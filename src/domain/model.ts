@@ -122,13 +122,12 @@ export const holderInput = z
 /** L'indirizzo mostrato nella conferma: se nel frattempo è cambiato, si rifiuta. */
 export const accessInput = z.strictObject({ email: z.string().max(200) });
 
-export const accountInput = z.strictObject({
+const accountFields = z.strictObject({
   name,
   kind: z.enum(ACCOUNT_KINDS),
   /** Una di `BANKS` o, per il solo collegamento, il nome su Enable Banking. */
   bank: z.string().trim().min(1).max(80).nullable(),
   ownerId: id.nullable(),
-  openingBalance: cents,
   archived: z.boolean(),
   /** Titolo quotato: il saldo segue il prezzo in percentuale del nominale. */
   isin: z
@@ -146,6 +145,16 @@ export const accountInput = z.strictObject({
    * parte; `null` se non è indicato. Se manca, non cambia.
    */
   inChildName: z.boolean().nullable().optional(),
+});
+/** Un conto nuovo parte dal suo saldo: non ha ancora movimenti. */
+export const accountInput = accountFields.extend({ openingBalance: cents });
+/**
+ * Chi modifica un conto scrive il saldo di oggi, e solo se lo vuole cambiare:
+ * quello di partenza lo ricava il server dai movimenti che ci sono in quel
+ * momento. Calcolarlo nel browser userebbe dati che possono essere vecchi.
+ */
+export const accountUpdateInput = accountFields.extend({
+  balance: cents.optional(),
 });
 
 /** I servizi di notifica dei browser: Cash non scrive a nessun altro indirizzo. */
@@ -227,6 +236,11 @@ export const categoryInput = z.strictObject({
   parentId: id.nullable(),
   icon: z.string().max(40).nullable(),
   excluded: z.boolean(),
+  /**
+   * Di entrate (stipendio, affitti incassati) invece che di spesa. Vale per le
+   * categorie principali; se manca, non cambia.
+   */
+  income: z.boolean().optional(),
 });
 
 export const ruleInput = z.strictObject({
@@ -266,6 +280,16 @@ export const transactionInput = z
     message: 'La parte eccezionale supera l’importo.',
     path: ['exceptional'],
   });
+
+/**
+ * L'id lo sceglie il browser quando apre la finestra: se la risposta si perde
+ * e la persona riprova, il secondo salvataggio ritrova il primo invece di
+ * aggiungere un doppione.
+ */
+const newId = z.uuid().optional();
+export const transactionCreateInput = transactionInput.safeExtend({
+  id: newId,
+});
 
 /** La foto di uno scontrino, già rimpicciolita dal telefono. */
 export const receiptInput = z.strictObject({
@@ -316,6 +340,13 @@ export const transferInput = z
     message: 'Scegli due conti diversi.',
     path: ['toAccountId'],
   });
+export const transferCreateInput = transferInput.safeExtend({ id: newId });
+/** Movimenti che un trasferimento nuovo aveva preso, da lasciare come erano. */
+export const transferSeparateInput = z.strictObject({
+  ids: z.array(id).min(1).max(2),
+  date,
+  description,
+});
 export const transferLinkInput = z.strictObject({ firstId: id, secondId: id });
 export const transferFromInput = z.strictObject({
   transactionId: id,
@@ -354,6 +385,8 @@ export const recurringInput = z.strictObject({
   lastDate: date.nullable(),
   remindDays,
 });
+/** Con lo stesso id, riprovare aggiorna la scadenza invece di farne un'altra. */
+export const recurringCreateInput = recurringInput.extend({ id: newId });
 export const reminderInput = z.strictObject({ remindDays });
 /** `dueDate` è la scadenza che l'utente vedeva: evita doppie conferme. */
 export const recurringConfirmInput = z.strictObject({
@@ -430,6 +463,7 @@ export const bankCheckInput = z.strictObject({
 export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 
 export type AccountInput = z.infer<typeof accountInput>;
+export type AccountUpdate = z.infer<typeof accountUpdateInput>;
 export type InvestmentInput = z.infer<typeof investmentInput>;
 export type PastValuesInput = z.infer<typeof pastValuesInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;
@@ -437,9 +471,20 @@ export type RuleInput = z.infer<typeof ruleInput>;
 export type MemberInput = z.input<typeof memberInput>;
 export type HolderInput = z.input<typeof holderInput>;
 export type TransactionInput = z.infer<typeof transactionInput>;
+export type TransactionCreate = z.infer<typeof transactionCreateInput>;
 export type BulkInput = z.infer<typeof bulkInput>;
 export type TransferInput = z.infer<typeof transferInput>;
+export type TransferCreate = z.infer<typeof transferCreateInput>;
+/** Il trasferimento salvato e i movimenti già presenti che ha preso con sé. */
+export interface TransferResult {
+  id: string;
+  linked: Pick<
+    Transaction,
+    'id' | 'date' | 'description' | 'amount' | 'accountId'
+  >[];
+}
 export type RecurringInput = z.infer<typeof recurringInput>;
+export type RecurringCreate = z.infer<typeof recurringCreateInput>;
 export type BudgetInput = z.infer<typeof budgetInput>;
 export type ImportRow = z.infer<typeof importRow>;
 export type ImportInput = z.infer<typeof importInput>;
@@ -525,6 +570,7 @@ export interface Wealth {
 }
 export interface Category extends CategoryInput {
   id: string;
+  income: boolean;
 }
 export interface Rule extends RuleInput {
   id: string;
@@ -542,6 +588,9 @@ export interface Transaction extends TransactionInput {
   imported: boolean;
   /** Viene da una banca collegata: importo e conto non si cambiano. */
   synced: boolean;
+  /** Forse è un giroconto con questo movimento: lo decide una persona. */
+  hintId: string | null;
+  hintAccountId: string | null;
 }
 export interface Recurring extends RecurringInput {
   id: string;
@@ -595,6 +644,15 @@ export const canReceive = (bankKind: string, kind: Account['kind']): boolean =>
   kind === 'card' ||
   (bankKind !== 'CARD' && (kind === 'bank' || kind === 'savings'));
 /** Un conto visto dalla banca, collegato o no a un conto di Cash. */
+/**
+ * Quante righe l'ultima lettura della banca non ha importato, per motivo:
+ * non in euro, in una forma che Cash non sa leggere, senza il verso.
+ */
+export interface Skipped {
+  currency?: number;
+  shape?: number;
+  sign?: number;
+}
 export interface BankAccount {
   id: string;
   connectionId: string;
@@ -613,6 +671,9 @@ export interface BankAccount {
   historyAdded: number;
   /** Lo storico si può leggere adesso, senza una nuova autorizzazione. */
   historyPending: boolean;
+  skipped: Skipped;
+  /** Fino a che giorno sono arrivati i movimenti; `null`: mai letti. */
+  syncedTo: string | null;
 }
 /** Un passo del recupero dello storico; `read` quando un conto è completo. */
 export interface HistoryStep {
@@ -643,6 +704,10 @@ export interface Automation {
   /** Conferma chiesta da Gmail prima di attivare l'inoltro. */
   forwardingConfirmation: string | null;
   lastReceiptAt: string | null;
+  /** L'ultima volta che il lavoro del mattino è arrivato in fondo. */
+  dailyAt: string | null;
+  /** L'ultima ricevuta PayPal arrivata che Cash non ha saputo leggere. */
+  receiptUnreadAt: string | null;
 }
 
 export type TaxReturnInput = z.infer<typeof taxReturnInput>;
@@ -666,6 +731,8 @@ export interface Bootstrap {
   unusual: Transaction[];
   /** Prestiti e restituzioni dei figli, e i passaggi ancora da spiegare. */
   childMoves: Transaction[];
+  /** Giroconti proposti e non ancora decisi, e la data del più recente. */
+  transferHints: { count: number; latest: string | null };
   budgets: Budget[];
   taxReturns: TaxReturn[];
   imports: AccountImport[];

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { Copy, ExternalLink } from 'lucide-react';
 import { bankAppDetails } from '@domain/bank-app';
-import type { AccountInput } from '@domain/model';
+import type { AccountInput, AccountUpdate } from '@domain/model';
 import {
   ChoiceField,
   FormDialog,
@@ -459,12 +459,11 @@ function ConnectStep({ title, onClose }: StepProps & { title: string }) {
         if (askBank && !bank) throw new Error('Scegli la banca.');
         let id = chosen?.id;
         if (chosen && askBank) {
-          const input: AccountInput = {
+          const input: AccountUpdate = {
             name: chosen.name,
             kind: chosen.kind,
             bank,
             ownerId: chosen.ownerId,
-            openingBalance: chosen.openingBalance,
             archived: chosen.archived,
             isin: chosen.isin,
             nominal: chosen.nominal,

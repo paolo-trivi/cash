@@ -66,7 +66,9 @@ Chi ha installato Cash prima della procedura guidata può avere la chiave nei se
 - **Più banche:** ogni persona può collegarne quante ne vuole con la stessa chiave.
 - **Conto cointestato:** resta all'accesso che l'ha collegato per primo, così i movimenti non arrivano due volte.
 - **Chi non entra in Cash:** può avere un conto a proprio nome, da aggiornare con gli estratti o a mano.
-- **Soldi tra conti della famiglia:** i due lati diventano un trasferimento, che non conta tra entrate e uscite. Cash li riconosce dal codice dell'operazione, dall'IBAN o dal nome dell'intestatario, anche se il secondo conto arriva dopo. Se una riga nomina un estraneo, non li unisce.
+- **Soldi tra conti della famiglia:** i due lati diventano un trasferimento, che non conta tra entrate e uscite. Cash li unisce da solo quando ha una prova: lo stesso codice dell'operazione, l'IBAN, il nome dell'intestatario o di una persona della famiglia, oppure la parola «giroconto». Vale anche se il secondo conto arriva dopo. Se una riga nomina un estraneo, non li unisce.
+- **Giroconti da confermare:** due movimenti opposti negli stessi giorni, senza una prova, non vengono uniti. Cash li propone: in **Movimenti** sotto ognuno compare «Sembra un giroconto con…», con **Unisci** e **Non lo è**, e la **Panoramica** ricorda quanti ne restano. Finché nessuno decide, contano come un'entrata e un'uscita. Perché Cash riconosca i familiari, in **Famiglia** scrivi nome e cognome come li scrive la banca, non un soprannome.
+- **Trasferimento scritto a mano:** se su uno dei due conti c'è già un movimento vero con lo stesso importo negli stessi giorni, Cash usa quello invece di scriverne un altro, e te lo mostra subito. Se era un'altra cosa, togli la spunta da **È lo stesso movimento**: torna com'era e il trasferimento resta.
 - **Verso un conto non collegato:** la prima volta si indica a mano con **È un trasferimento verso un altro conto**. Dalla volta dopo, per la stessa persona, ci pensa Cash.
 
 ### Cosa succede ai movimenti
@@ -75,6 +77,8 @@ Chi ha installato Cash prima della procedura guidata può avere la chiave nei se
 - **Categorie:** seguono le regole e le scelte già fatte per la stessa descrizione.
 - **In sospeso:** i pagamenti non ancora registrati dalla banca compaiono a parte, in cima a **Movimenti**, e non contano nel saldo e nei totali. Quando la banca li registra passano tra i movimenti. Nella carta del conto si legge anche quanto resta spendibile. Se la banca non dà questi dati, non compare nulla.
 - **Modifiche a mano:** importo e conto di un movimento arrivato dalla banca non si cambiano, e il movimento non si elimina. Se non deve contare, si esclude dai totali.
+- **Movimenti non importati:** Cash importa solo i movimenti in euro che sa leggere. Se la banca ne manda altri, per esempio in un'altra valuta o senza dire se sono entrate o uscite, non li inventa: li conta, e in **Conti** sotto il conto collegato scrive quanti ne ha lasciati fuori nell'ultima lettura. In quel caso confronta il saldo con quello della banca e aggiungi a mano ciò che manca.
+- **Se si ferma:** la **Panoramica** avvisa quando una banca non si aggiorna da 3 giorni, quando l'aggiornamento del mattino non parte da più di un giorno e mezzo, e quando una lettura è ferma da più di 89 giorni: oltre, la banca non ridà i movimenti e servono gli estratti conto. Chi ha attivato i promemoria riceve anche una notifica.
 - **Controllo del saldo:** se il saldo di un conto non coincide con quello della banca, la **Panoramica** lo segnala.
 
 ### Carta di credito e mutuo
@@ -83,6 +87,8 @@ Nelle impostazioni di una carta o di un mutuo, **Addebito su** indica il conto d
 
 - **Carta:** l'addebito mensile diventa un trasferimento verso la carta, così le spese non si contano due volte, anche se la carta si aggiunge dopo. Se in Cash non ci sono le spese pagate da quell'addebito, resta un'uscita. Con più carte sullo stesso conto, Cash le distingue dalle ultime due cifre degli addebiti precedenti o dalla somma del mese. Se non è sicuro, esclude l'addebito dai totali.
 - **Mutuo:** la quota capitale di ogni rata riduce il debito, mentre la rata intera resta tra le uscite. Con due mutui sullo stesso conto, il debito va aggiornato a mano.
+
+Un movimento scritto a mano su un mutuo o su un investimento cambia solo il saldo: nasce escluso da entrate e uscite. Per contarlo lo stesso, riaprilo e togli la spunta **Escludi dai totali e dai budget**.
 
 Se **Addebito su** è vuoto, vale il conto corrente dello stesso accesso alla banca. L'addebito della carta si riconosce da descrizioni come «addebito estratto conto carta di credito»; la rata del mutuo, per ora, solo da quelle di Intesa Sanpaolo.
 

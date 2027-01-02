@@ -62,7 +62,11 @@ const validIban = (iban: string) =>
 
 export function privateData(path: string, text: string): string[] {
   if (
-    /\.(xlsx|csv|pem|p12|key)$|(^|\/)\.(dev\.vars|env)(?!.*example)/i.test(path)
+    /\.(xlsx|csv|pem|p12|key|sqlite3?|db)$|(^|\/)\.(dev\.vars|env)(?!.*example)/i.test(
+      path,
+    ) ||
+    // Una copia del database aggiunta a forza contiene tutti i dati.
+    (/\.sql$/i.test(path) && !/^migrations\/[^/]+\.sql$/.test(path))
   )
     return [`${path}: questo tipo di file non va nel repository.`];
   const problems = SECRETS.filter(([, pattern]) => pattern.test(text)).map(

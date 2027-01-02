@@ -61,12 +61,15 @@ export function FormDialog({
   onSubmit,
   onClose,
   footer,
+  hideCancel,
   children,
 }: {
   title: string;
   description?: string;
   submitLabel?: string;
   disabled?: boolean;
+  /** Quando non c'è più nulla da annullare: il salvataggio è già avvenuto. */
+  hideCancel?: boolean;
   /**
    * Lancia un errore per restare aperta e mostrarlo; restituisce `false` per
    * restare aperta e passare ad altro.
@@ -135,14 +138,16 @@ export function FormDialog({
           ) : null}
           <DialogFooter className="m-0 shrink-0 flex-row max-md:rounded-none max-md:bg-popover max-md:pb-[max(1rem,calc(env(safe-area-inset-bottom)-var(--keyboard,0px)))]">
             {footer}
-            <Button
-              type="button"
-              variant="outline"
-              className="max-md:hidden"
-              onClick={onClose}
-            >
-              Annulla
-            </Button>
+            {hideCancel ? null : (
+              <Button
+                type="button"
+                variant="outline"
+                className="max-md:hidden"
+                onClick={onClose}
+              >
+                Annulla
+              </Button>
+            )}
             <Button
               type="submit"
               className="max-md:min-w-0 max-md:flex-1"

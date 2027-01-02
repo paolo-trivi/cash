@@ -42,9 +42,9 @@ Cash mette tutto insieme. Raccoglie i movimenti, li ordina per categoria e tiene
 - **Analisi:** andamento dell'anno, spese per categoria e per persona, flusso delle uscite. Anche qui per tutta la famiglia o per una persona.
 - **Patrimonio:** quanto valgono insieme conti, investimenti e debiti, giorno per giorno. Di ogni investimento mostra andamento, guadagno o perdita e cedole.
 - **Spese eccezionali:** un acquisto grande o una festa restano nel saldo, ma fuori da medie, confronti e budget. Cash chiede da solo se una spesa insolita tornerà, e un evento unisce le spese della stessa occasione.
-- **Budget:** un limite mensile per categoria, con quanto resta da spendere.
+- **Budget:** un limite mensile per categoria, con quanto resta da spendere, al netto dei rimborsi.
 - **Conti:** correnti, carte, contanti, risparmi, investimenti e mutui, nell'ordine che preferisci e intestati a chi vuoi, anche a chi non usa Cash. Gli ultimi due contano nel patrimonio, non nel saldo disponibile.
-- **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia. Le regole le assegnano in base alla descrizione.
+- **Categorie e regole:** categorie e sottocategorie da adattare alla famiglia, ognuna di spesa o di entrate. Un rimborso messo nella categoria della spesa la riduce, invece di contare come entrata. Le regole assegnano le categorie in base alla descrizione.
 - **Importazione:** estratti di Fineco, Intesa Sanpaolo e Revolut, senza doppioni, ed esportazione in CSV.
 - **Aggiornamenti automatici:** una procedura guidata collega la banca; poi i movimenti arrivano quattro volte al giorno e il valore dei BTP ogni mattina; gli addebiti PayPal prendono il nome del negozio dalle ricevute.
 - **Promemoria:** scadenze, rincari, budget quasi finiti e banche da rinnovare, sul telefono. Scegli tu cosa, quanto prima e a che ora.

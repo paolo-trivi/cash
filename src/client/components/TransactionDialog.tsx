@@ -6,9 +6,10 @@ import type {
   Account,
   ChildUse,
   Transaction,
+  TransactionCreate,
   TransactionInput,
 } from '@domain/model';
-import { eur, parseEuro, plainEuro } from '@domain/money';
+import { parseEuro, plainEuro } from '@domain/money';
 import {
   findTwin,
   TWIN_DAYS,
@@ -16,6 +17,7 @@ import {
   type Receipt,
 } from '@domain/receipts';
 import { matchRule } from '@domain/rules';
+import { categoryLabel, reversalOf } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { ChildUseField, useChildOf } from '@/components/ChildUse';
 import { EventField } from '@/components/EventField';
@@ -164,7 +166,9 @@ function ReceiptNotes({
           : 'Scontrino letto. Controlla e salva.'}
       </p>
       {receipt.vouchers ? (
-        <p>Ho tolto {eur(receipt.vouchers)} pagati con buoni pasto.</p>
+        <p>
+          Ho tolto <Amount cents={receipt.vouchers} /> pagati con buoni pasto.
+        </p>
       ) : null}
       {receipt.payment === 'cash' && account?.kind !== 'cash' ? (
         <p>
@@ -195,13 +199,16 @@ export function TransactionDialog({
   transaction?: Transaction;
   onClose: () => void;
 }) {
-  const { me, rules, accounts, act, canScan, automation, loaded } = useStore();
+  const { me, rules, accounts, act, canScan, automation, categories, loaded } =
+    useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accountOptions = useAccountOptions(transaction?.accountId);
   const spendable = accounts.filter(
     (item) =>
       !item.archived && item.kind !== 'investment' && item.kind !== 'loan',
   );
+  // Uno per finestra: riprovare dopo una risposta persa non crea un doppione.
+  const [newId] = useState(() => crypto.randomUUID());
   const [direction, setDirection] = useState<Direction>(
     transaction && transaction.amount > 0 ? 'income' : 'expense',
   );
@@ -256,6 +263,13 @@ export function TransactionDialog({
     matchRule(description, rules) ??
     (receipt ? usualCategory(description, loaded) : null) ??
     '';
+  // Un'entrata in una categoria di spesa è un rimborso: meglio dirlo prima.
+  const reversal = transaction?.transferId
+    ? null
+    : reversalOf(categories, {
+        amount: direction === 'expense' ? -1 : 1,
+        categoryId: categoryId || null,
+      });
 
   // Uno scontrino può arrivare dopo il movimento della banca.
   const scanned = receipt !== undefined;
@@ -316,6 +330,9 @@ export function TransactionDialog({
   // i grandi. Una spesa è per lui, se non si dice altro.
   const child = useChildOf(accountId);
   const otherChild = useChildOf(transaction?.transferAccountId ?? '');
+  // Un movimento nuovo su un mutuo o un investimento nasce fuori dai totali.
+  const kind = accounts.find((item) => item.id === accountId)?.kind;
+  const aside = !transaction && (kind === 'loan' || kind === 'investment');
   const asksUse =
     child && !same && (linked ? !otherChild : direction === 'expense');
   const [chosenUse, setChosenUse] = useState<ChildUse | ''>();
@@ -360,7 +377,7 @@ export function TransactionDialog({
       notes,
       excluded,
       // Chi non ha mai deciso resta da decidere.
-      ...(exceptional
+      ...(exceptional && !aside
         ? { exceptional: part.trim() ? requireCents(part) : cents, event }
         : transaction?.exceptional
           ? { exceptional: 0, event: null }
@@ -370,7 +387,11 @@ export function TransactionDialog({
         : {}),
     };
     if (transaction) await api('PUT', `/transactions/${transaction.id}`, input);
-    else await api('POST', '/transactions', input);
+    else
+      await api('POST', '/transactions', {
+        ...input,
+        id: newId,
+      } satisfies TransactionCreate);
     // Il movimento è salvato: un errore sulle regole non deve ripeterlo.
     await act(
       async () => {
@@ -520,6 +541,13 @@ export function TransactionDialog({
         </div>
         <div className="grid min-w-0 content-start gap-2 max-md:col-span-2 md:order-last">
           <CategoryField value={categoryId} onChange={setChosenCategory} />
+          {reversal ? (
+            <p className="text-xs text-muted-foreground">
+              {reversal === 'Rimborso'
+                ? `È un rimborso: riduce la spesa di «${categoryLabel(categories, categoryId)}» invece di contare fra le entrate.`
+                : `È uno storno: riduce le entrate di «${categoryLabel(categories, categoryId)}» invece di contare fra le uscite.`}
+            </p>
+          ) : null}
           {transaction || categoryId ? null : (
             <FrequentCategories
               direction={direction}
@@ -589,7 +617,7 @@ export function TransactionDialog({
           onChange={setChosenUse}
         />
       ) : null}
-      {linked || excluded || same ? null : (
+      {linked || excluded || same || aside ? null : (
         <div
           className={cn(
             'grid gap-4',
@@ -637,6 +665,12 @@ export function TransactionDialog({
             Scollega
           </Button>
         </div>
+      ) : aside ? (
+        <p className="rounded-lg bg-muted p-3 text-sm">
+          Su un mutuo o un investimento cambia solo il saldo: non conta fra
+          entrate e uscite. Se i soldi arrivano da un altro conto, registra un
+          trasferimento.
+        </p>
       ) : (
         <CheckField
           label="Escludi dai totali e dai budget"

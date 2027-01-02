@@ -1,9 +1,10 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Bell, BellOff, Send } from 'lucide-react';
-import { localDate, shiftDays } from '@domain/dates';
+import { romeDate, romeHour, shiftDays } from '@domain/dates';
 import type { PushPrefs, PushState, Recurring } from '@domain/model';
 import { notices } from '@domain/notices';
 import { nextReminder, othersAccounts, REMINDER_DAYS } from '@domain/reminders';
+import { useAmountsHidden } from '@/components/Amount';
 import { ReminderPreview } from '@/components/ReminderPreview';
 import { ChoiceField, PageHeader } from '@/components/shared';
 import { Button } from '@/components/ui/button';
@@ -51,7 +52,11 @@ const OTHERS: [
 ][] = [
   ['increase', 'Rincari', 'Una spesa fissa è aumentata di più del 3%'],
   ['budget', 'Budget', 'All’80% del limite del mese, e quando lo superi'],
-  ['bank', 'Banca da rinnovare', '14 e 3 giorni prima, e quando è scaduta'],
+  [
+    'bank',
+    'Banche e prezzi',
+    'Autorizzazione in scadenza, o aggiornamenti fermi da 3 giorni',
+  ],
 ];
 /** Nessuno vuole essere svegliato. */
 const HOURS = Array.from({ length: 17 }, (_, index) => index + 6);
@@ -201,6 +206,7 @@ function ReminderRow({
 
 export function Reminders() {
   const { accounts, me, recurring } = useStore();
+  const hidden = useAmountsHidden();
   const support = pushSupport();
   const [state, setState] = useState<PushState>();
   const [prefs, setPrefs] = useState(DEFAULTS);
@@ -244,8 +250,10 @@ export function Reminders() {
     if (active && !(await run(() => savePush(next)))) setPrefs(prefs);
   };
 
-  const today = localDate();
-  const from = new Date().getHours() < prefs.hour ? today : shiftDays(today, 1);
+  // L'ora delle notifiche è quella italiana, come sul server: all'estero
+  // l'anteprima deve mostrare lo stesso giorno in cui arriverà davvero.
+  const today = romeDate();
+  const from = romeHour() < prefs.hour ? today : shiftDays(today, 1);
   const others = othersAccounts(accounts, me.id);
   const mine = recurring
     .filter((item) => !others.has(item.accountId))
@@ -268,7 +276,8 @@ export function Reminders() {
             budgets: [],
           },
           me.id,
-          prefs,
+          // Con «Nascondi importi» l'anteprima non li scrive; la notifica vera sì.
+          { ...prefs, amounts: prefs.amounts && !hidden },
           new Set(),
           first,
         ).find((notice) => notice.kind === 'due')

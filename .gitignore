@@ -14,4 +14,6 @@ coverage/
 # Dati personali: estratti conto ed esportazioni non vanno mai nel repository.
 *.xlsx
 *.csv
-backup*.sql
+# Una copia del database contiene tutto: nessun .sql fuori dalle migrazioni.
+*.sql
+!migrations/*.sql
