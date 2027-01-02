@@ -75,7 +75,7 @@ export function createApp(identify: Identify) {
         {
           error:
             c.req.method === 'DELETE'
-              ? 'È ancora in uso: ci sono movimenti, scadenze o sottocategorie collegati.'
+              ? 'È ancora in uso: ci sono movimenti, scadenze, 730 o sottocategorie collegati.'
               : 'Conto, categoria o persona non più esistente. Ricarica la pagina.',
         },
         409,

@@ -11,6 +11,7 @@ Enable Banking chiede a ogni app l'indirizzo di un'informativa e delle condizion
 - **Quando premi Aggiorna ora o autorizzi la banca:** Cash manda alla tua banca, tramite Enable Banking, il tuo indirizzo IP e i dati tecnici del browser, per dimostrare che sei presente. Non li salva.
 - **Quali campi compila la banca:** Cash annota solo i nomi dei campi e quante volte sono compilati, mai il contenuto.
 - **Quando fotografi uno scontrino:** la foto va a Cloudflare, che la legge e, secondo le sue condizioni, non la conserva. Cash tiene solo i dati della spesa che salvi.
+- **Quando carichi il 730:** il PDF si legge sul tuo dispositivo e non parte. Se invece fotografi le pagine, le foto vanno a Cloudflare come quelle degli scontrini. Cash tiene solo ciò che salvi: persona, anno, rimborso e spese a rate, comprese quelle sanitarie. Non tiene il file, le foto né il codice fiscale.
 - **A cosa servono:** a tenere i conti di casa. Non si vendono, non si usano per pubblicità e non si passano ad altri, a parte quanto scritto sopra.
 - **Dove stanno:** nel database Cloudflare di chi ha installato Cash. Li vedono solo le persone ammesse a quell'installazione.
 - **Quanto restano:** finché non li elimini da Cash. L'autorizzazione della banca scade da sola e si può togliere prima, da Cash o dalla [pagina dei consensi di Enable Banking](https://enablebanking.com/data-sharing-consents/).

@@ -5,7 +5,7 @@ export function timeoutFor(method: string, path: string): number {
   if (/^\/bank\/(sync|history)\b/.test(route)) return 300_000;
   if (route.startsWith('/imports')) return 180_000;
   if (route.startsWith('/bank/')) return 120_000;
-  if (route.startsWith('/receipts/scan')) return 90_000;
+  if (/^\/(receipts|tax-returns)\/scan\b/.test(route)) return 90_000;
   return method === 'GET' ? 30_000 : 60_000;
 }
 

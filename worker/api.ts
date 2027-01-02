@@ -35,6 +35,9 @@ import {
   recurringSkipInput,
   reminderInput,
   ruleInput,
+  taxReturnInput,
+  type TaxReturn,
+  taxScanInput,
   transactionCreateInput,
   transactionInput,
   transferFromInput,
@@ -95,7 +98,7 @@ import {
   settleFamily,
 } from './family-money';
 import { pushState, removeDevice, saveDevice, sendTest } from './notifications';
-import { scanReceipt } from './receipts';
+import { scanReceipt, scanTaxForm } from './receipts';
 import {
   acceptSuggestion,
   deleteRecurring,
@@ -319,6 +322,7 @@ export async function readState(
     events,
     unusual,
     childMoves,
+    taxReturns,
     transferHints,
   ] = (await db.batch([
     db.prepare(`SELECT ${MEMBER_COLUMNS} FROM members ORDER BY name`),
@@ -370,6 +374,13 @@ export async function readState(
     db.prepare(EVENTS),
     db.prepare(UNUSUAL),
     db.prepare(CHILD_MOVES),
+    db.prepare(`SELECT id, member_id AS memberId, year, refund,
+        (SELECT json_group_array(json_object('description', description,
+            'year', year, 'spent', spent, 'percent', percent,
+            'installment', installment, 'installments', installments)
+            ORDER BY position)
+          FROM tax_rates WHERE return_id = r.id) AS rates
+      FROM tax_returns r ORDER BY year DESC`),
     db.prepare(TRANSFER_HINTS),
   ])) as unknown as [
     D1Result<Member>,
@@ -384,6 +395,7 @@ export async function readState(
     D1Result<EventTotal>,
     D1Result<Transaction>,
     D1Result<Transaction>,
+    D1Result<Omit<TaxReturn, 'rates'> & { rates: string }>,
     D1Result<Bootstrap['transferHints']>,
   ];
   // Un addebito vecchio può non essere collegato alla sua scadenza.
@@ -412,6 +424,10 @@ export async function readState(
     ),
     transferHints: transferHints.results[0] ?? { count: 0, latest: null },
     budgets: budgets.results,
+    taxReturns: taxReturns.results.map((row) => ({
+      ...row,
+      rates: JSON.parse(row.rates) as TaxReturn['rates'],
+    })),
     imports: imports.results,
     years: years.results.map((row) => row.year),
     canScan: Boolean(env.AI),
@@ -679,8 +695,11 @@ api.put('/members/:id', async (c) => {
         'UPDATE transactions SET paid_by = ?1 WHERE paid_by = ?2',
         'UPDATE recurring SET paid_by = ?1 WHERE paid_by = ?2',
         'UPDATE paypal_receipts SET member_id = ?1 WHERE member_id = ?2',
+        'UPDATE OR IGNORE tax_returns SET member_id = ?1 WHERE member_id = ?2',
         "UPDATE members SET home = 'di:' || ?1 WHERE home = 'di:' || ?2",
       ].map((sql) => db.prepare(sql).bind(existing, id)),
+      // Se lo stesso anno c'è per tutt'e due, resta quello di chi è entrata.
+      db.prepare('DELETE FROM tax_returns WHERE member_id = ?').bind(id),
       // Quella scritta da lei vale più di quella indicata da altri.
       db
         .prepare(
@@ -1221,6 +1240,62 @@ api.post('/receipts/scan', async (c) => {
   return c.json(
     (await scanReceipt(c.env.AI, image, romeDate())) ??
       fail(502, 'Ora non riesco a leggere le foto. Scrivi la spesa a mano.'),
+  );
+});
+// Lo stesso anno caricato di nuovo prende il posto di quello di prima.
+api.put('/tax-returns', async (c) => {
+  const { memberId, year, refund, rates } = await input(c, taxReturnInput);
+  const db = c.env.DB;
+  const key = [memberId, year] as const;
+  const RETURN =
+    '(SELECT id FROM tax_returns WHERE member_id = ?1 AND year = ?2)';
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO tax_returns (id, member_id, year, refund, created_by)
+          VALUES (?3, ?1, ?2, ?4, ?5)
+          ON CONFLICT (member_id, year) DO UPDATE SET refund = excluded.refund`,
+      )
+      .bind(...key, crypto.randomUUID(), refund, c.get('me').id),
+    db
+      .prepare(`DELETE FROM tax_rates WHERE return_id = ${RETURN}`)
+      .bind(...key),
+    ...rates.map((rate, position) =>
+      db
+        .prepare(
+          `INSERT INTO tax_rates (id, return_id, position, description, year,
+              spent, percent, installment, installments)
+            VALUES (?3, ${RETURN}, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+        )
+        .bind(
+          ...key,
+          crypto.randomUUID(),
+          position,
+          rate.description,
+          rate.year,
+          rate.spent,
+          rate.percent,
+          rate.installment,
+          rate.installments,
+        ),
+    ),
+  ]);
+  return c.body(null, 204);
+});
+api.delete('/tax-returns/:id', async (c) => {
+  await run(
+    c.env.DB.prepare('DELETE FROM tax_returns WHERE id = ?').bind(
+      c.req.param('id'),
+    ),
+  );
+  return c.body(null, 204);
+});
+api.post('/tax-returns/scan', async (c) => {
+  const { images } = await input(c, taxScanInput);
+  if (!c.env.AI) return missing();
+  return c.json(
+    (await scanTaxForm(c.env.AI, images)) ??
+      fail(502, 'Ora non riesco a leggere le foto. Riprova o carica il PDF.'),
   );
 });
 api.put('/transactions/:id', async (c) => {

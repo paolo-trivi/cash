@@ -45,6 +45,45 @@ const birthDate = date
   .nullable()
   .optional();
 
+const taxYear = z.int().min(2000).max(2100);
+/** Una spesa detratta a rate nel 730, con la rata di quell'anno. */
+export const taxRateInput = z
+  .strictObject({
+    description: z
+      .string()
+      .trim()
+      .min(1, 'La descrizione è obbligatoria.')
+      .max(120),
+    /** L'anno della spesa. */
+    year: taxYear.nullable(),
+    spent: positive,
+    percent: z.int().min(1).max(110),
+    installment: z.int().min(1).max(20),
+    installments: z.int().min(1).max(20),
+  })
+  .refine((value) => value.installment <= value.installments, {
+    message: 'Il numero della rata supera quello delle rate.',
+  });
+/** Il 730 di una persona. `year` è l'anno del rimborso, non dei redditi. */
+export const taxReturnInput = z.strictObject({
+  memberId: id,
+  year: taxYear,
+  refund: z.int().min(0).max(MAX_CENTS).nullable(),
+  rates: z.array(taxRateInput).max(60),
+});
+/** Le pagine di un 730 fotografate: una lettura per foto. */
+export const taxScanInput = z.strictObject({
+  images: z
+    .array(
+      z
+        .string()
+        .max(4_000_000, 'Foto troppo pesante.')
+        .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/),
+    )
+    .min(1)
+    .max(4, 'Al massimo quattro foto per volta.'),
+});
+
 /** Il proprio profilo. Ciò che manca non cambia. */
 export const memberInput = z.strictObject({
   name,
@@ -671,6 +710,12 @@ export interface Automation {
   receiptUnreadAt: string | null;
 }
 
+export type TaxReturnInput = z.infer<typeof taxReturnInput>;
+export type TaxRate = z.infer<typeof taxRateInput>;
+export interface TaxReturn extends TaxReturnInput {
+  id: string;
+}
+
 /** Tutto tranne i movimenti, che si leggono per periodo. */
 export interface Bootstrap {
   me: Me;
@@ -689,6 +734,7 @@ export interface Bootstrap {
   /** Giroconti proposti e non ancora decisi, e la data del più recente. */
   transferHints: { count: number; latest: string | null };
   budgets: Budget[];
+  taxReturns: TaxReturn[];
   imports: AccountImport[];
   years: number[];
   /** Cash può leggere le foto degli scontrini. */

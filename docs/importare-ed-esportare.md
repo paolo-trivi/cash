@@ -40,6 +40,22 @@ Le spese in contanti vanno su un conto di tipo **Contanti**. Segna i prelievi co
 
 Cloudflare legge circa 90 scontrini al giorno senza costi. Con il piano gratuito, oltre quel numero si scrive a mano fino al giorno dopo.
 
+## Dal 730
+
+In **Rimborsi** tocca **Carica il 730** e scegli il PDF della dichiarazione, quello completo con il Quadro E e il prospetto 730-3. Cash trova le spese che recuperi a rate, chiede conferma e mostra quanto deve ancora tornare, anno per anno. Il PDF si legge sul dispositivo, senza inviarlo.
+
+Se hai solo la carta, fotografa la pagina del Quadro E e quelle del prospetto 730-3, fino a quattro foto e una persona per volta. Le foto si leggono con l'AI, quindi controlla bene numeri e anni.
+
+- **Cosa legge:** ristrutturazioni, sismabonus, facciate, barriere architettoniche, risparmio energetico, Superbonus, mobili, IVA sulla casa in classe A o B, colonnine, riscatto dei contributi e spese sanitarie a rate (righi E4, E5, E6, E41-E43, E56, E57, E59, E61 ed E62).
+- **Come controlla:** confronta la somma delle rate con le detrazioni del 730-3 e segnala le differenze.
+- **Cosa resta fuori:** i crediti d'imposta del Quadro G e gli altri oneri a rate. Puoi aggiungerli a mano.
+- **Se il 730 è di due persone,** le controlli una dopo l'altra.
+
+Per ogni persona vale l'ultimo 730 caricato, che contiene già le rate dei precedenti.
+
+> [!NOTE]
+> È una stima. Una rata riduce le tasse di quell'anno: se ne paghi meno della detrazione, la parte in più va persa. Il rimborso vero dipende anche da redditi, trattenute e altre spese.
+
 ## Le categorie
 
 Mentre importi, Cash assegna le categorie con le **regole automatiche**: se ne valgono più di una, vince quella con il testo più lungo. I movimenti che nessuna regola riconosce restano senza categoria. Quando crei una regola nuova, vale anche per loro.

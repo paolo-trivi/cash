@@ -9,6 +9,7 @@ import {
   Gauge,
   LayoutDashboard,
   Plus,
+  ReceiptEuro,
   Tags,
   TrendingUp,
   Users,
@@ -48,6 +49,7 @@ import { Dashboard } from '@/views/Dashboard';
 import { Family } from '@/views/Family';
 import { More } from '@/views/More';
 import { Reminders } from '@/views/Reminders';
+import { TaxRefunds } from '@/views/TaxRefunds';
 import { RecurringView } from '@/views/Recurring';
 import { Transactions } from '@/views/Transactions';
 import { WealthView } from '@/views/Wealth';
@@ -58,6 +60,7 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/analisi': ['Analisi', ChartColumn, Analysis],
   '/budget': ['Budget', Gauge, Budgets],
   '/scadenze': ['Scadenze', CalendarClock, RecurringView],
+  '/rimborsi': ['Rimborsi', ReceiptEuro, TaxRefunds],
   '/conti': ['Conti', WalletCards, Accounts],
   '/patrimonio': ['Patrimonio', TrendingUp, WealthView],
   '/categorie': ['Categorie', Tags, Categories],
