@@ -349,14 +349,12 @@ export function Analysis() {
       </RoomyStats>
       {exceptional ? (
         <>
-          {/* Sul telefono la scritta, che si tocca come la casella, è alta 44 px. */}
-          <div className="max-md:[&_label]:min-h-11">
-            <CheckField
-              label="Conta anche le spese e le entrate eccezionali"
-              checked={everything}
-              onChange={setEverything}
-            />
-          </div>
+          <CheckField
+            label="Conta anche le eccezionali"
+            hint="Spese ed entrate fuori dal solito, come un trasloco: di norma restano a parte."
+            checked={everything}
+            onChange={setEverything}
+          />
           {everything ? null : (
             <ExceptionalCard
               transactions={own}

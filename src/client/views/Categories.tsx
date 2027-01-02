@@ -101,9 +101,9 @@ function CategoryDialog({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {hasChildren ? null : (
           <ChoiceField
-            label="Dentro"
+            label="Fa parte di"
             options={[
-              { value: '', label: 'Categoria principale' },
+              { value: '', label: 'Nessuna, è principale' },
               ...categoryTree(categories)
                 .filter((item) => item.id !== category?.id)
                 .map((item) => ({ value: item.id, label: item.name })),
@@ -127,13 +127,15 @@ function CategoryDialog({
       </div>
       {parentId ? null : (
         <CheckField
-          label="È una categoria di entrate (stipendio, affitti incassati…)"
+          label="È una categoria di entrate"
+          hint="Per esempio stipendio o affitti incassati."
           checked={income}
           onChange={setIncome}
         />
       )}
       <CheckField
-        label="Escludi i movimenti di questa categoria dai totali"
+        label="Non contare nei totali"
+        hint="I movimenti di questa categoria restano nel saldo, ma non contano in nessun totale né nei budget."
         checked={excluded}
         onChange={setExcluded}
       />
@@ -214,7 +216,7 @@ export function Categories() {
                   <Badge variant="secondary">Entrate</Badge>
                 ) : null}
                 {parent.excluded ? (
-                  <Badge variant="secondary">Esclusa</Badge>
+                  <Badge variant="secondary">Non conta</Badge>
                 ) : null}
               </CardTitle>
               {/* Con il testo molto ingrandito i pulsanti scendono sotto al nome. */}
@@ -265,8 +267,8 @@ export function Categories() {
         <CardHeader>
           <CardTitle>Regole automatiche</CardTitle>
           <CardDescription>
-            Assegnano la categoria in base alla descrizione. Se più regole
-            corrispondono vince quella con il testo più lungo.
+            Scelgono da sole la categoria, in base alla descrizione. Se ne
+            valgono più di una, vince quella con il testo più lungo.
           </CardDescription>
           <CardAction>
             <Button

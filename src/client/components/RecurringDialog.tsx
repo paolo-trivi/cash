@@ -193,7 +193,8 @@ export function RecurringDialog({
           onChange={setPaidBy}
         />
         <TextField
-          label="Ultima scadenza (facoltativa)"
+          label="Finisce il (facoltativo)"
+          description="Lascia vuoto se non ha una fine."
           type="date"
           value={lastDate}
           onChange={setLastDate}

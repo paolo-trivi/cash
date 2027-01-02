@@ -115,7 +115,9 @@ function PurchasesDialog({
             if (!amount || amount < 0)
               throw new Error('Scrivi quanto hai pagato, per esempio 980,50.');
             if (nominal === undefined || (nominal !== null && nominal <= 0))
-              throw new Error('Scrivi il nominale, per esempio 1000.');
+              throw new Error(
+                'Scrivi il valore nominale, per esempio 1.000,00.',
+              );
             return { date: row.date || null, nominal, amount };
           });
         await api('PUT', `/accounts/${account.id}/investment`, {
@@ -152,7 +154,7 @@ function PurchasesDialog({
               />
               {quoted ? (
                 <TextField
-                  label="Nominale (€)"
+                  label="Valore nominale (€)"
                   value={row.nominal}
                   onChange={(nominal) => change(index, { nominal })}
                   inputMode="decimal"
@@ -380,8 +382,8 @@ function Result({
         ) : null}
         {result.missingNominal ? (
           <p>
-            Negli acquisti mancano <Amount cents={result.missingNominal} /> di
-            nominale.
+            Negli acquisti che hai scritto mancano titoli per{' '}
+            <Amount cents={result.missingNominal} /> di valore nominale.
           </p>
         ) : null}
       </div>
@@ -611,7 +613,7 @@ export function WealthView() {
         <CardHeader>
           <CardTitle>Patrimonio nel tempo</CardTitle>
           <CardDescription>
-            Conti e investimenti, meno i debiti
+            Il saldo con gli investimenti, meno i debiti
             {history.points.length > 1
               ? `, dal ${dateIt(then.date)} a oggi`
               : ''}
@@ -626,7 +628,7 @@ export function WealthView() {
                 date: item.date,
                 value: item.net,
                 details: [
-                  ['Disponibile', item.available],
+                  ['Saldo', item.available],
                   ['Investimenti', item.investments],
                   ['Debiti', item.debts],
                 ],

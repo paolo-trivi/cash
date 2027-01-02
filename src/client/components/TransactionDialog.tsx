@@ -48,23 +48,47 @@ import {
 
 export function CheckField({
   label,
+  hint,
   checked,
   onChange,
 }: {
   label: string;
+  /** Una riga sotto: cosa succede a metterla. */
+  hint?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
   const id = useId();
   return (
-    <Field orientation="horizontal">
-      <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
+    <Field orientation="horizontal" className={cn(hint && 'items-start')}>
+      <Checkbox
+        id={id}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        checked={checked}
+        onCheckedChange={onChange}
+      />
       {/* Anche le parole si toccano: la riga è alta almeno 44 px. */}
       <FieldLabel
         htmlFor={id}
-        className="font-normal max-md:-my-2 max-md:min-h-[2.75rem] max-md:items-center"
+        className={cn(
+          'font-normal max-md:min-h-[2.75rem]',
+          hint
+            ? 'flex-col items-start gap-0.5'
+            : 'max-md:-my-2 max-md:items-center',
+        )}
       >
-        {label}
+        <span id={`${id}-label`} className={cn(hint && 'font-medium')}>
+          {label}
+        </span>
+        {hint ? (
+          <span
+            id={`${id}-hint`}
+            className="text-sm text-muted-foreground md:text-xs"
+          >
+            {hint}
+          </span>
+        ) : null}
       </FieldLabel>
     </Field>
   );
@@ -498,8 +522,8 @@ export function TransactionDialog({
             </p>
             <p className="text-xs text-muted-foreground">
               {accounts.find((item) => item.id === accountId)?.name} · dalla
-              banca: importo e conto non si cambiano. Se non deve contare,
-              escludilo dai totali.
+              banca: importo e conto non si cambiano. Se non deve contare, metti
+              la spunta «Non contare nei totali», qui sotto.
             </p>
           </div>
         ) : null}
@@ -535,7 +559,7 @@ export function TransactionDialog({
             <p className="text-xs text-muted-foreground">
               {reversal === 'Rimborso'
                 ? `È un rimborso: riduce la spesa di «${categoryLabel(categories, categoryId)}» invece di contare fra le entrate.`
-                : `È uno storno: riduce le entrate di «${categoryLabel(categories, categoryId)}» invece di contare fra le uscite.`}
+                : `È uno storno, cioè un’entrata restituita: riduce le entrate di «${categoryLabel(categories, categoryId)}» invece di contare fra le uscite.`}
             </p>
           ) : null}
           {transaction || categoryId ? null : (
@@ -615,7 +639,12 @@ export function TransactionDialog({
           )}
         >
           <CheckField
-            label="Eccezionale: resta nel saldo, non in medie e budget"
+            label={
+              direction === 'income'
+                ? 'Entrata fuori dal solito'
+                : 'Spesa fuori dal solito'
+            }
+            hint="Resta nel saldo, ma non pesa su totali, medie e budget. La ritrovi a parte, fra le eccezionali."
             checked={exceptional}
             onChange={setExceptional}
           />
@@ -647,7 +676,7 @@ export function TransactionDialog({
             onClick={() =>
               void act(
                 () => api('DELETE', `/transfers/${linked}`),
-                'Movimenti scollegati',
+                'Non sono più un trasferimento',
               ).then((ok) => ok && onClose())
             }
           >
@@ -663,7 +692,8 @@ export function TransactionDialog({
         </p>
       ) : (
         <CheckField
-          label="Escludi dai totali e dai budget"
+          label="Non contare nei totali"
+          hint="Resta nel saldo e nell’elenco, ma non conta in nessun totale né nei budget. Per esempio i soldi anticipati per un amico."
           checked={excluded}
           onChange={setExcluded}
         />
@@ -711,8 +741,8 @@ export function TransactionDialog({
             linked
               ? 'È un trasferimento: si elimina anche il movimento sull’altro conto, tranne se viene da un estratto conto.'
               : transaction.imported
-                ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Per non contarlo puoi escluderlo dai totali.'
-                : 'L’operazione non si può annullare.'
+                ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Se vuoi solo non contarlo, metti la spunta «Non contare nei totali».'
+                : 'Una volta eliminato non si può recuperare.'
           }
           confirmLabel="Elimina"
           onConfirm={async () => {

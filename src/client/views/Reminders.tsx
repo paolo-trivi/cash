@@ -445,7 +445,8 @@ export function Reminders() {
           <CardHeader className="border-b">
             <CardTitle>Scadenza per scadenza</CardTitle>
             <CardDescription>
-              Qui decidi le eccezioni. Valgono per tutti quelli che la vedono.
+              Qui cambi il promemoria di una sola scadenza. Vale per tutti
+              quelli che la vedono.
             </CardDescription>
           </CardHeader>
           <ul className="divide-y">

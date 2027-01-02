@@ -457,7 +457,7 @@ const editAccount: Flow = async (page, origin) => {
 
   await page.getByRole('button', { name: `Modifica ${name}` }).click();
   await balance.fill('5.000,10');
-  await dialog.getByText('Archiviato: non si propone').click();
+  await dialog.getByText('Archiviato', { exact: true }).click();
   await save();
   check(
     (await current()) === 5_000_10,

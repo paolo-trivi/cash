@@ -309,7 +309,8 @@ function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
         </span>
         {row.available ? null : (
           <span className="block text-xs text-destructive">
-            Non compreso nell’ultima autorizzazione.
+            Manca nell’ultima autorizzazione: alla prossima scegli anche questo,
+            sul sito della banca.
           </span>
         )}
         {account && skippedText(row.skipped) ? (
@@ -435,7 +436,7 @@ export function BankConnections({
         errors.length
           ? {
               type: 'error',
-              title: 'Aggiornamento incompleto',
+              title: 'Non tutto si è aggiornato',
               description: errors.join(' '),
             }
           : {
@@ -444,7 +445,7 @@ export function BankConnections({
                 ? `Aggiunti: ${movements(added)}`
                 : mine
                   ? 'Nessun movimento nuovo'
-                  : 'Quotazioni aggiornate',
+                  : 'Prezzi dei titoli aggiornati',
             },
       );
     });
@@ -635,7 +636,7 @@ export function BankConnections({
                 <h3 className="font-medium">Ricevute PayPal</h3>
                 <p className="text-xs text-muted-foreground">
                   {automation.lastReceiptAt
-                    ? `Ultima ricevuta letta il ${moment(automation.lastReceiptAt)}.`
+                    ? `Ultima ricevuta letta ${moment(automation.lastReceiptAt)}.`
                     : 'Nessuna ricevuta ancora. In Gmail crea un filtro per le email di PayPal che le inoltri a questo indirizzo:'}
                 </p>
                 {automation.receiptUnreadAt &&
@@ -643,8 +644,8 @@ export function BankConnections({
                   (automation.lastReceiptAt ?? '') ? (
                   <p className="text-xs text-destructive">
                     Una ricevuta arrivata {moment(automation.receiptUnreadAt)}{' '}
-                    non si legge: PayPal può aver cambiato formato. Dai nome e
-                    categoria a mano a quell’addebito.
+                    non si legge: forse PayPal ha cambiato le sue email. Scrivi
+                    a mano nome e categoria di quell’addebito.
                   </p>
                 ) : null}
                 <code className="text-xs break-all select-all">
@@ -671,7 +672,7 @@ export function BankConnections({
                   </h3>
                   <p className="text-xs text-muted-foreground">
                     {automation.bankApp === 'own'
-                      ? 'Salvata e cifrata.'
+                      ? 'Salvata e protetta.'
                       : 'La conserva chi ha installato Cash, nelle impostazioni di Cloudflare.'}
                   </p>
                 </div>
