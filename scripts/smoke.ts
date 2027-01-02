@@ -990,6 +990,15 @@ const spokenCharts: Flow = async (page, origin) => {
 
 // --- Panoramica (gruppo G2) ---
 
+/** Senza conti la Panoramica accoglie e propone le due strade per partire. */
+const welcome: Flow = async (page, origin) => {
+  for (const name of ['Crea un conto', 'Collega la banca']) {
+    await page.goto(origin);
+    await page.getByRole('button', { name }).click();
+    await page.waitForURL(`${origin}/conti`, { timeout: 15_000 });
+  }
+};
+
 /** Saldo, entrate e uscite si leggono senza scorrere, anche su un telefono piccolo. */
 const firstScreen: Flow = async (page, origin) => {
   const size = page.viewportSize()!;
@@ -1079,6 +1088,7 @@ async function usable(origin: string) {
     });
 
     await emptyAccounts(page, origin, errors);
+    await welcome(page, origin, errors);
     await page.goto(origin);
     const today = new Date().toISOString().slice(0, 10);
     await page.evaluate(async (date) => {

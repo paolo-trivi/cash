@@ -45,7 +45,7 @@ import {
   PersonPicker,
 } from '@/components/PersonView';
 import { RecurringActions } from '@/components/RecurringActions';
-import { EmptyState, PageHeader } from '@/components/shared';
+import { PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { ToDoRow } from '@/components/ToDo';
 import { TransactionDialog } from '@/components/TransactionDialog';
@@ -59,6 +59,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { Welcome } from '@/components/Welcome';
 import { bankAlerts } from '@/lib/bank-alerts';
 import { dueIt, monthIt, percent, periodIt } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
@@ -344,16 +345,7 @@ export function Dashboard() {
   const [editing, setEditing] = useState<Transaction>();
   const [importing, setImporting] = useState(false);
 
-  if (!accounts.length)
-    return (
-      <EmptyState
-        icon={Wallet}
-        title="Benvenuto in Cash"
-        description="Per iniziare crea il primo conto, per esempio Conto Famiglia o Contanti. Poi potrai aggiungere movimenti o importare un estratto conto."
-      >
-        <Button onClick={() => navigate('/conti')}>Crea un conto</Button>
-      </EmptyState>
-    );
+  if (!accounts.length) return <Welcome />;
 
   const own = inScope(accounts, scope);
   const ids = new Set(own.map((item) => item.id));
