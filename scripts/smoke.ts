@@ -879,6 +879,114 @@ const panels = [keepsWriting, explainsMissing, undoesNew];
 
 // ─── fine G5 ────────────────────────────────────────────────────────────────
 
+// --- Gruppo G6: Analisi e Patrimonio -------------------------------------
+
+/** Il mese «YYYY-MM» di tanti mesi fa. */
+const monthsAgo = (count: number) => {
+  const today = new Date();
+  return new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - count, 1),
+  )
+    .toISOString()
+    .slice(0, 7);
+};
+const shortMonth = (month: string) =>
+  new Intl.DateTimeFormat('it-IT', { month: 'short', timeZone: 'UTC' }).format(
+    new Date(`${month}-01T00:00:00Z`),
+  );
+
+/**
+ * Analisi si apre sugli ultimi 12 mesi e la tabella mostra il mese scorso: il
+ * 2 gennaio 2027, dicembre 2026. Scorre anche da tastiera.
+ */
+const analysisStart: Flow = async (page, origin) => {
+  const [account] = await accounts(page);
+  check(account, 'Analisi: manca il conto di prova.');
+  const last = monthsAgo(1);
+  await send(page, 'POST', 'transactions', {
+    ...movement(account.id, `${last}-15`, {
+      description: 'Spesa del mese scorso',
+      amount: -43_21,
+    }),
+  });
+  await page.goto(`${origin}/analisi`);
+  await page
+    .getByRole('button', { name: 'Periodo: Ultimi 12 mesi' })
+    .waitFor({ timeout: 15_000 })
+    .catch(() => {
+      throw new Error('Analisi: non si apre su «Ultimi 12 mesi».');
+    });
+  const table = page.getByRole('region', {
+    name: /^Uscite per categoria e mese/,
+  });
+  const heads = (await table.getByRole('columnheader').allInnerTexts()).map(
+    (text) => text.replace(/\s+/g, ' ').trim(),
+  );
+  const title = (month: string) => `${shortMonth(month)} ${month.slice(0, 4)}`;
+  check(
+    heads.length === 14 && heads[1] === title(monthsAgo(0)),
+    `Analisi: la tabella non parte dal mese in corso: ${heads.join(', ')}.`,
+  );
+  check(
+    heads[2] === title(last),
+    `Analisi: la seconda colonna è «${heads[2]}» invece di «${title(last)}».`,
+  );
+  // Il mese scorso si vede senza scorrere, con il suo importo.
+  const frame = (await table.boundingBox())!;
+  const column = (await table.getByRole('columnheader').nth(2).boundingBox())!;
+  check(
+    column.x + column.width <= frame.x + frame.width,
+    'Analisi: per vedere il mese scorso bisogna scorrere.',
+  );
+  check(
+    /\d\s€/.test(
+      await table
+        .getByRole('row', { name: /^Uscite/ })
+        .getByRole('cell')
+        .nth(1)
+        .innerText(),
+    ),
+    'Analisi: nel mese scorso non c’è nessun importo.',
+  );
+  check(
+    !/(^|\s)0,00\s€/.test(await table.innerText()),
+    'Analisi: una cella vuota dice «0,00 €» invece di «–».',
+  );
+  const scrolled = async () =>
+    Number(await table.evaluate((item) => Reflect.get(item, 'scrollLeft')));
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await sleep(500);
+  check((await scrolled()) > 0, 'Analisi: la tabella non scorre da tastiera.');
+};
+
+/** Ogni grafico ha un nome e si legge a parole; il Tab non entra nel disegno. */
+const spokenCharts: Flow = async (page, origin) => {
+  for (const path of ['/analisi', '/patrimonio']) {
+    await page.goto(origin + path);
+    const figures = page.getByRole('figure');
+    await figures.first().waitFor({ timeout: 15_000 });
+    await page.locator('.recharts-surface').first().waitFor();
+    check(
+      !(await page
+        .locator('svg[role="application"], svg[tabindex="0"]')
+        .count()),
+      `${path}: il disegno di un grafico si prende il Tab.`,
+    );
+    for (const figure of await figures.all()) {
+      const name = await figure.getAttribute('aria-label');
+      check(name, `${path}: un grafico non ha un nome.`);
+      check(
+        /(Minimo|Sempre) .*\d\s€/.test((await figure.textContent()) ?? ''),
+        `${path}: «${name}» non si legge a parole.`,
+      );
+    }
+  }
+};
+
+// --- Fine gruppo G6 ------------------------------------------------------
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -975,6 +1083,9 @@ async function usable(origin: string) {
       otherPages,
       lateFirst,
       ...panels,
+      // Gruppo G6.
+      analysisStart,
+      spokenCharts,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
