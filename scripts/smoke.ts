@@ -379,6 +379,102 @@ const MOVEMENT_FLOWS = [findOldMovement, askTransferOnce, emptyMovements];
 
 // --- Movimenti: fine -----------------------------------------------------
 
+// ---- Conti e banche (g4-conti) ----
+
+/** Senza conti la pagina offre i due modi per cominciare. */
+const emptyAccounts: Flow = async (page, origin) => {
+  await page.goto(`${origin}/conti`);
+  await page.getByRole('button', { name: 'Collega la tua banca' }).waitFor();
+  await page.getByRole('button', { name: 'Crea un conto' }).click();
+  await page.getByRole('dialog', { name: 'Nuovo conto' }).waitFor();
+  await page.goto(origin);
+};
+
+/** La procedura della banca si apre dal menu e dalla riga in cima a Conti. */
+const connectBank: Flow = async (page, origin) => {
+  await page.goto(`${origin}/conti`);
+  // Il server di prova non ha il segreto: si parte dalla preparazione.
+  const wizard = page.getByRole('dialog', { name: 'Prepara Cash' });
+  const opened = async (from: string) => {
+    await wizard
+      .getByText('Lo fa una volta sola chi ha installato Cash.')
+      .waitFor({ timeout: 15_000 })
+      .catch(() => {
+        throw new Error(`Collega una banca: non si apre ${from}.`);
+      });
+    await page.keyboard.press('Escape');
+    await wizard.waitFor({ state: 'hidden' });
+  };
+  await page.getByRole('button', { name: 'Altre azioni' }).click();
+  await page.getByRole('button', { name: 'Collega una banca' }).click();
+  await opened('dal menu');
+  await page
+    .getByRole('button', { name: 'Nessuna banca collegata' })
+    .filter({ visible: true })
+    .click();
+  await opened('dalla riga in cima');
+};
+
+/** Il saldo parte solo se la persona lo cambia, anche scritto «4.333,31». */
+const editAccount: Flow = async (page, origin) => {
+  const name = 'Conto da modificare';
+  const fields = {
+    name,
+    kind: 'bank',
+    bank: null,
+    ownerId: null,
+    archived: false,
+  };
+  const { id } = await send<{ id: string }>(page, 'POST', 'accounts', {
+    ...fields,
+    openingBalance: 4_333_31,
+  });
+  await page.goto(`${origin}/conti`);
+  const dialog = page.getByRole('dialog', { name: 'Modifica conto' });
+  const balance = dialog.getByLabel('Saldo attuale (€)');
+  const save = async (): Promise<{ balance?: number }> => {
+    const request = page.waitForRequest((item) => item.method() === 'PUT');
+    await dialog.getByRole('button', { name: 'Salva' }).click();
+    const body = (await request).postDataJSON() as { balance?: number };
+    await dialog.waitFor({ state: 'hidden', timeout: 15_000 });
+    return body;
+  };
+  const current = async () =>
+    (await accounts(page)).find((item) => item.id === id)!.balance;
+
+  await page.getByRole('button', { name: `Modifica ${name}` }).click();
+  const shown = await balance.inputValue();
+  check(shown === '4.333,31', `Modifica conto: il saldo appare «${shown}».`);
+  check(
+    !('balance' in (await save())),
+    'Modifica conto: il saldo parte anche se nessuno lo tocca.',
+  );
+  check(
+    (await current()) === 4_333_31,
+    'Modifica conto: il saldo è cambiato senza toccarlo.',
+  );
+
+  await page.getByRole('button', { name: `Modifica ${name}` }).click();
+  await balance.fill('5.000,10');
+  await dialog.getByText('Archiviato: non si propone').click();
+  await save();
+  check(
+    (await current()) === 5_000_10,
+    'Modifica conto: il saldo nuovo non è stato salvato.',
+  );
+
+  // Archiviato, sta nel gruppo chiuso in fondo.
+  const edit = page.getByRole('button', { name: `Modifica ${name}` });
+  await edit.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: /^Archiviati \(1\)/ }).click();
+  await edit.waitFor();
+  await send(page, 'DELETE', `accounts/${id}`);
+};
+
+const ACCOUNT_FLOWS = [connectBank, editAccount];
+
+// ---- fine Conti e banche ----
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -400,6 +496,7 @@ async function usable(origin: string) {
         errors.push(`${response.status()} ${response.url()}`);
     });
 
+    await emptyAccounts(page, origin, errors);
     await page.goto(origin);
     const today = new Date().toISOString().slice(0, 10);
     await page.evaluate(async (date) => {
@@ -465,6 +562,7 @@ async function usable(origin: string) {
       importTwice,
       hiddenAmounts,
       ...MOVEMENT_FLOWS,
+      ...ACCOUNT_FLOWS,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
