@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ChartLine,
+  ChevronDown,
   House,
   Plus,
   Trash2,
@@ -322,11 +323,18 @@ function Result({
         ) : null}
       </dl>
       {coupons.length ? (
-        <details className="text-sm">
-          <summary className="cursor-pointer py-1 text-muted-foreground">
-            Cedole e dividendi ({coupons.length})
+        <details className="group -my-2 border-y">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70 [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 flex-1 font-medium">
+              Cedole e dividendi
+            </span>
+            <span className="text-muted-foreground">{coupons.length}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            />
           </summary>
-          <ul className="mt-2 grid gap-1.5">
+          <ul className="grid gap-2 pb-3">
             {coupons.map((item) => (
               <li
                 key={`${item.date}:${item.estimated}:${item.amount}`}
@@ -347,17 +355,18 @@ function Result({
         </details>
       ) : null}
       <div className="grid gap-1 text-xs text-muted-foreground">
-        {received ? (
+        {received && estimated ? (
           <p>
-            Le cedole sono già tra le entrate del conto: qui non si sommano due
-            volte.
+            Le cedole ricevute sono già tra le entrate del conto;{' '}
+            <Amount cents={estimated} /> sono una stima, tasse già tolte, per il
+            tempo prima dei tuoi movimenti.
           </p>
-        ) : null}
-        {estimated ? (
+        ) : received ? (
+          <p>Le cedole ricevute sono già tra le entrate del conto.</p>
+        ) : estimated ? (
           <p>
-            <Amount cents={estimated} /> sono stimati: cedole precedenti ai
-            movimenti in Cash, calcolate dal nominale al netto del 12,5% di
-            tasse.
+            Le cedole sono una stima, tasse già tolte, per il tempo prima dei
+            tuoi movimenti.
           </p>
         ) : null}
         {gain === null ? (
@@ -443,7 +452,8 @@ function InvestmentCard({
           />
         ) : null}
         <Result account={account} result={result} />
-        <div className="flex flex-wrap gap-2">
+        {/* Tre azioni uguali: sul telefono si dividono la riga. */}
+        <div className="flex flex-wrap gap-2 max-md:*:flex-1 max-md:*:px-2">
           <Button
             variant="outline"
             size="sm"
@@ -456,7 +466,7 @@ function InvestmentCard({
           </Button>
           {account.count ? (
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => navigate(`/movimenti?conto=${account.id}`)}
             >
@@ -470,6 +480,13 @@ function InvestmentCard({
     </Card>
   );
 }
+
+/** In mezza riga di un telefono stretto un mutuo andrebbe a capo prima di «€». */
+const Half = ({ cents }: { cents: number }) => (
+  <span className="max-[389px]:text-lg">
+    <Amount cents={cents} />
+  </span>
+);
 
 export function WealthView() {
   const { accounts, scope, reload } = useStore();
@@ -495,13 +512,16 @@ export function WealthView() {
   const own = inScope(accounts, scope);
   if (!own.length)
     return (
-      <EmptyState
-        icon={ChartLine}
-        title="Nessun conto"
-        description="Crea i conti per vedere come cambia il patrimonio nel tempo."
-      >
-        <Button onClick={() => navigate('/conti')}>Crea un conto</Button>
-      </EmptyState>
+      <>
+        <PageHeader title="Patrimonio" />
+        <EmptyState
+          icon={ChartLine}
+          title="Nessun conto"
+          description="Crea i conti per vedere come cambia il patrimonio nel tempo."
+        >
+          <Button onClick={() => navigate('/conti')}>Crea un conto</Button>
+        </EmptyState>
+      </>
     );
   if (!wealth)
     return (
@@ -570,14 +590,14 @@ export function WealthView() {
         <StatCard
           title="Investimenti"
           icon={TrendingUp}
-          value={<Amount cents={now.investments} />}
+          value={<Half cents={now.investments} />}
         >
           {change('investments')}
         </StatCard>
         <StatCard
           title="Mutui e prestiti"
           icon={House}
-          value={<Amount cents={now.debts} />}
+          value={<Half cents={now.debts} />}
         >
           {change('debts')}
         </StatCard>
@@ -587,28 +607,42 @@ export function WealthView() {
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Patrimonio nel tempo</CardTitle>
-          <CardDescription>Conti e investimenti, meno i debiti</CardDescription>
+          <CardDescription>
+            Conti e investimenti, meno i debiti
+            {history.points.length > 1
+              ? `, dal ${dateIt(then.date)} a oggi`
+              : ''}
+          </CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-3">
-          <TrendLine
-            label="Patrimonio nel tempo"
-            solidFrom={history.knownFrom}
-            points={history.points.map((item) => ({
-              date: item.date,
-              value: item.net,
-              details: [
-                ['Disponibile', item.available],
-                ['Investimenti', item.investments],
-                ['Debiti', item.debts],
-              ],
-            }))}
-          />
+          {history.points.length > 1 ? (
+            <TrendLine
+              label="Patrimonio nel tempo"
+              solidFrom={history.knownFrom}
+              points={history.points.map((item) => ({
+                date: item.date,
+                value: item.net,
+                details: [
+                  ['Disponibile', item.available],
+                  ['Investimenti', item.investments],
+                  ['Debiti', item.debts],
+                ],
+              }))}
+            />
+          ) : (
+            <p className="text-muted-foreground">
+              La linea comincia domani: Cash ricorda il valore di ogni giorno e
+              qui vedrai come cambia.
+            </p>
+          )}
           {history.partial.length ? (
             <p className="text-xs text-muted-foreground">
-              Nel tratto tratteggiato manca il valore di allora di alcuni conti
-              e si usa il più vecchio che Cash conosce:{' '}
+              Il tratto tratteggiato è una stima: Cash conosce{' '}
               {history.partial
-                .map((item) => `${names.get(item.id)} dal ${dateIt(item.from)}`)
+                .map(
+                  (item) =>
+                    `${names.get(item.id)} solo dal ${dateIt(item.from)}`,
+                )
                 .join(', ')}
               .
             </p>
