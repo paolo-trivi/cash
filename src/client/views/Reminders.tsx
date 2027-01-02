@@ -79,14 +79,15 @@ function ToggleRow({
   const id = useId();
   return (
     <div className="py-3.5 first:pt-0 last:pb-0">
-      <div className="flex items-center gap-3">
+      {/* Si accende toccando la riga intera, non solo l'interruttore. */}
+      <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-3 select-none">
         <span className="min-w-0 flex-1">
-          <span id={id} className="block text-sm font-medium">
+          <span id={id} className="block font-medium md:text-sm">
             {label}
           </span>
           <span
             id={`${id}-hint`}
-            className="block text-xs text-muted-foreground"
+            className="block text-sm text-muted-foreground md:text-xs"
           >
             {hint}
           </span>
@@ -97,7 +98,7 @@ function ToggleRow({
           checked={checked}
           onCheckedChange={onChange}
         />
-      </div>
+      </label>
       {children}
     </div>
   );
@@ -113,11 +114,11 @@ function DayChips({
   return (
     <fieldset>
       <legend className="mb-2 text-sm font-medium">Quanto prima</legend>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
         {REMINDER_DAYS.map((days) => (
           <label
             key={days}
-            className="grid h-[2.75rem] cursor-pointer place-items-center rounded-lg border text-sm font-medium transition-colors select-none has-checked:border-primary has-checked:bg-primary/20 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:h-9"
+            className="grid h-[2.75rem] cursor-pointer place-items-center rounded-lg border px-1 text-center leading-tight font-medium transition-colors motion-reduce:transition-none select-none has-checked:border-primary has-checked:bg-primary/20 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:h-9 md:text-sm"
           >
             <input
               type="checkbox"

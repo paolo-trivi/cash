@@ -207,9 +207,9 @@ export function Categories() {
             className="max-md:gap-1 max-md:py-1.5"
           >
             <CardHeader>
-              <CardTitle className="flex min-w-0 items-center gap-2 max-md:min-h-[2.75rem] max-md:text-base">
+              <CardTitle className="@max-[14rem]/card-header:col-span-2 flex min-w-0 items-center gap-2 max-md:min-h-[2.75rem] max-md:text-base">
                 <CategoryTile categories={categories} id={parent.id} />
-                <span className="min-w-0 truncate">{parent.name}</span>
+                <span className="min-w-0 break-words">{parent.name}</span>
                 {parent.income ? (
                   <Badge variant="secondary">Entrate</Badge>
                 ) : null}
@@ -217,7 +217,8 @@ export function Categories() {
                   <Badge variant="secondary">Esclusa</Badge>
                 ) : null}
               </CardTitle>
-              <CardAction>
+              {/* Con il testo molto ingrandito i pulsanti scendono sotto al nome. */}
+              <CardAction className="@max-[14rem]/card-header:col-start-1 @max-[14rem]/card-header:row-start-2 @max-[14rem]/card-header:justify-self-start">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -247,11 +248,12 @@ export function Categories() {
                     key={child.id}
                     variant="secondary"
                     size="xs"
+                    className="max-w-full max-md:h-[2.75rem]"
                     onClick={() =>
                       setDialog({ kind: 'category', category: child })
                     }
                   >
-                    {child.name}
+                    <span className="truncate">{child.name}</span>
                   </Button>
                 ))}
               </CardContent>
