@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { RotateCw } from 'lucide-react';
-import { localDate } from '@domain/dates';
+import { type DateRange, localDate } from '@domain/dates';
 import type { Bootstrap, Transaction } from '@domain/model';
 import { FAMILY, inScope, scopes, type Scope } from '@domain/owners';
 import {
@@ -36,6 +36,8 @@ interface Store extends Bootstrap {
   setScope: (scope: Scope) => void;
   /** I movimenti letti: almeno l'anno, il periodo e quello prima. */
   loaded: Transaction[];
+  /** Da che giorno a che giorno `loaded` è completo. */
+  loadedRange: DateRange;
   /** Tutti i movimenti dell'anno scelto. */
   transactions: Transaction[];
   /** Solo quelli che contano nei totali della famiglia. */
@@ -196,6 +198,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         : FAMILY,
       setScope,
       loaded,
+      loadedRange: { from: state.from, to: state.to },
       transactions,
       counted: countedTransactions(
         transactions.filter((item) => family.has(item.accountId)),
