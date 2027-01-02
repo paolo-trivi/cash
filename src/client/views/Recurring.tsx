@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { cn } from 'cn';
 import {
   CalendarClock,
   CalendarDays,
   CalendarPlus,
+  ChevronRight,
   Repeat,
   TrendingUp,
+  type LucideIcon,
 } from 'lucide-react';
 import { localDate, shiftDays } from '@domain/dates';
 import type { Recurring, Suggestion } from '@domain/model';
 import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
+import { dueGroups } from '@domain/schedule';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { RecurringDialog } from '@/components/RecurringDialog';
@@ -18,12 +21,7 @@ import { RecurringActions } from '@/components/RecurringActions';
 import { EmptyState, PageHeader, Segmented } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { dateIt, dueIt, FREQUENCY_LABELS, leadIt, monthIt } from '@/lib/format';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -33,67 +31,149 @@ import { useStore } from '@/lib/store';
 /** Un aumento resta segnalato per tre mesi. */
 const NEWS_DAYS = 90;
 
-function Suggestions({ items }: { items: Suggestion[] }) {
+/** Le proposte di Cash: una riga sola, che si apre quando serve. */
+function Suggestions({
+  items,
+  open,
+  onToggle,
+}: {
+  items: Suggestion[];
+  open: boolean;
+  onToggle: () => void;
+}) {
   const { act, categories } = useStore();
+  const id = useId();
   if (!items.length) return null;
   return (
-    <Card className="gap-0 pb-0">
-      <CardHeader className="border-b">
-        <CardTitle>Trovate nei movimenti</CardTitle>
-        <CardDescription>
-          Pagamenti che si ripetono. Se ne scarti uno, Cash non lo ripropone.
-        </CardDescription>
-      </CardHeader>
-      <ul className="divide-y">
-        {items.map((item) => {
-          const path = `/suggestions/${encodeURIComponent(item.merchant)}`;
-          return (
-            <li
-              key={item.merchant}
-              className="flex flex-wrap items-center gap-3 px-4 py-3"
-            >
-              <span className="min-w-40 flex-1">
-                <span className="block font-medium">{item.description}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {[
-                    FREQUENCY_LABELS[item.frequency],
-                    `${item.payments} pagamenti`,
-                    categoryLabel(categories, item.categoryId),
-                  ].join(' · ')}
+    <Card className="gap-0 py-0">
+      <h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          className="flex min-h-12 w-full items-center gap-2 px-4 py-2 text-left font-medium outline-none hover:bg-muted/40 focus-visible:bg-muted active:bg-muted/60"
+          onClick={onToggle}
+        >
+          <Repeat
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0 flex-1">
+            {items.length === 1
+              ? 'Trovato 1 pagamento che si ripete'
+              : `Trovati ${items.length} pagamenti che si ripetono`}
+          </span>
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              'size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+              open && 'rotate-90',
+            )}
+          />
+        </button>
+      </h2>
+      <div id={id} hidden={!open} className="border-t">
+        <p className="px-4 pt-3 pb-1 text-muted-foreground">
+          Cash li ha visti nei movimenti. Aggiungi quelli da seguire; se ne
+          scarti uno, non lo ripropone.
+        </p>
+        <ul className="divide-y">
+          {items.map((item) => {
+            const path = `/suggestions/${encodeURIComponent(item.merchant)}`;
+            return (
+              <li
+                key={item.merchant}
+                className="flex flex-wrap items-center gap-3 px-4 py-3"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{item.description}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {[
+                      FREQUENCY_LABELS[item.frequency],
+                      `${item.payments} pagamenti`,
+                      categoryLabel(categories, item.categoryId),
+                    ].join(' · ')}
+                  </span>
                 </span>
-              </span>
-              <span className="font-medium tabular-nums">
-                {item.variable ? 'circa ' : ''}
-                <Amount cents={item.amount} />
-              </span>
-              <span className="flex gap-2 max-md:w-full max-md:*:flex-1">
-                <Button
-                  size="sm"
-                  aria-label={`Aggiungi ${item.description}`}
-                  onClick={() =>
-                    void act(
-                      () => api('POST', `${path}/accept`, {}),
-                      'Scadenza aggiunta',
-                    )
-                  }
-                >
-                  Aggiungi
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Scarta ${item.description}`}
-                  onClick={() =>
-                    void act(() => api('DELETE', path), 'Proposta scartata')
-                  }
-                >
-                  Scarta
-                </Button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+                <span className="font-medium tabular-nums">
+                  {item.variable ? 'circa ' : ''}
+                  <Amount cents={item.amount} />
+                </span>
+                <span className="flex gap-2 max-md:w-full max-md:*:flex-1">
+                  <Button
+                    size="sm"
+                    aria-label={`Aggiungi ${item.description}`}
+                    onClick={() =>
+                      void act(
+                        () => api('POST', `${path}/accept`, {}),
+                        'Scadenza aggiunta',
+                      )
+                    }
+                  >
+                    Aggiungi
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Scarta ${item.description}`}
+                    onClick={() =>
+                      void act(() => api('DELETE', path), 'Proposta scartata')
+                    }
+                  >
+                    Scarta
+                  </Button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </Card>
+  );
+}
+
+interface Stat {
+  title: string;
+  icon: LucideIcon;
+  cents: number;
+  note?: string;
+  /** Sul telefono titolo e nota stanno in una riga. */
+  short?: string;
+}
+/** Sul telefono i numeri stanno stretti: la pagina serve a vedere cosa scade. */
+function Stats({ items }: { items: Stat[] }) {
+  const isMobile = useIsMobile();
+  if (!isMobile)
+    return (
+      <StatGroup label="Spese fisse">
+        {items.map(({ title, icon, cents, note }) => (
+          <StatCard
+            key={title}
+            title={title}
+            icon={icon}
+            value={<Amount cents={cents} />}
+          >
+            {note}
+          </StatCard>
+        ))}
+      </StatGroup>
+    );
+  return (
+    <Card role="group" aria-label="Spese fisse" className="gap-0 py-0">
+      <dl className="grid grid-cols-2">
+        {items.map(({ title, short = title, cents }) => (
+          // L'ombra disegna le linee, come nei riquadri grandi.
+          <div
+            key={title}
+            className="min-w-0 px-4 py-1.5 shadow-[-1px_-1px_0_var(--border)]"
+          >
+            <dt className="text-xs text-muted-foreground">{short}</dt>
+            <dd className="text-base leading-snug font-semibold tracking-tight wrap-anywhere tabular-nums">
+              <Amount cents={cents} />
+            </dd>
+          </div>
+        ))}
+      </dl>
     </Card>
   );
 }
@@ -195,25 +275,6 @@ function RecurringRow({
 
 type Order = 'date' | 'category';
 
-/** Per data: prima quelle in ritardo, poi mese per mese, in fondo le sospese. */
-function byDate(items: Recurring[], today: string): [string, Recurring[]][] {
-  const groups = new Map<string, Recurring[]>();
-  const sorted = [...items].sort(
-    (a, b) =>
-      Number(b.active) - Number(a.active) ||
-      a.nextDate.localeCompare(b.nextDate),
-  );
-  for (const item of sorted) {
-    const label = !item.active
-      ? 'Sospese'
-      : isLate(item, today)
-        ? 'In ritardo'
-        : monthIt(item.nextDate.slice(0, 7));
-    groups.set(label, [...(groups.get(label) ?? []), item]);
-  }
-  return [...groups];
-}
-
 const yearly = (items: Recurring[]) =>
   items.reduce((sum, item) => sum + yearlyAmount(item), 0);
 
@@ -224,6 +285,8 @@ export function RecurringView() {
   const [order, setOrder] = useState<Order>(() =>
     isMobile ? 'date' : 'category',
   );
+  // Senza scadenze le proposte sono la cosa da fare: si vedono già aperte.
+  const [showProposals, setShowProposals] = useState(!recurring.length);
   const today = localDate();
   const children = new Set(
     accounts.filter((item) => item.child).map((item) => item.id),
@@ -261,6 +324,20 @@ export function RecurringView() {
       Number(b[0]!.active) - Number(a[0]!.active) || yearly(a) - yearly(b),
   );
 
+  // Per data vengono dopo ciò che scade adesso: prima del primo mese futuro.
+  const dated = dueGroups(recurring, today);
+  const future = dated.findIndex(
+    ({ key }) => key !== 'late' && key > today.slice(0, 7),
+  );
+  const proposals = (
+    <Suggestions
+      key="proposals"
+      items={suggestions}
+      open={showProposals}
+      onToggle={() => setShowProposals(!showProposals)}
+    />
+  );
+
   return (
     <>
       <PageHeader
@@ -274,36 +351,34 @@ export function RecurringView() {
         ]}
       />
       {recurring.length ? (
-        <StatGroup label="Spese fisse">
-          <StatCard
-            title="In media al mese"
-            icon={Repeat}
-            value={<Amount cents={Math.round(-yearly(expenses) / 12)} />}
-          />
-          <StatCard
-            title="All’anno"
-            icon={CalendarClock}
-            value={<Amount cents={-yearly(expenses)} />}
-          />
-          <StatCard
-            title="Entro 30 giorni"
-            icon={CalendarDays}
-            value={
-              <Amount
-                cents={-soon.reduce((sum, item) => sum + item.amount, 0)}
-              />
-            }
-          />
-          <StatCard
-            title="Rincari"
-            icon={TrendingUp}
-            value={<Amount cents={increase} />}
-          >
-            in più all’anno
-          </StatCard>
-        </StatGroup>
+        <Stats
+          items={[
+            {
+              title: 'In media al mese',
+              icon: Repeat,
+              cents: Math.round(-yearly(expenses) / 12),
+            },
+            {
+              title: 'All’anno',
+              icon: CalendarClock,
+              cents: -yearly(expenses),
+            },
+            {
+              title: 'Entro 30 giorni',
+              icon: CalendarDays,
+              cents: -soon.reduce((sum, item) => sum + item.amount, 0),
+            },
+            {
+              title: 'Rincari',
+              icon: TrendingUp,
+              cents: increase,
+              note: 'in più all’anno',
+              short: 'Rincari all’anno',
+            },
+          ]}
+        />
       ) : null}
-      <Suggestions items={suggestions} />
+      {order === 'category' || !recurring.length ? proposals : null}
       {recurring.length ? (
         <>
           <div className="md:w-80">
@@ -319,41 +394,47 @@ export function RecurringView() {
             />
           </div>
           {order === 'date'
-            ? byDate(recurring, today).map(([label, items]) => (
-                <Card key={label} className="gap-0 py-0">
-                  <h2 className="flex items-baseline justify-between gap-3 border-b px-4 py-3">
-                    <span
-                      className={cn(
-                        'text-base font-semibold',
-                        label === 'In ritardo' && 'text-destructive',
+            ? dated
+                .map(({ key, items }) => (
+                  <Card key={key} className="gap-0 py-0">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b px-4 py-3 max-md:py-2.5">
+                      <h2
+                        className={cn(
+                          'text-base font-semibold',
+                          key === 'late' && 'text-destructive',
+                        )}
+                      >
+                        {key === 'late'
+                          ? 'In ritardo'
+                          : key === 'paused'
+                            ? 'Sospese'
+                            : monthIt(key)}
+                      </h2>
+                      {key === 'paused' ? null : (
+                        <span className="text-sm text-muted-foreground tabular-nums">
+                          <Amount
+                            cents={items.reduce(
+                              (sum, item) => sum + item.amount,
+                              0,
+                            )}
+                          />
+                        </span>
                       )}
-                    >
-                      {label}
-                    </span>
-                    {items[0]!.active ? (
-                      <span className="text-sm text-muted-foreground tabular-nums">
-                        <Amount
-                          cents={items.reduce(
-                            (sum, item) => sum + item.amount,
-                            0,
-                          )}
+                    </div>
+                    <ul className="divide-y">
+                      {items.map((item) => (
+                        <RecurringRow
+                          key={item.id}
+                          item={item}
+                          today={today}
+                          showCategory
+                          onEdit={() => setDialog({ item })}
                         />
-                      </span>
-                    ) : null}
-                  </h2>
-                  <ul className="divide-y">
-                    {items.map((item) => (
-                      <RecurringRow
-                        key={item.id}
-                        item={item}
-                        today={today}
-                        showCategory
-                        onEdit={() => setDialog({ item })}
-                      />
-                    ))}
-                  </ul>
-                </Card>
-              ))
+                      ))}
+                    </ul>
+                  </Card>
+                ))
+                .toSpliced(future < 0 ? dated.length : future, 0, proposals)
             : sorted.map(([label, items]) => {
                 const id = items[0]!.active ? items[0]!.categoryId : null;
                 return (
