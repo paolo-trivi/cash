@@ -7,7 +7,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
-import { inScope } from '@domain/owners';
+import { inScope, isChildScope } from '@domain/owners';
 import { useConnectionName } from '@/components/AutomationCard';
 import { BottomSheet } from '@/components/BottomSheet';
 import { ChildUseCard } from '@/components/ChildUse';
@@ -15,7 +15,7 @@ import { UnusualCard } from '@/components/Exceptional';
 import { LinkRow } from '@/components/LinkRow';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { bankAlerts, othersFine } from '@/lib/bank-alerts';
+import { bankAlerts, banksInScope, othersFine } from '@/lib/bank-alerts';
 import { childQuestions, toDo } from '@/lib/overview';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
@@ -69,7 +69,8 @@ function Notice({
 
 /**
  * Tutto ciò che aspetta una risposta, in una riga. Le banche e i giroconti
- * riguardano la famiglia; le domande, i conti che si stanno guardando.
+ * riguardano la famiglia, e nella vista di un figlio sarebbero fuori posto; le
+ * domande, i conti che si stanno guardando.
  */
 export function ToDoRow() {
   const store = useStore();
@@ -79,8 +80,13 @@ export function ToDoRow() {
   const ids = new Set(inScope(accounts, scope).map((item) => item.id));
   const ours = <T extends { accountId: string }>(items: T[]) =>
     items.filter((item) => ids.has(item.accountId));
-  const banks = bankAlerts(accounts, automation, nameOf);
-  const transfers = transferHints.latest ? transferHints.count : 0;
+  const read = banksInScope(accounts, automation, scope);
+  const banks = bankAlerts(read.accounts, read.automation, nameOf);
+  // Di chi sono i giroconti non si sa: il server dice solo quanti sono.
+  const transfers =
+    transferHints.latest && !isChildScope(accounts, scope)
+      ? transferHints.count
+      : 0;
   const proposals = ours(store.suggestions).length;
   const unusual = ours(store.unusual);
   const { count, title, detail, urgent } = toDo({
@@ -115,7 +121,7 @@ export function ToDoRow() {
                 icon={TriangleAlert}
                 urgent={urgent}
                 lines={banks.map((item) => item.text)}
-                {...(othersFine(automation.connections)
+                {...(othersFine(read.automation.connections)
                   ? { note: 'Le altre banche sono aggiornate.' }
                   : {})}
                 action="Vai ai conti"
@@ -135,7 +141,8 @@ export function ToDoRow() {
                 action="Controlla"
                 onClick={() =>
                   navigate(
-                    `/movimenti?tipo=da-confermare&periodo=${transferHints.latest!.slice(0, 4)}`,
+                    // Sono di tutta la famiglia, qualunque sia la vista.
+                    `/movimenti?tipo=da-confermare&conto=&periodo=${transferHints.latest!.slice(0, 4)}`,
                   )
                 }
               />

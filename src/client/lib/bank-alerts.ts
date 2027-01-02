@@ -12,6 +12,7 @@ import type {
   BankAccount,
   BankConnection,
 } from '@domain/model';
+import { inScope, isChildScope, type Scope } from '@domain/owners';
 import { dateIt, dateShort } from './format';
 
 /** Da quanti giorni prima della fine si chiede di rinnovare l'autorizzazione. */
@@ -53,6 +54,32 @@ export interface BankAlert {
   short: string;
   /** I movimenti non arrivano più, o stanno per smettere. */
   urgent: boolean;
+}
+
+/**
+ * Chi guarda i soldi di un figlio vede solo le banche da cui arrivano: le
+ * altre sono della famiglia, e si trovano nella sua vista.
+ */
+export function banksInScope(
+  accounts: Account[],
+  automation: Pick<Automation, 'connections' | 'bankAccounts' | 'dailyAt'>,
+  scope: Scope,
+) {
+  if (!isChildScope(accounts, scope)) return { accounts, automation };
+  const own = inScope(accounts, scope);
+  const bankAccounts = automation.bankAccounts.filter((row) =>
+    own.some((item) => item.id === row.accountId),
+  );
+  return {
+    accounts: own,
+    automation: {
+      dailyAt: automation.dailyAt,
+      bankAccounts,
+      connections: automation.connections.filter((item) =>
+        bankAccounts.some((row) => row.connectionId === item.id),
+      ),
+    },
+  };
 }
 
 /** Quando una banca non si aggiorna più, sta per smettere o non torna. */

@@ -328,7 +328,9 @@ function BalanceNote() {
     const name = scopes(accounts, members).find(
       (item) => item.value === scope,
     )?.label;
-    return scope === SHARED ? 'Solo i conti comuni' : `Solo i conti di ${name}`;
+    return scope === SHARED
+      ? 'Solo i conti in comune'
+      : `Solo i conti di ${name}`;
   }
   const [oldest] = automation.connections
     .flatMap((item) => item.lastSyncAt ?? [])
