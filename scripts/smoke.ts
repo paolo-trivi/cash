@@ -664,6 +664,93 @@ const otherPages: Flow = async (page, origin) => {
 };
 
 /* ---- G7 · Avvio, testo grande e Altro: fine ---- */
+// --- G3 Scadenze -----------------------------------------------------------
+/** In Scadenze si vede subito cosa è in ritardo, prima delle proposte di Cash. */
+const lateFirst: Flow = async (page, origin) => {
+  const [account] = await accounts(page);
+  check(account, 'Scadenze: manca il conto di prova.');
+  const day = (offset: number) =>
+    new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+  // Senza scadenze il pulsante apre lo stesso modulo dell'icona in alto.
+  await page.goto(`${origin}/scadenze`);
+  await page.getByRole('button', { name: 'Aggiungi una scadenza' }).click();
+  await page.getByRole('dialog', { name: 'Nuova scadenza' }).waitFor();
+
+  for (const name of ['Musica Demo', 'Fibra Demo'])
+    for (const offset of [-95, -65, -35, -5])
+      await send(page, 'POST', 'transactions', {
+        ...movement(account.id, day(offset), {
+          description: name,
+          amount: -9_99,
+        }),
+      });
+  for (const [description, offset] of [
+    ['Tassa in ritardo', -3],
+    ['Tassa lontana', 120],
+  ] as const)
+    await send(page, 'POST', 'recurring', {
+      id: crypto.randomUUID(),
+      description,
+      amount: -50_00,
+      accountId: account.id,
+      categoryId: null,
+      paidBy: null,
+      frequency: 'yearly',
+      nextDate: day(offset),
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+      remindDays: null,
+    });
+
+  await page.goto(`${origin}/scadenze`);
+  const found = page.getByRole('button', { name: /^Trovati 2 pagamenti/ });
+  await found.waitFor();
+  // Sopra la barra in basso, senza scorrere.
+  const bar = await page
+    .getByRole('button', { name: 'Nuovo movimento' })
+    .filter({ visible: true })
+    .last()
+    .boundingBox();
+  const late = page.getByRole('button', { name: 'Registra Tassa in ritardo' });
+  for (const target of [
+    page.getByRole('heading', { name: 'In ritardo' }),
+    page.getByRole('button', { name: 'Modifica Tassa in ritardo' }),
+    late,
+  ]) {
+    const box = await target.boundingBox();
+    check(
+      bar && box && box.y >= 0 && box.y + box.height <= bar.y,
+      `Scadenze: quella in ritardo non sta nel primo schermo (${box?.y} px).`,
+    );
+  }
+  check(
+    (await page.getByText(/^Da pagare\s*50,00/).count()) === 2,
+    'Scadenze: i gruppi non dicono quanto c’è da pagare.',
+  );
+  // Lontana: si registra ancora, ma il pulsante non è in evidenza.
+  const early = { name: 'Registra in anticipo Tassa lontana' };
+  check(
+    (await page.getByRole('button', early).count()) === 1 &&
+      !(await page
+        .getByRole('button', { name: 'Registra Tassa lontana' })
+        .count()),
+    'Scadenze: «Registra» è in evidenza anche su una scadenza lontana.',
+  );
+
+  // Le proposte si aprono toccando la riga, con le stesse azioni.
+  const add = page.getByRole('button', { name: 'Aggiungi Musica Demo' });
+  check(!(await add.isVisible()), 'Scadenze: le proposte sono già aperte.');
+  await found.click();
+  await add.click();
+  await page
+    .getByRole('button', { name: 'Modifica Musica Demo' })
+    .waitFor({ timeout: 15_000 });
+};
+// --- fine G3 Scadenze ------------------------------------------------------
 
 async function usable(origin: string) {
   const browser = await chromium.launch(
@@ -759,6 +846,7 @@ async function usable(origin: string) {
       bigText,
       touchAreas,
       otherPages,
+      lateFirst,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
