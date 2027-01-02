@@ -1,3 +1,4 @@
+import { HISTORY_DAYS } from '../src/domain/bank-health';
 import { categorizer, type Categorized } from '../src/domain/categorize';
 import { italianDate, shiftDays } from '../src/domain/dates';
 import type {
@@ -34,8 +35,6 @@ import { updateRecurring } from './recurring';
 import { forgetPages, HISTORY_PENDING, historyUntil } from './bank-history';
 
 export const SOURCE = 'Open banking';
-/** Oltre i 90 giorni molte banche chiedono una nuova conferma. */
-const MAX_HISTORY_DAYS = 89;
 /** Ogni lettura riprende da due settimane prima: alcune operazioni arrivano tardi. */
 const OVERLAP_DAYS = 14;
 
@@ -516,7 +515,7 @@ async function syncAccount(
     )
     .bind(accountId)
     .first<{ date: string | null }>();
-  const oldest = shiftDays(today, -MAX_HISTORY_DAYS);
+  const oldest = shiftDays(today, -HISTORY_DAYS);
   const known = target.syncedTo ?? last?.date;
   const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
   const from = resumed > oldest ? resumed : oldest;
@@ -660,7 +659,9 @@ async function recordCoverage(
       .run();
 }
 
-/** Le letture dopo quella del mattino, che è in `runDaily`. */
+/** Il lavoro del mattino, `runDaily`. Gli orari sono UTC. */
+export const DAILY_CRON = '15 5 * * *';
+/** Le letture dopo quella del mattino. */
 export const BANKS_CRON = '15 11,16,20 * * *';
 /** Oltre, anche un limite della banca diventa un problema da mostrare. */
 const QUIET_HOURS = 36;
@@ -1002,6 +1003,13 @@ export async function runDaily(env: Env): Promise<void> {
   ]);
   for (const result of results)
     if (result.status === 'rejected') console.error(result.reason);
+  // Una banca in errore ha già il suo avviso: qui si segna che il lavoro è
+  // arrivato in fondo. Se questa data invecchia, la Panoramica lo dice.
+  if (results.every((result) => result.status === 'fulfilled'))
+    await env.DB.prepare(
+      `INSERT INTO settings (key, value) VALUES ('daily_at', datetime('now'))
+        ON CONFLICT DO UPDATE SET value = excluded.value`,
+    ).run();
 }
 
 export const redirectUrl = (origin: string) => `${origin}/api/bank/callback`;
@@ -1281,7 +1289,7 @@ export async function automationState(
   me?: Member,
 ): Promise<Automation> {
   const db = env.DB;
-  const [connections, accounts, confirmation, receipt] = (await db.batch([
+  const [connections, accounts, settings, receipt] = (await db.batch([
     db.prepare(`SELECT l.id, l.bank, l.member_id AS memberId,
         l.valid_until AS validUntil, l.last_sync_at AS lastSyncAt,
         l.last_error AS lastError
@@ -1297,7 +1305,8 @@ export async function automationState(
       FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
       ORDER BY b.name, b.id`),
     db.prepare(
-      "SELECT value FROM settings WHERE key = 'forwarding_confirmation'",
+      `SELECT key, value FROM settings
+        WHERE key IN ('forwarding_confirmation', 'daily_at')`,
     ),
     db.prepare('SELECT max(created_at) AS at FROM paypal_receipts'),
   ])) as unknown as [
@@ -1310,9 +1319,11 @@ export async function automationState(
         iban: string | null;
       }
     >,
-    D1Result<{ value: string }>,
+    D1Result<{ key: string; value: string }>,
     D1Result<{ at: string | null }>,
   ];
+  const setting = (key: string) =>
+    settings.results.find((row) => row.key === key)?.value ?? null;
   return {
     bankApp: me ? await appOf(env, me.id) : null,
     bankAppDraft: me ? await draftOf(db, me.id) : null,
@@ -1327,7 +1338,8 @@ export async function automationState(
       skipped: JSON.parse(row.skipped) as Skipped,
     })),
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,
-    forwardingConfirmation: confirmation.results[0]?.value ?? null,
+    forwardingConfirmation: setting('forwarding_confirmation'),
+    dailyAt: setting('daily_at'),
     lastReceiptAt: receipt.results[0]?.at ?? null,
   };
 }

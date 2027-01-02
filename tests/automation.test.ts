@@ -1806,8 +1806,11 @@ describe('sincronizzazione', () => {
       PRESENT,
       PRESENT,
     ]);
+    expect((await state()).dailyAt).toBeNull();
     await runDaily(env);
     expect(reads().map((item) => item.psu)).toEqual([{}, {}]);
+    // Il lavoro è arrivato in fondo: la Panoramica sa quando.
+    expect((await state()).dailyAt).toMatch(/^\d{4}-\d{2}-\d{2} /);
 
     // O tutti gli header o nessuno: un solo tentativo in più, poi senza.
     picky = true;

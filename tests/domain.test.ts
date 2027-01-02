@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { skippedText } from '../src/domain/bank-health';
+import {
+  dailyLate,
+  lostDays,
+  skippedText,
+  staleDays,
+} from '../src/domain/bank-health';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
 import {
@@ -539,5 +544,26 @@ describe('righe della banca non importate', () => {
     expect(skippedText({ currency: 2, shape: 1, sign: 1 })).toBe(
       '4 movimenti non importati: 2 non in euro, 2 che Cash non sa leggere.',
     );
+  });
+});
+
+describe('aggiornamenti fermi', () => {
+  it('conta i giorni dall’ultima lettura riuscita', () => {
+    expect(staleDays('2027-01-01 05:15:00', '2027-01-05')).toBe(4);
+    expect(staleDays('2027-01-05 05:15:00', '2027-01-05')).toBe(0);
+  });
+
+  it('il lavoro del mattino è in ritardo dopo un giorno e mezzo', () => {
+    const now = new Date('2027-01-05T12:00:00Z');
+    expect(dailyLate(null, now)).toBe(false);
+    expect(dailyLate('2027-01-05 05:15:00', now)).toBe(false);
+    expect(dailyLate('2027-01-04 05:15:00', now)).toBe(false);
+    expect(dailyLate('2027-01-03 23:00:00', now)).toBe(true);
+  });
+
+  it('oltre 89 giorni la banca non dà più i movimenti che mancano', () => {
+    expect(lostDays('2026-10-08', '2027-01-05')).toBe(0);
+    expect(lostDays('2026-10-01', '2027-01-05')).toBe(7);
+    expect(lostDays(null, '2027-01-05')).toBe(0);
   });
 });

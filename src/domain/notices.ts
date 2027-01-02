@@ -1,3 +1,4 @@
+import { STALE_DAYS, staleDays } from './bank-health';
 import { shiftDays } from './dates';
 import type { Account, Automation, PushPrefs, Recurring } from './model';
 import { eur } from './money';
@@ -27,7 +28,19 @@ export interface Notice {
 export interface NoticeData {
   recurring: Recurring[];
   accounts: (Pick<Account, 'id' | 'ownerId'> &
-    Partial<Pick<Account, 'child'>>)[];
+    Partial<
+      Pick<
+        Account,
+        | 'child'
+        | 'name'
+        | 'kind'
+        | 'isin'
+        | 'nominal'
+        | 'archived'
+        | 'quotedAt'
+        | 'maturity'
+      >
+    >)[];
   connections: Automation['connections'];
   /** Del mese in corso. */
   budgets: BudgetProgress[];
@@ -46,6 +59,11 @@ const weekday = new Intl.DateTimeFormat('it-IT', {
 const longDay = new Intl.DateTimeFormat('it-IT', {
   timeZone: 'UTC',
   weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
+const dayMonth = new Intl.DateTimeFormat('it-IT', {
+  timeZone: 'UTC',
   day: 'numeric',
   month: 'long',
 });
@@ -147,11 +165,62 @@ export function notices(
     };
   });
 
+  /**
+   * Un aggiornamento fermo si dice al terzo giorno, poi a due settimane e a
+   * due mesi. La chiave tiene il giorno dell'ultima lettura riuscita, che non
+   * cambia per tutto il guasto: così non si ripete ogni mattina.
+   */
+  const stale = (name: string, id: string, last: string): string[] => {
+    const level = STALE_DAYS.findIndex(
+      (limit) => staleDays(last, today) >= limit,
+    );
+    return level < 0
+      ? []
+      : STALE_DAYS.slice(level).map(
+          (limit) => `${name}:${id}:${last.slice(0, 10)}:${limit}`,
+        );
+  };
+  const stopped = [
+    // Scaduta ha già il suo avviso; mai letta, l'errore è in Panoramica.
+    ...data.connections.flatMap((item) => {
+      const keys =
+        item.memberId === memberId &&
+        item.lastSyncAt &&
+        daysTo(item.validUntil.slice(0, 10), today) >= 0
+          ? stale('bank-stale', item.id, item.lastSyncAt)
+          : [];
+      return keys.length
+        ? {
+            text: `${item.bank}: non si aggiorna da ${staleDays(item.lastSyncAt!, today)} giorni`,
+            keys,
+          }
+        : [];
+    }),
+    ...data.accounts.flatMap((item) => {
+      const keys =
+        !others.has(item.id) &&
+        item.kind === 'investment' &&
+        item.isin &&
+        item.nominal &&
+        !item.archived &&
+        item.quotedAt &&
+        !(item.maturity && item.maturity <= today)
+          ? stale('quote-stale', item.id, item.quotedAt)
+          : [];
+      return keys.length
+        ? {
+            text: `Prezzo di «${item.name}» fermo dal ${dayMonth.format(new Date(item.quotedAt!.slice(0, 10)))}`,
+            keys,
+          }
+        : [];
+    }),
+  ];
+
   const notice = (
     kind: Notice['kind'],
     path: string,
     lines: Line[],
-    title: (count: number) => string,
+    title: (count: number, fresh: Line[]) => string,
   ): Notice[] => {
     const fresh = lines.filter((line) => !sent.has(line.keys[0]!));
     if (!prefs[kind] || !fresh.length) return [];
@@ -163,7 +232,7 @@ export function notices(
       {
         kind,
         path,
-        title: title(fresh.length),
+        title: title(fresh.length, fresh),
         body: [
           ...shown.map((line) => line.text),
           ...(rest ? [`e altre ${rest}`] : []),
@@ -180,6 +249,10 @@ export function notices(
       count === 1 ? 'Una spesa fissa è aumentata' : 'Spese fisse aumentate',
     ),
     ...notice('budget', '/budget', budget, () => 'Budget da tenere d’occhio'),
-    ...notice('bank', '/conti', bank, () => 'Banca da rinnovare'),
+    ...notice('bank', '/conti', [...bank, ...stopped], (_, fresh) =>
+      fresh.every((line) => bank.includes(line))
+        ? 'Banca da rinnovare'
+        : 'Aggiornamenti fermi',
+    ),
   ];
 }

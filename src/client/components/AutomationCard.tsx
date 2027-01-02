@@ -1,6 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
-import { skippedText } from '@domain/bank-health';
+import {
+  dailyLate,
+  HISTORY_DAYS,
+  lostDays,
+  skippedText,
+  STALE_DAYS,
+  staleDays,
+} from '@domain/bank-health';
 import {
   ArrowLeftRight,
   ChevronRight,
@@ -77,21 +84,52 @@ const sameBalance = (accounts: Account[], row: BankAccount) => {
     : undefined;
 };
 
+/**
+ * Da quanti giorni una banca non si legge, se sono abbastanza da dirlo. Un
+ * aggiornamento può mancare senza un errore: la lettura non parte affatto.
+ */
+const stalledFor = (connection: BankConnection) => {
+  const days = connection.lastSyncAt
+    ? staleDays(connection.lastSyncAt, localDate())
+    : 0;
+  return days >= STALE_DAYS.at(-1)! ? days : 0;
+};
+
 /** Avvisa quando una banca non si aggiorna più, sta per smettere o non torna. */
 export function AutomationAlert() {
   const { accounts, automation } = useStore();
   const nameOf = useConnectionName();
+  const today = localDate();
   const problems = automation.connections.flatMap((item) => {
     if (item.lastError) return [`${nameOf(item)}: ${item.lastError}`];
     const left = daysLeft(item);
-    return left < RENEW_DAYS
-      ? [
-          left < 0
-            ? `${nameOf(item)}: l’autorizzazione è scaduta.`
-            : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
-        ]
+    if (left < RENEW_DAYS)
+      return [
+        left < 0
+          ? `${nameOf(item)}: l’autorizzazione è scaduta.`
+          : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
+      ];
+    const still = stalledFor(item);
+    return still
+      ? [`${nameOf(item)}: non si aggiorna da ${still} giorni.`]
       : [];
   });
+  // Chi legge banche e prezzi ogni mattina si è fermato del tutto.
+  const automatic =
+    automation.connections.length > 0 ||
+    accounts.some((item) => item.isin && item.nominal && !item.archived);
+  if (automatic && dailyLate(automation.dailyAt, new Date()))
+    problems.push(
+      `L’aggiornamento del mattino non parte dal ${dateIt(automation.dailyAt!.slice(0, 10))}: banche e prezzi possono essere vecchi.`,
+    );
+  // La banca non ridà i giorni più vecchi: vanno presi da un estratto conto.
+  for (const row of automation.bankAccounts) {
+    const account = accounts.find((item) => item.id === row.accountId);
+    if (account && !account.archived && lostDays(row.syncedTo, today))
+      problems.push(
+        `«${account.name}»: la lettura è ferma dal ${dateIt(row.syncedTo!)} e la banca dà solo gli ultimi ${HISTORY_DAYS} giorni. Importa un estratto conto per i giorni che mancano.`,
+      );
+  }
   // È la prova che nulla è doppio o manca.
   for (const row of automation.bankAccounts) {
     const account = sameBalance(accounts, row);
@@ -103,9 +141,24 @@ export function AutomationAlert() {
         `«${account.name}»: il saldo non coincide con quello della banca.`,
       );
   }
-  if (!problems.length) return null;
-  const failed = automation.connections.filter((item) => item.lastError);
-  if (failed.length && failed.length < automation.connections.length)
+  if (!problems.length) {
+    // Tutto a posto: si dice quando, così un dato vecchio si riconosce.
+    const [oldest] = automation.connections
+      .flatMap((item) => item.lastSyncAt ?? [])
+      .toSorted();
+    return oldest ? (
+      <p className="text-xs text-muted-foreground">
+        Banche lette {moment(oldest)}.
+      </p>
+    ) : null;
+  }
+  const failed = automation.connections.filter(
+    (item) => item.lastError || stalledFor(item),
+  );
+  if (
+    automation.connections.some((item) => item.lastError) &&
+    failed.length < automation.connections.length
+  )
     problems.push('Le altre banche sono aggiornate.');
   return (
     <div
@@ -197,9 +250,10 @@ function problemOf(connection: BankConnection) {
   if (connection.lastError) return connection.lastError;
   const left = daysLeft(connection);
   if (left < 0) return 'L’autorizzazione è scaduta: va rinnovata.';
-  return left < RENEW_DAYS
-    ? `L’autorizzazione scade il ${dateIt(connection.validUntil.slice(0, 10))}: va rinnovata.`
-    : undefined;
+  if (left < RENEW_DAYS)
+    return `L’autorizzazione scade il ${dateIt(connection.validUntil.slice(0, 10))}: va rinnovata.`;
+  const still = stalledFor(connection);
+  return still ? `Non si aggiorna da ${still} giorni.` : undefined;
 }
 
 /** Sulla carta di un conto: da dove arrivano i movimenti e quando. */

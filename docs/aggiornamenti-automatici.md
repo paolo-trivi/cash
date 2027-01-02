@@ -78,6 +78,7 @@ Chi ha installato Cash prima della procedura guidata può avere la chiave nei se
 - **In sospeso:** i pagamenti non ancora registrati dalla banca compaiono a parte, in cima a **Movimenti**, e non contano nel saldo e nei totali. Quando la banca li registra passano tra i movimenti. Nella carta del conto si legge anche quanto resta spendibile. Se la banca non dà questi dati, non compare nulla.
 - **Modifiche a mano:** importo e conto di un movimento arrivato dalla banca non si cambiano, e il movimento non si elimina. Se non deve contare, si esclude dai totali.
 - **Movimenti non importati:** Cash importa solo i movimenti in euro che sa leggere. Se la banca ne manda altri, per esempio in un'altra valuta o senza dire se sono entrate o uscite, non li inventa: li conta, e in **Conti** sotto il conto collegato scrive quanti ne ha lasciati fuori nell'ultima lettura. In quel caso confronta il saldo con quello della banca e aggiungi a mano ciò che manca.
+- **Se si ferma:** la **Panoramica** avvisa quando una banca non si aggiorna da 3 giorni, quando l'aggiornamento del mattino non parte da più di un giorno e mezzo, e quando una lettura è ferma da più di 89 giorni: oltre, la banca non ridà i movimenti e servono gli estratti conto. Chi ha attivato i promemoria riceve anche una notifica.
 - **Controllo del saldo:** se il saldo di un conto non coincide con quello della banca, la **Panoramica** lo segnala.
 
 ### Carta di credito e mutuo

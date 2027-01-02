@@ -51,7 +51,11 @@ const OTHERS: [
 ][] = [
   ['increase', 'Rincari', 'Una spesa fissa è aumentata di più del 3%'],
   ['budget', 'Budget', 'All’80% del limite del mese, e quando lo superi'],
-  ['bank', 'Banca da rinnovare', '14 e 3 giorni prima, e quando è scaduta'],
+  [
+    'bank',
+    'Banche e prezzi',
+    'Autorizzazione in scadenza, o aggiornamenti fermi da 3 giorni',
+  ],
 ];
 /** Nessuno vuole essere svegliato. */
 const HOURS = Array.from({ length: 17 }, (_, index) => index + 6);

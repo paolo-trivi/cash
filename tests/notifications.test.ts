@@ -5,6 +5,7 @@ import type { PushPrefs, PushState, Recurring } from '../src/domain/model';
 import { notices, type NoticeData } from '../src/domain/notices';
 import { readState } from '../worker/api';
 import { createApp } from '../worker/app';
+import { BANKS_CRON, DAILY_CRON } from '../worker/automation';
 import type { Env } from '../worker/env';
 import { NOTIFY_CRON, notifyHour } from '../worker/notifications';
 import { encrypt, fromBase64Url, toBase64Url } from '../worker/web-push';
@@ -234,8 +235,95 @@ it('cifra come nell’esempio della RFC 8291', async () => {
   );
 });
 
-it('l’orario delle notifiche è quello pubblicato', () => {
-  expect(readFileSync('wrangler.jsonc', 'utf8')).toContain(`"${NOTIFY_CRON}"`);
+it('avvisa se una banca non si aggiorna più, una volta per soglia', () => {
+  const bank = (lastSyncAt: string | null, extra = {}) => ({
+    connections: [
+      {
+        id: 'l',
+        bank: 'Banca',
+        memberId: 'anna',
+        validUntil: '2027-03-01T10:00:00.000Z',
+        lastSyncAt,
+        lastError: null,
+        ...extra,
+      },
+    ],
+  });
+  // Due giorni possono essere un fine settimana storto: niente avviso.
+  expect(forAnna(bank('2027-01-03 05:15:00'))).toEqual([]);
+  expect(forAnna(bank(null))).toEqual([]);
+  const [first] = forAnna(bank('2027-01-01 05:15:00'));
+  expect(first).toMatchObject({
+    kind: 'bank',
+    title: 'Aggiornamenti fermi',
+    body: 'Banca: non si aggiorna da 4 giorni',
+    keys: ['bank-stale:l:2027-01-01:3'],
+  });
+  // Detto una volta, non si ripete ogni mattina.
+  expect(forAnna(bank('2027-01-01 05:15:00'), {}, first!.keys)).toEqual([]);
+  // A due settimane lo ridice, e comprende la soglia di prima.
+  const [later] = forAnna(bank('2026-12-20 05:15:00'), {}, [
+    'bank-stale:l:2026-12-20:3',
+  ]);
+  expect(later!.body).toBe('Banca: non si aggiorna da 16 giorni');
+  expect(later!.keys).toEqual([
+    'bank-stale:l:2026-12-20:14',
+    'bank-stale:l:2026-12-20:3',
+  ]);
+  // Solo a chi la può rinnovare, e non se è scaduta: c'è già quell'avviso.
+  expect(forAnna(bank('2027-01-01 05:15:00', { memberId: 'bruno' }))).toEqual(
+    [],
+  );
+  const [expired] = forAnna(
+    bank('2027-01-01 05:15:00', { validUntil: '2027-01-02T10:00:00.000Z' }),
+  );
+  expect(expired!.title).toBe('Banca da rinnovare');
+  expect(expired!.body).toBe('Banca: l’autorizzazione è scaduta');
+});
+
+it('avvisa se il prezzo di un titolo è fermo', () => {
+  const bond = (value = {}) => ({
+    accounts: [
+      {
+        id: 'btp',
+        ownerId: null,
+        name: 'BTP Valore',
+        kind: 'investment' as const,
+        isin: 'IT0005583486',
+        nominal: 1000_00,
+        archived: false,
+        quotedAt: '2026-12-30 05:15:00',
+        maturity: '2030-01-01',
+        ...value,
+      },
+    ],
+  });
+  const [notice] = forAnna(bond());
+  expect(notice).toMatchObject({
+    kind: 'bank',
+    title: 'Aggiornamenti fermi',
+    body: 'Prezzo di «BTP Valore» fermo dal 30 dicembre',
+    keys: ['quote-stale:btp:2026-12-30:3'],
+  });
+  expect(forAnna(bond(), {}, notice!.keys)).toEqual([]);
+  expect(forAnna(bond({ quotedAt: '2027-01-04 05:15:00' }))).toEqual([]);
+  // Un titolo scaduto, archiviato, di altri o scritto a mano non ha un prezzo.
+  expect(forAnna(bond({ maturity: '2027-01-01' }))).toEqual([]);
+  expect(forAnna(bond({ archived: true }))).toEqual([]);
+  expect(forAnna(bond({ ownerId: 'bruno' }))).toEqual([]);
+  expect(forAnna(bond({ isin: null }))).toEqual([]);
+  expect(forAnna(bond(), { bank: false })).toEqual([]);
+});
+
+it('gli orari di banche e notifiche sono quelli pubblicati', () => {
+  const [, list] = /"crons":\s*\[([^\]]*)\]/.exec(
+    readFileSync('wrangler.jsonc', 'utf8'),
+  )!;
+  const crons = [...list!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+  // Un orario che il codice non conosce farebbe il lavoro del mattino.
+  expect(crons.toSorted()).toEqual(
+    [DAILY_CRON, BANKS_CRON, NOTIFY_CRON].toSorted(),
+  );
 });
 
 let env: Env;

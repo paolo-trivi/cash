@@ -659,6 +659,8 @@ export interface Automation {
   /** Conferma chiesta da Gmail prima di attivare l'inoltro. */
   forwardingConfirmation: string | null;
   lastReceiptAt: string | null;
+  /** L'ultima volta che il lavoro del mattino è arrivato in fondo. */
+  dailyAt: string | null;
 }
 
 /** Tutto tranne i movimenti, che si leggono per periodo. */

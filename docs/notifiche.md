@@ -12,15 +12,15 @@ Apri **Altro → Promemoria** e tocca **Attiva**: arriva subito una notifica di 
 
 ## Cosa arriva
 
-| Avviso             | Quando                                                                    |
-| ------------------ | ------------------------------------------------------------------------- |
-| Scadenze           | Tre giorni prima, o quando scegli tu                                      |
-| Rincari            | Quando una spesa fissa aumenta di più del 3%                              |
-| Budget             | All'80% del limite del mese, e quando si supera                           |
-| Banca da rinnovare | 14 e 3 giorni prima della fine dell'autorizzazione, e quando non vale più |
+| Avviso          | Quando                                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scadenze        | Tre giorni prima, o quando scegli tu                                                                                                                            |
+| Rincari         | Quando una spesa fissa aumenta di più del 3%                                                                                                                    |
+| Budget          | All'80% del limite del mese, e quando si supera                                                                                                                 |
+| Banche e prezzi | 14 e 3 giorni prima della fine dell'autorizzazione, e quando non vale più. Se una banca o il prezzo di un titolo non si aggiorna da 3 giorni, poi da 14 e da 60 |
 
 - **Una volta sola:** ogni cosa si dice una volta, e più scadenze stanno nella stessa notifica. Se non c'è nulla di nuovo, non arriva niente.
-- **Di chi sono:** scadenze e rincari riguardano i tuoi conti e quelli comuni. La banca riguarda solo chi la può rinnovare; i budget, tutti.
+- **Di chi sono:** scadenze e rincari riguardano i tuoi conti e quelli comuni. La banca riguarda solo chi la può rinnovare; i prezzi fermi, i tuoi titoli e quelli comuni; i budget, tutti.
 - **Importi:** sono nascosti, perché una notifica si legge anche a telefono bloccato. Si possono mostrare.
 - **Orario:** le 8:00 in Italia, o l'ora che scegli. Cash controlla ogni ora: è il terzo orario alla voce `triggers` in `wrangler.jsonc`.
 
