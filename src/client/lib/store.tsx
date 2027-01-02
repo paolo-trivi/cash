@@ -84,12 +84,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [chosenScope, setScope] = useState<Scope>();
   const [state, setState] = useState<Awaited<ReturnType<typeof load>>>();
   const [error, setError] = useState<Error>();
-  const month = periodMonth(period, localDate());
-  const year = Number(month.slice(0, 4));
   // Anni interi, per non rileggere a ogni mese. Il periodo prima serve ai
   // confronti: quello di gennaio sta nell'anno precedente.
   const from = `${periodRange(shiftPeriod(period, -1)).from.slice(0, 4)}-01-01`;
   const to = `${periodRange(period).to.slice(0, 4)}-12-31`;
+  // Passando a un anno non ancora letto, o se la lettura fallisce, a schermo
+  // resta il periodo di prima con i suoi numeri veri: mai «0 €» provvisori.
+  const ready = Boolean(state && state.from <= from && state.to >= to);
+  const [shown, setShown] = useState(period);
+  if (ready && shown !== period) setShown(period);
+  const current = ready ? period : shown;
+  const month = periodMonth(current, localDate());
+  const year = Number(month.slice(0, 4));
   // Solo l'ultima richiesta partita può aggiornare la pagina.
   const latest = useRef(0);
   const loaded = useRef({ at: 0, month, day: localDate() });
@@ -169,9 +175,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store | undefined>(() => {
     if (!state) return undefined;
-    // Finché manca una parte dei movimenti, i totali sarebbero sbagliati.
-    const loading = state.from > from || state.to < to;
-    const loaded = loading ? [] : state.transactions;
+    const loading = !ready;
+    const loaded = state.transactions;
     const transactions = inRange(loaded, periodRange(String(year)));
     const family = new Set(
       inScope(state.data.accounts, FAMILY).map((item) => item.id),
@@ -179,7 +184,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const scope = chosenScope ?? state.data.me.home;
     return {
       ...state.data,
-      period,
+      period: current,
       setPeriod,
       month,
       year,
@@ -200,7 +205,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reload,
       act,
     };
-  }, [state, period, month, year, from, to, chosenScope, reload, act]);
+  }, [state, current, ready, month, year, chosenScope, reload, act]);
 
   const expired = error instanceof SessionExpired;
   const retry = (

@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { followNotifications } from './lib/push';
 import { StoreProvider } from './lib/store';
 import { trackKeyboard } from './lib/viewport';
@@ -17,11 +18,13 @@ trackKeyboard();
 followNotifications();
 
 createRoot(document.getElementById('app')!).render(
-  <TooltipProvider>
-    <Toaster>
-      <StoreProvider>
-        <App />
-      </StoreProvider>
-    </Toaster>
-  </TooltipProvider>,
+  <ErrorBoundary>
+    <TooltipProvider>
+      <Toaster>
+        <StoreProvider>
+          <App />
+        </StoreProvider>
+      </Toaster>
+    </TooltipProvider>
+  </ErrorBoundary>,
 );

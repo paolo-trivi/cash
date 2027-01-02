@@ -15,6 +15,7 @@ import {
   WalletCards,
   type LucideIcon,
 } from 'lucide-react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AmountsToggle } from '@/components/Amount';
 import { BrandLogo } from '@/components/Brand';
 import { HistoryRunner } from '@/components/HistoryRunner';
@@ -216,10 +217,14 @@ export function App() {
           <div
             // Una vista nuova riparte dai filtri scritti nell'indirizzo.
             key={location}
+            aria-busy={loading}
             className="section-enter mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 pt-2 max-md:pb-[calc(var(--tab-bar)+1.5rem)] md:gap-5 md:p-6"
           >
             {View ? (
-              <View />
+              // Dentro la chiave: cambiando sezione si riparte, e il menu resta vivo.
+              <ErrorBoundary>
+                <View />
+              </ErrorBoundary>
             ) : (
               <p>
                 Pagina inesistente.{' '}

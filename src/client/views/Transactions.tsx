@@ -325,7 +325,8 @@ export function Transactions() {
           {
             label: 'Esporta CSV',
             icon: Download,
-            disabled: !rows.length,
+            // A metà lettura il file avrebbe solo una parte dei movimenti.
+            disabled: !rows.length || store.loading,
             onClick: () =>
               download(
                 `cash-${filter.period || year}.csv`,
@@ -692,11 +693,13 @@ export function Transactions() {
       ) : (
         <EmptyState
           icon={ReceiptText}
-          title="Nessun movimento"
+          title={store.loading ? 'Leggo i movimenti…' : 'Nessun movimento'}
           description={
-            active
-              ? 'Nessun movimento corrisponde ai filtri scelti.'
-              : `Non ci sono movimenti nel ${year}.`
+            store.loading
+              ? 'Un momento: il periodo scelto non era ancora stato letto.'
+              : active
+                ? 'Nessun movimento corrisponde ai filtri scelti.'
+                : `Non ci sono movimenti nel ${year}.`
           }
         />
       )}
