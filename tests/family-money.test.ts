@@ -800,6 +800,38 @@ describe('soldi che girano in famiglia', () => {
   });
 
   describe('letture ripetute', () => {
+    it('le righe che non si possono importare si contano, non spariscono', async () => {
+      const a = await account('Conto');
+      await link(a);
+      rows = {
+        [a]: [
+          tx('1', 1, -5_00, 'Bar Centro'),
+          // In dollari.
+          tx('2', 1, -9_00, 'Hotel New York', {
+            transaction_amount: { currency: 'USD', amount: '9.00' },
+          }),
+          // Senza il verso: non si sa se entra o esce.
+          tx('3', 1, 70_00, 'Movimento strano', {
+            credit_debit_indicator: 'XXXX',
+          }),
+          // Senza importo.
+          { status: 'BOOK', booking_date: ago(1) },
+          // In attesa: non è un movimento, e non manca a nessuno.
+          tx('4', 0, -3_00, 'Edicola', { status: 'PDNG' }),
+        ],
+      };
+      await sync();
+      expect((await all()).map((item) => item.amount)).toEqual([-5_00]);
+      const row = async () =>
+        (await boot()).automation.bankAccounts.find(
+          (item) => item.accountId === a,
+        )!;
+      expect((await row()).skipped).toEqual({ currency: 1, sign: 1, shape: 1 });
+      // Alla lettura dopo tutto è a posto: l'avviso se ne va.
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar Centro')] };
+      await sync();
+      expect((await row()).skipped).toEqual({});
+    });
     it('una prima lettura interrotta non lascia il saldo sbagliato per sempre', async () => {
       const a = await account('Conto', { openingBalance: 999_00 });
       await link(a);

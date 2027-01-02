@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
+import { skippedText } from '@domain/bank-health';
 import {
   ArrowLeftRight,
   ChevronRight,
@@ -328,6 +329,12 @@ function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
             Non compreso nell’ultima autorizzazione.
           </span>
         )}
+        {account && skippedText(row.skipped) ? (
+          <span className="block text-xs text-destructive">
+            Nell’ultima lettura {skippedText(row.skipped)} Controlla il saldo
+            con quello della banca.
+          </span>
+        ) : null}
       </span>
       {onPick ? (
         <span className="flex shrink-0 items-center self-center text-muted-foreground">

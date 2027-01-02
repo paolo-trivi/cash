@@ -599,6 +599,15 @@ export const canReceive = (bankKind: string, kind: Account['kind']): boolean =>
   kind === 'card' ||
   (bankKind !== 'CARD' && (kind === 'bank' || kind === 'savings'));
 /** Un conto visto dalla banca, collegato o no a un conto di Cash. */
+/**
+ * Quante righe l'ultima lettura della banca non ha importato, per motivo:
+ * non in euro, in una forma che Cash non sa leggere, senza il verso.
+ */
+export interface Skipped {
+  currency?: number;
+  shape?: number;
+  sign?: number;
+}
 export interface BankAccount {
   id: string;
   connectionId: string;
@@ -617,6 +626,9 @@ export interface BankAccount {
   historyAdded: number;
   /** Lo storico si può leggere adesso, senza una nuova autorizzazione. */
   historyPending: boolean;
+  skipped: Skipped;
+  /** Fino a che giorno sono arrivati i movimenti; `null`: mai letti. */
+  syncedTo: string | null;
 }
 /** Un passo del recupero dello storico; `read` quando un conto è completo. */
 export interface HistoryStep {

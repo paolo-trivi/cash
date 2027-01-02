@@ -2167,7 +2167,7 @@ api.put('/bank/accounts/:id', async (c) => {
     ...forgetPages(c.env.DB, 'id', c.req.param('id')),
     c.env.DB.prepare(
       `UPDATE bank_login_accounts SET account_id = ?, synced_to = NULL,
-          history_from = NULL, history_added = 0 WHERE id = ?`,
+          history_from = NULL, history_added = 0, skipped = '{}' WHERE id = ?`,
     ).bind(accountId, c.req.param('id')),
   ]);
   return c.body(null, 204);

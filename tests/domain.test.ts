@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { skippedText } from '../src/domain/bank-health';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
 import {
@@ -526,5 +527,17 @@ describe('CSV', () => {
       parseCashCsv('Data;Descrizione;Importo\n2026-03-05;Pane;due'),
     ).toThrow('Riga 2: importo');
     expect(() => parseCashCsv('Data;Descrizione\n')).toThrow('Importo');
+  });
+});
+
+describe('righe della banca non importate', () => {
+  it('le conta per motivo, con il singolare giusto', () => {
+    expect(skippedText({})).toBe('');
+    expect(skippedText({ currency: 1 })).toBe(
+      '1 movimento non importato: 1 non in euro.',
+    );
+    expect(skippedText({ currency: 2, shape: 1, sign: 1 })).toBe(
+      '4 movimenti non importati: 2 non in euro, 2 che Cash non sa leggere.',
+    );
   });
 });

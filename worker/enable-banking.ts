@@ -1,4 +1,6 @@
 import { importPKCS8, SignJWT } from 'jose';
+import { z } from 'zod';
+import { isIsoDate } from '../src/domain/dates';
 
 const API = 'https://api.enablebanking.com';
 
@@ -11,25 +13,47 @@ export class BankError extends Error {
   }
 }
 
-interface Money {
-  currency: string;
-  amount: string;
-}
-export interface BankTransaction {
-  entry_reference?: string | null;
-  transaction_amount: Money;
-  credit_debit_indicator: 'CRDT' | 'DBIT';
-  status: string;
-  booking_date?: string | null;
-  value_date?: string | null;
-  transaction_date?: string | null;
-  creditor?: { name?: string | null } | null;
-  debtor?: { name?: string | null } | null;
-  creditor_account?: { iban?: string | null } | null;
-  debtor_account?: { iban?: string | null } | null;
-  bank_transaction_code?: { description?: string | null } | null;
-  remittance_information?: string[] | null;
-}
+/*
+ * Ciò che la banca manda non è sotto il nostro controllo: si legge con uno
+ * schema, campo per campo. Un testo malformato vale come assente; senza
+ * importo o stato la riga non si può leggere, e chi la riceve la conta.
+ */
+const text = z.string().nullish().catch(null);
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}/)
+  .transform((value) => value.slice(0, 10))
+  .refine(isIsoDate)
+  .nullish()
+  .catch(null);
+const named = z.object({ name: text }).nullish().catch(null);
+const ibanOf = z.object({ iban: text }).nullish().catch(null);
+export const bankTransaction = z.object({
+  entry_reference: text,
+  transaction_amount: z.object({
+    currency: z.string(),
+    amount: z.union([z.string(), z.number()]).transform(String),
+  }),
+  /** `CRDT` entrata, `DBIT` uscita: ogni altro valore non dice il verso. */
+  credit_debit_indicator: z.string().catch(''),
+  status: z.string(),
+  booking_date: day,
+  value_date: day,
+  transaction_date: day,
+  creditor: named,
+  debtor: named,
+  creditor_account: ibanOf,
+  debtor_account: ibanOf,
+  bank_transaction_code: z.object({ description: text }).nullish().catch(null),
+  remittance_information: z.array(z.string().catch('')).nullish().catch(null),
+});
+export type BankTransaction = z.infer<typeof bankTransaction>;
+/** Una pagina di movimenti: le righe si leggono una per una, più avanti. */
+const transactionPage = z.object({
+  transactions: z.array(z.unknown()),
+  continuation_key: z.string().nullish(),
+});
+type TransactionPage = z.infer<typeof transactionPage>;
 export interface BankAccountResource {
   uid?: string | null;
   identification_hash: string;
@@ -41,11 +65,21 @@ export interface BankAccountResource {
   cash_account_type?: string | null;
   currency?: string | null;
 }
-interface Balance {
-  balance_amount: Money;
-  balance_type: string;
-  reference_date?: string | null;
-}
+/** Un saldo: i campi in più restano, per sapere che cosa manda ogni banca. */
+const bankBalance = z.looseObject({
+  balance_amount: z.object({
+    currency: z.string(),
+    amount: z.union([z.string(), z.number()]).transform(String),
+  }),
+  balance_type: z.string(),
+  reference_date: day,
+});
+type Balance = z.infer<typeof bankBalance>;
+/** Un accesso appena aperto: senza questi due campi non si può usare. */
+const bankSession = z.looseObject({
+  session_id: z.string(),
+  accounts: z.array(z.looseObject({ identification_hash: z.string() })),
+});
 export interface Credentials {
   appId: string;
   privateKey: string;
@@ -179,6 +213,24 @@ export async function enableBanking(
     }
   }
 
+  /** Una risposta senza i campi che servono non si può usare. */
+  function shaped<T>(schema: z.ZodType<T>, data: unknown): T {
+    const parsed = schema.safeParse(data);
+    if (parsed.success) return parsed.data;
+    // Solo dove non torna, mai i valori: possono essere dati del conto.
+    console.error(
+      'Enable Banking',
+      'forma',
+      parsed.error.issues.map((issue) => issue.path.join('.')).join(' '),
+    );
+    // Senza codice: chi recupera lo storico non deve buttare le pagine lette.
+    throw new BankError(
+      'La banca ha risposto in un modo che Cash non conosce. Riprova più tardi.',
+    );
+  }
+  const page = async (path: string) =>
+    shaped(transactionPage, await read<unknown>(path));
+
   const banks = async () =>
     (
       await call<{ aspsps: Aspsp[] }>(
@@ -226,12 +278,15 @@ export async function enableBanking(
         psu_type: 'personal',
         language: 'it',
       }),
-    session: (code: string) =>
-      call<{
+    session: async (code: string) =>
+      shaped(
+        bankSession,
+        await call<unknown>('POST', '/sessions', { code }),
+      ) as {
         session_id: string;
         accounts: BankAccountResource[];
         access?: { valid_until?: string };
-      }>('POST', '/sessions', { code }),
+      },
     closeSession: (id: string) =>
       call('DELETE', `/sessions/${encodeURIComponent(id)}`),
     async balance(uid: string): Promise<{
@@ -240,9 +295,15 @@ export async function enableBanking(
       /** Tutti i saldi, come arrivano. */
       raw: Balance[];
     }> {
-      const { balances } = await read<{ balances: Balance[] }>(
-        `/accounts/${encodeURIComponent(uid)}/balances`,
+      const { balances: list } = shaped(
+        z.object({ balances: z.array(z.unknown()) }),
+        await read<unknown>(`/accounts/${encodeURIComponent(uid)}/balances`),
       );
+      // Un saldo che non si sa leggere non ferma gli altri.
+      const balances = list.flatMap((item) => {
+        const parsed = bankBalance.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      });
       const first = (...types: string[]) =>
         types
           .map((type) => balances.find((item) => item.balance_type === type))
@@ -259,24 +320,21 @@ export async function enableBanking(
     details: (uid: string) =>
       read<unknown>(`/accounts/${encodeURIComponent(uid)}/details`),
     /** Una pagina di tutto ciò che la banca conserva, anche vuota. */
-    history(uid: string, key: string | null) {
+    history(uid: string, key: string | null): Promise<TransactionPage> {
       const query = new URLSearchParams({ strategy: 'longest' });
       if (key) query.set('continuation_key', key);
-      return read<{
-        transactions: BankTransaction[];
-        continuation_key?: string | null;
-      }>(`/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
+      return page(`/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
     },
-    async transactions(uid: string, from: string): Promise<BankTransaction[]> {
-      const all: BankTransaction[] = [];
+    /** Le righe come arrivano: le legge e le conta `readTransactions`. */
+    async transactions(uid: string, from: string): Promise<unknown[]> {
+      const all: unknown[] = [];
       let key: string | undefined;
-      for (let page = 0; page < 40; page += 1) {
+      for (let count = 0; count < 40; count += 1) {
         const query = new URLSearchParams({ date_from: from });
         if (key) query.set('continuation_key', key);
-        const data = await read<{
-          transactions: BankTransaction[];
-          continuation_key?: string | null;
-        }>(`/accounts/${encodeURIComponent(uid)}/transactions?${query}`);
+        const data = await page(
+          `/accounts/${encodeURIComponent(uid)}/transactions?${query}`,
+        );
         all.push(...data.transactions);
         if (!data.continuation_key) return all;
         key = data.continuation_key;

@@ -5,6 +5,7 @@ import type {
   BankAccount,
   Member,
   Rule,
+  Skipped,
 } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
@@ -14,7 +15,7 @@ import {
   BankError,
   enableBanking,
   RATE_LIMIT,
-  type BankTransaction,
+  bankTransaction,
   type EnableBanking,
   type Presence,
 } from './enable-banking';
@@ -63,27 +64,43 @@ interface BankRow {
 /** Gli stati dei pagamenti fatti ma non ancora registrati dalla banca. */
 const PENDING = ['PDNG', 'HOLD'];
 
-/** Solo movimenti contabilizzati in euro: quelli in attesa possono cambiare. */
+/**
+ * Solo movimenti contabilizzati in euro: quelli in attesa possono cambiare.
+ * Le righe che non si possono importare si contano, così chi guarda il conto
+ * sa che manca qualcosa invece di scoprirlo dal saldo.
+ */
 export function readTransactions(
-  list: BankTransaction[],
+  list: unknown[],
   statuses = ['BOOK'],
-): BankRow[] {
+  /** Chi è ancora in attesa può non avere una data. */
+  fallbackDate?: string,
+): { rows: BankRow[]; skipped: Skipped } {
   const seen = new Map<string, number>();
   const refs = new Set<string>();
-  return list.flatMap((item) => {
-    const date = item.transaction_date ?? item.booking_date ?? item.value_date;
+  const skipped: Skipped = {};
+  const skip = (reason: keyof Skipped): BankRow[] => {
+    skipped[reason] = (skipped[reason] ?? 0) + 1;
+    return [];
+  };
+  const rows = list.flatMap((raw) => {
+    const parsed = bankTransaction.safeParse(raw);
+    if (!parsed.success) return skip('shape');
+    const item = parsed.data;
+    if (!statuses.includes(item.status)) return [];
+    if (item.transaction_amount.currency !== 'EUR') return skip('currency');
+    const date =
+      item.transaction_date ??
+      item.booking_date ??
+      item.value_date ??
+      fallbackDate;
     const cents = centsFromNumber(Number(item.transaction_amount.amount));
-    if (
-      !statuses.includes(item.status) ||
-      item.transaction_amount.currency !== 'EUR' ||
-      !date ||
-      !cents
-    )
-      return [];
-    const amount =
-      item.credit_debit_indicator === 'DBIT'
-        ? -Math.abs(cents)
-        : Math.abs(cents);
+    if (!date || cents === undefined) return skip('shape');
+    // Non sposta il saldo: non manca a nessuno.
+    if (!cents) return [];
+    // Senza il verso sarebbe un'entrata inventata: meglio non importarla.
+    const sign = { CRDT: 1, DBIT: -1 }[item.credit_debit_indicator];
+    if (!sign) return skip('sign');
+    const amount = sign * Math.abs(cents);
     const details = normalizeDescription(
       (item.remittance_information ?? []).join(' '),
     );
@@ -127,6 +144,7 @@ export function readTransactions(
       },
     ];
   });
+  return { rows, skipped };
 }
 
 export async function loadCategorizer(db: D1Database) {
@@ -503,18 +521,10 @@ async function syncAccount(
   const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
   const from = resumed > oldest ? resumed : oldest;
   const list = await bank.transactions(target.uid, from);
-  const fetched = readTransactions(list);
+  const { rows: fetched, skipped } = readTransactions(list);
   const refs = new Set(fetched.map((row) => row.ref));
-  const pending = readTransactions(
-    // Chi è ancora in attesa può non avere una data.
-    list.map((item) => ({
-      ...item,
-      transaction_date:
-        item.transaction_date ?? item.booking_date ?? item.value_date ?? today,
-    })),
-    PENDING,
-  )
-    .filter((row) => !refs.has(row.ref))
+  const pending = readTransactions(list, PENDING, today)
+    .rows.filter((row) => !refs.has(row.ref))
     .map(({ bankDate, amount, description }) => ({
       date: bankDate,
       amount,
@@ -561,10 +571,15 @@ async function syncAccount(
     ...inserts,
     db
       .prepare(
-        `UPDATE bank_login_accounts SET synced_to = ?, pending = ?
-          WHERE id = ?`,
+        `UPDATE bank_login_accounts SET synced_to = ?, pending = ?,
+            skipped = ? WHERE id = ?`,
       )
-      .bind(today, JSON.stringify(pending), bankAccountId),
+      .bind(
+        today,
+        JSON.stringify(pending),
+        JSON.stringify(skipped),
+        bankAccountId,
+      ),
     // Senza il saldo vero, quello di prima più i movimenti arrivati: il
     // prossimo controllo dirà se è giusto.
     ...(money
@@ -1251,7 +1266,8 @@ export async function automationState(
         b.account_id AS accountId, b.uid IS NOT NULL AS available, b.balance,
         b.balance_date AS balanceDate, b.spendable, b.pending,
         b.history_from AS historyFrom, b.history_added AS historyAdded,
-        ${HISTORY_PENDING} AS historyPending
+        ${HISTORY_PENDING} AS historyPending, b.skipped,
+        b.synced_to AS syncedTo
       FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
       ORDER BY b.name, b.id`),
     db.prepare(
@@ -1261,8 +1277,9 @@ export async function automationState(
   ])) as unknown as [
     D1Result<Automation['connections'][number]>,
     D1Result<
-      Omit<BankAccount, 'pending'> & {
+      Omit<BankAccount, 'pending' | 'skipped'> & {
         pending: string;
+        skipped: string;
         holder: string | null;
         iban: string | null;
       }
@@ -1281,6 +1298,7 @@ export async function automationState(
       available: Boolean(row.available),
       historyPending: Boolean(row.historyPending),
       pending: JSON.parse(row.pending) as BankAccount['pending'],
+      skipped: JSON.parse(row.skipped) as Skipped,
     })),
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,
     forwardingConfirmation: confirmation.results[0]?.value ?? null,
