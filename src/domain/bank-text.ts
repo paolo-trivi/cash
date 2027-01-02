@@ -1,5 +1,6 @@
 import { isoDate } from './dates';
 import { normalizeDescription } from './rules';
+import { parseEuro } from './money';
 
 const capitalize = (text: string) =>
   text === text.toUpperCase()
@@ -84,4 +85,20 @@ export function purchaseOf(
     return undefined;
   }
   return undefined;
+}
+
+const LOAN_CAPITAL = /quota capitale\s*:?\s*(?:€|eur\b)?\s*(\d[\d.,]*\d|\d)/i;
+/**
+ * La quota capitale scritta nella rata di un mutuo, in centesimi. Con i
+ * separatori si legge come un importo («1.250,00»); le sole cifre sono già
+ * centesimi, come le scrive Intesa Sanpaolo («25000» per 250,00 €).
+ */
+export function writtenCapital(notes: string): number | undefined {
+  const written = LOAN_CAPITAL.exec(notes)?.[1];
+  if (!written) return undefined;
+  if (/^\d+$/.test(written)) return Number(written);
+  // «1.250» è milleduecentocinquanta euro, non uno virgola venticinque.
+  return parseEuro(
+    /^\d{1,3}(\.\d{3})+$/.test(written) ? `${written},00` : written,
+  );
 }

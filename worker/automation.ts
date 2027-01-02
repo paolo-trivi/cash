@@ -10,7 +10,11 @@ import type {
 } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
-import { purchaseOf, readableDescription } from '../src/domain/bank-text';
+import {
+  purchaseOf,
+  readableDescription,
+  writtenCapital,
+} from '../src/domain/bank-text';
 import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
@@ -39,7 +43,6 @@ export const SOURCE = 'Open banking';
 const OVERLAP_DAYS = 14;
 
 const LOAN_PAYMENT = /finanziamento rateale|rata mutuo/i;
-const LOAN_CAPITAL = /quota capitale\s*:?\s*(\d+(?:,\d{2})?)/i;
 
 export const romeDate = (now = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(now);
@@ -165,8 +168,7 @@ async function loanCapital(
   loanId: string,
   row: { notes: string; amount: number },
 ): Promise<number | undefined> {
-  const written = LOAN_CAPITAL.exec(row.notes)?.[1];
-  let capital = written ? Number(written.replace(',', '')) : 0;
+  let capital = writtenCapital(row.notes) ?? 0;
   if (!capital) {
     const { results } = await db
       .prepare(

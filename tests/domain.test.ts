@@ -5,6 +5,7 @@ import {
   skippedText,
   staleDays,
 } from '../src/domain/bank-health';
+import { writtenCapital } from '../src/domain/bank-text';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
 import {
@@ -565,5 +566,20 @@ describe('aggiornamenti fermi', () => {
     expect(lostDays('2026-10-08', '2027-01-05')).toBe(0);
     expect(lostDays('2026-10-01', '2027-01-05')).toBe(7);
     expect(lostDays(null, '2027-01-05')).toBe(0);
+  });
+});
+
+describe('quota capitale di una rata', () => {
+  it('la legge con e senza separatori', () => {
+    const capital = (text: string) =>
+      writtenCapital(`Rata mutuo quota capitale ${text} quota interessi 1000`);
+    // Solo cifre: sono già centesimi.
+    expect(capital('25000')).toBe(250_00);
+    expect(capital('250,00')).toBe(250_00);
+    expect(capital(': € 250,00.')).toBe(250_00);
+    expect(capital('1.250,00')).toBe(1250_00);
+    expect(capital('1250,00')).toBe(1250_00);
+    expect(capital('1.250')).toBe(1250_00);
+    expect(writtenCapital('Rata mutuo')).toBeUndefined();
   });
 });
