@@ -1153,7 +1153,12 @@ const oneView: Flow = async (page, origin) => {
   await tab('Movimenti');
   await chip.click();
   await chip.waitFor({ state: 'detached' });
-  const all = await spent();
+  // I totali si aggiornano un attimo dopo l'etichetta: si aspetta che cambino.
+  let all = await spent();
+  for (let i = 0; i < 50 && all === mine; i++) {
+    await page.waitForTimeout(100);
+    all = await spent();
+  }
   check(all !== mine, 'Vista: tornando a Famiglia i totali non cambiano.');
   await tab('Panoramica');
   check(
@@ -1238,10 +1243,15 @@ const newNumbers: Flow = async (page, origin, errors) => {
     });
 
   // Solo il browser crede che sia quel giorno; le altre prove tengono il loro.
-  const context = await page.context().browser()!.newContext({
-    viewport: page.viewportSize(),
-    locale: 'it-IT',
-  });
+  const context = await page
+    .context()
+    .browser()!
+    .newContext({
+      viewport: page.viewportSize(),
+      locale: 'it-IT',
+      // Con ciò che il browser ricorda: il benvenuto è già stato chiuso.
+      storageState: await page.context().storageState(),
+    });
   try {
     const then = await context.newPage();
     then.on('pageerror', (error) => errors.push(error.message));
