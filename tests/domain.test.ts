@@ -5,6 +5,7 @@ import {
   skippedText,
   staleDays,
 } from '../src/domain/bank-health';
+import { lateMessage, timeoutFor } from '../src/client/lib/timeouts';
 import { writtenCapital } from '../src/domain/bank-text';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import { exportCsv, parseCashCsv } from '../src/domain/csv';
@@ -754,5 +755,25 @@ describe('quota capitale di una rata', () => {
     expect(capital('1250,00')).toBe(1250_00);
     expect(capital('1.250')).toBe(1250_00);
     expect(writtenCapital('Rata mutuo')).toBeUndefined();
+  });
+});
+
+describe('tempi massimi delle richieste', () => {
+  it('dà più tempo a banche, importazioni e scontrini', () => {
+    const seconds = (method: string, path: string) =>
+      timeoutFor(method, path) / 1000;
+    expect(seconds('GET', '/bootstrap?from=2026-01-01&to=2026-12-31')).toBe(30);
+    expect(seconds('POST', '/transactions')).toBe(60);
+    expect(seconds('POST', '/receipts/scan')).toBe(90);
+    expect(seconds('GET', '/bank/institutions?country=IT')).toBe(120);
+    expect(seconds('POST', '/imports')).toBe(180);
+    expect(seconds('POST', '/bank/sync')).toBe(300);
+    expect(seconds('POST', '/bank/history')).toBe(300);
+  });
+  it('dopo una scrittura senza risposta non invita a riprovare alla cieca', () => {
+    expect(lateMessage('GET')).toBe('Cash non risponde. Riprova.');
+    expect(lateMessage('POST')).toContain('potrebbe essere già salvata');
+    expect(lateMessage('PUT', true)).toContain('potrebbe essere già salvata');
+    expect(lateMessage('GET', true)).toContain('non è arrivata intera');
   });
 });
