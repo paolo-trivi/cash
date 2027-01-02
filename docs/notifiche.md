@@ -38,7 +38,7 @@ In **Scadenza per scadenza** decidi le eccezioni: un anticipo diverso, o mai. Si
 2. Controlla che le notifiche di Cash siano permesse nelle impostazioni del telefono, e che non sia attiva una modalità che le silenzia.
 3. Se hai tolto Cash dalla schermata Home e poi l'hai rimesso, attivale di nuovo.
 
-Con **Famiglia → Esci** le notifiche si spengono su quel dispositivo. Se l'accesso scade da solo, invece, continuano ad arrivare.
+Con **Famiglia → Esci da Cash** le notifiche si spengono su quel dispositivo. Se l'accesso scade da solo, invece, continuano ad arrivare.
 
 ## Chi le può leggere
 

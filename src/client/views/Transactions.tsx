@@ -3,7 +3,6 @@ import { cn } from 'cn';
 import {
   ArrowLeftRight,
   CalendarDays,
-  ChevronDown,
   Download,
   Link2,
   ListChecks,
@@ -14,12 +13,13 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import { exportCsv } from '@domain/csv';
 import type { BulkInput, Transaction } from '@domain/model';
-import { inScope, scopes, SHARED } from '@domain/owners';
+import { FAMILY, inScope, scopes, scopeTitle } from '@domain/owners';
 import { periodRange } from '@domain/periods';
 import {
   countedTransactions,
@@ -27,12 +27,12 @@ import {
   filterTransactions,
   totals,
   UNCATEGORIZED,
-  type TransactionFilter,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { BottomSheet } from '@/components/BottomSheet';
 import { CategorySelect } from '@/components/CategorySelect';
 import { ExceptionalDialog } from '@/components/Exceptional';
+import { FilterChip } from '@/components/FilterChip';
 import { ImportDialog } from '@/components/ImportDialog';
 import {
   ConfirmDialog,
@@ -41,6 +41,7 @@ import {
   useCategoryOptions,
   useMemberOptions,
 } from '@/components/shared';
+import { ViewChip } from '@/components/PersonView';
 import { PendingPayments } from '@/components/PendingPayments';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
@@ -59,8 +60,10 @@ import { useTransactionsIn } from '@/hooks/use-transactions-in';
 import { api, SessionExpired } from '@/lib/api';
 import { movements, periodIt } from '@/lib/format';
 import {
+  activeAccounts,
   activePeriod,
   changeBase,
+  chooseAccounts,
   dayTitle,
   filterFromUrl,
   hintRows,
@@ -72,6 +75,7 @@ import {
   rangeToRead,
   START_FILTER,
   startPeriod,
+  withoutAccounts,
   withoutPeriod,
   withPeriod,
   withQuery,
@@ -85,7 +89,7 @@ type Dialog =
   | { kind: 'new' | 'transfer' | 'import' | 'delete' | 'exceptional' };
 
 const NO_FILTERS = {
-  accountId: '',
+  accountId: null,
   categoryId: '',
   memberId: '',
   direction: '',
@@ -103,7 +107,8 @@ function download(name: string, content: string) {
 }
 
 export function Transactions() {
-  const { accounts, act, categories, members, years } = useStore();
+  const { accounts, act, categories, members, scope, setScope, years } =
+    useStore();
   const today = localDate();
   const [filter, setFilter] = useState(() =>
     filterFromUrl(location.search, today),
@@ -122,6 +127,7 @@ export function Transactions() {
   const searching = Boolean(filter.query.trim());
   const period = activePeriod(filter, today);
   const label = periodLabel(period, today);
+  const accountId = activeAccounts(filter, scope);
   const read = useTransactionsIn(rangeToRead(period, years));
   // Finché il periodo nuovo non è stato letto resta a schermo l'elenco di
   // prima, con i suoi numeri veri: mai «0 €» o «nessun movimento» provvisori.
@@ -129,14 +135,16 @@ export function Transactions() {
     transactions: Transaction[];
     period: string;
     filter: MovementFilter;
+    accountId: string;
   }>();
   if (
     read.ready &&
     (shown?.transactions !== read.rows ||
       shown.period !== period ||
-      shown.filter !== filter)
+      shown.filter !== filter ||
+      shown.accountId !== accountId)
   )
-    setShown({ transactions: read.rows, period, filter });
+    setShown({ transactions: read.rows, period, filter, accountId });
   const deferred = useDeferredValue(shown);
   const rows = useMemo(
     () =>
@@ -144,6 +152,7 @@ export function Transactions() {
         ? filterTransactions(deferred.transactions, categories, accounts, {
             ...deferred.filter,
             period: deferred.period,
+            accountId: deferred.accountId,
           })
         : [],
     [categories, accounts, deferred],
@@ -163,8 +172,13 @@ export function Transactions() {
     setLimit(PAGE);
     setSelected(new Set());
   };
-  const set = (part: Partial<Omit<TransactionFilter, 'period' | 'query'>>) =>
+  const set = (part: Partial<Omit<MovementFilter, 'period' | 'query'>>) =>
     change({ ...filter, ...part });
+  /** Una scelta sui conti, che può cambiare la vista di tutta l'app. */
+  const decideAccounts = (next: ReturnType<typeof withoutAccounts>) => {
+    change(next.filter);
+    if (next.scope !== undefined) setScope(next.scope);
+  };
   const pickPeriod = (value: string) =>
     change(withPeriod(filter, value, today));
 
@@ -241,6 +255,10 @@ export function Transactions() {
   );
   const base = periodChoices(period, years, today);
   const month = monthChoices(period, today);
+  const people = scopes(accounts, members);
+  const everyone = accounts.some((item) => item.child)
+    ? 'Tutti, tranne i figli'
+    : 'Tutti i conti';
   const choices = {
     direction: [
       { value: '', label: 'Tutti i tipi' },
@@ -251,15 +269,10 @@ export function Transactions() {
       { value: 'hint', label: 'Giroconti da confermare' },
     ],
     accountId: [
-      {
-        value: '',
-        label: accounts.some((item) => item.child)
-          ? 'Tutti, tranne i figli'
-          : 'Tutti i conti',
-      },
-      ...scopes(accounts, members).map(({ value, label }) => ({
-        value,
-        label: value === SHARED ? 'Conti comuni' : `Conti di ${label}`,
+      { value: FAMILY, label: everyone },
+      ...people.map((item) => ({
+        value: item.value,
+        label: scopeTitle(item),
       })),
       ...accounts.map((item) => ({ value: item.id, label: item.name })),
     ],
@@ -279,8 +292,18 @@ export function Transactions() {
         className={width}
         aria-label={label}
         options={choices[key]}
-        value={filter[key]}
-        onValueChange={(value) => set({ [key]: value })}
+        value={key === 'accountId' ? accountId : filter[key]}
+        onValueChange={(value) =>
+          key === 'accountId'
+            ? decideAccounts(
+                chooseAccounts(
+                  filter,
+                  value,
+                  people.map((item) => item.value),
+                ),
+              )
+            : set({ [key]: value })
+        }
       />
     ),
   });
@@ -326,11 +349,31 @@ export function Transactions() {
   ];
   const chips = (Object.keys(choices) as (keyof typeof choices)[]).flatMap(
     (key) => {
-      const value = filter[key];
-      const label = choices[key].find((item) => item.value === value)?.label;
-      return value ? [[key, label ?? value] as const] : [];
+      const ofAccounts = key === 'accountId';
+      const value = ofAccounts ? accountId : filter[key];
+      // Tutta la famiglia si dice solo quando la vista è un'altra.
+      if (!value && !(ofAccounts && scope)) return [];
+      return {
+        key,
+        label: value
+          ? (choices[key].find((item) => item.value === value)?.label ?? value)
+          : 'Tutta la famiglia',
+        // Lo stesso segno che la vista ha nelle altre sezioni.
+        icon:
+          ofAccounts && (!value || people.some((item) => item.value === value))
+            ? Users
+            : undefined,
+        onRemove: () =>
+          ofAccounts
+            ? decideAccounts(withoutAccounts(filter, scope))
+            : set({ [key]: '' }),
+      };
     },
   );
+  const clear = () => {
+    change(START_FILTER);
+    setScope(FAMILY);
+  };
   const periodChosen = isPeriodChosen(filter);
   const activeFilters = chips.length + (periodChosen ? 1 : 0);
   const active = Boolean(activeFilters || filter.query);
@@ -391,7 +434,14 @@ export function Transactions() {
               ),
           },
         ]}
-      />
+      >
+        {/* Sul telefono sta con gli altri filtri, qui sotto. */}
+        {!isMobile && accountId === scope ? (
+          <ViewChip
+            onRemove={() => decideAccounts(withoutAccounts(filter, scope))}
+          />
+        ) : null}
+      </PageHeader>
       {empty ? null : isMobile ? (
         <div className="-mb-2 grid gap-1">
           <div className="flex gap-2">
@@ -420,7 +470,7 @@ export function Transactions() {
               {periodChosen ? (
                 <FilterChip
                   label={label}
-                  period
+                  icon={CalendarDays}
                   action="remove"
                   aria-label={`Togli il periodo ${label}`}
                   onClick={() => change(withoutPeriod(filter))}
@@ -428,20 +478,21 @@ export function Transactions() {
               ) : (
                 <FilterChip
                   label={label}
-                  period
+                  icon={CalendarDays}
                   action="open"
                   aria-label={`Periodo: ${label}. Cambia`}
                   onClick={() => setFiltering(true)}
                 />
               )}
             </li>
-            {chips.map(([key, label]) => (
+            {chips.map(({ key, label, icon, onRemove }) => (
               <li key={key} className="max-w-full">
                 <FilterChip
                   label={label}
+                  icon={icon}
                   action="remove"
                   aria-label={`Togli il filtro ${label}`}
-                  onClick={() => set({ [key]: '' })}
+                  onClick={onRemove}
                 />
               </li>
             ))}
@@ -454,11 +505,7 @@ export function Transactions() {
             {fields.map(({ label, control }) => (
               <Fragment key={label}>{control}</Fragment>
             ))}
-            <Button
-              variant="ghost"
-              disabled={!active}
-              onClick={() => change(START_FILTER)}
-            >
+            <Button variant="ghost" disabled={!active} onClick={clear}>
               <X aria-hidden="true" />
               Azzera filtri
             </Button>
@@ -659,7 +706,7 @@ export function Transactions() {
         </div>
       ) : null}
       {showPending ? (
-        <PendingPayments accounts={inScope(accounts, filter.accountId)} />
+        <PendingPayments accounts={inScope(accounts, accountId)} />
       ) : null}
       {rows.length ? (
         // `clip` taglia gli angoli senza fermare le date che restano in alto.
@@ -802,7 +849,10 @@ export function Transactions() {
               searching ? withoutPeriod(filter) : withPeriod(filter, '', today),
             )
           }
-          onFilters={() => set(NO_FILTERS)}
+          onFilters={() => {
+            set(NO_FILTERS);
+            setScope(FAMILY);
+          }}
           onQuery={() => change(withQuery(filter, ''))}
           onAdd={() => setDialog({ kind: 'new' })}
           onImport={() => setDialog({ kind: 'import' })}
@@ -814,11 +864,7 @@ export function Transactions() {
           onClose={() => setFiltering(false)}
           footer={
             <div className="flex gap-2">
-              <Button
-                variant="outline"
-                disabled={!active}
-                onClick={() => change(START_FILTER)}
-              >
+              <Button variant="outline" disabled={!active} onClick={clear}>
                 Azzera
               </Button>
               <Button className="flex-1" onClick={() => setFiltering(false)}>
@@ -884,49 +930,6 @@ export function Transactions() {
         />
       ) : null}
     </>
-  );
-}
-
-/** Il periodo o un filtro: si legge a colpo d'occhio e si toglie con un tocco. */
-function FilterChip({
-  label,
-  period,
-  action,
-  ...button
-}: {
-  label: string;
-  period?: boolean;
-  /** `remove` lo toglie; `open` apre le altre scelte. */
-  action: 'remove' | 'open';
-  'aria-label': string;
-  onClick: () => void;
-}) {
-  const Icon = action === 'remove' ? X : ChevronDown;
-  return (
-    // Il pulsante è alto 44 punti anche se l'etichetta ne mostra meno.
-    <button
-      type="button"
-      className="group flex min-h-[2.75rem] max-w-full min-w-[2.75rem] items-center text-left outline-none active:opacity-70"
-      {...button}
-    >
-      <span
-        className={cn(
-          'flex min-h-8 max-w-full items-center gap-1.5 rounded-2xl border px-3 py-1 text-sm font-medium group-focus-visible:ring-3 group-focus-visible:ring-ring/50',
-          action === 'remove'
-            ? 'border-transparent bg-secondary text-secondary-foreground'
-            : 'bg-background',
-        )}
-      >
-        {period ? (
-          <CalendarDays
-            aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-        ) : null}
-        <span className="min-w-0 wrap-anywhere">{label}</span>
-        <Icon aria-hidden="true" className="size-4 shrink-0" />
-      </span>
-    </button>
   );
 }
 

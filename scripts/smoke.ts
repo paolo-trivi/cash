@@ -612,7 +612,7 @@ const otherPages: Flow = async (page, origin) => {
   await page.goto(`${origin}/altro`);
   const profile = page.getByRole('link', { name: 'Il tuo profilo' });
   await profile.click();
-  await page.getByRole('button', { name: 'Modifica il tuo profilo' }).waitFor();
+  await page.getByRole('dialog', { name: 'Il tuo profilo' }).waitFor();
 
   await page.goto(`${origin}/budget`);
   await page
@@ -1066,6 +1066,119 @@ const toDoPanel: Flow = async (page, origin) => {
 
 // --- fine Panoramica (gruppo G2) ---
 
+// --- Vista per persona e benvenuto (gruppo N2) ---
+
+/** Il benvenuto compare a chi entra la prima volta, e poi mai più. */
+const firstVisit: Flow = async (page, origin) => {
+  await page.goto(origin);
+  const panel = page.getByRole('dialog', { name: /benvenuto in Cash$/ });
+  await panel.waitFor({ timeout: 15_000 }).catch(() => {
+    throw new Error('Benvenuto: al primo accesso non compare.');
+  });
+  await panel.getByRole('button', { name: 'Ho capito' }).click();
+  await panel.waitFor({ state: 'hidden' });
+  await page.goto(origin);
+  await page.getByRole('group', { name: 'Riepilogo' }).waitFor();
+  // Il tempo dell'apertura col logo, dopo cui comparirebbe.
+  await page.locator('.cash-intro').waitFor({ state: 'detached' });
+  await sleep(500);
+  check(!(await panel.count()), 'Benvenuto: compare una seconda volta.');
+};
+
+/** La persona scelta in Panoramica vale ovunque, finché non si torna a Famiglia. */
+const oneView: Flow = async (page, origin) => {
+  const { me } = await send<{ me: { id: string; name: string } }>(
+    page,
+    'GET',
+    'bootstrap',
+  );
+  await send(page, 'POST', 'accounts', {
+    name: 'Conto personale',
+    kind: 'bank',
+    bank: null,
+    ownerId: me.id,
+    openingBalance: 0,
+    archived: false,
+  });
+  const own = (await accounts(page)).find(
+    (item) => item.name === 'Conto personale',
+  );
+  check(own, 'Vista: manca il conto personale.');
+  await send(page, 'POST', 'transactions', {
+    ...movement(own.id, new Date().toISOString().slice(0, 10), {
+      description: 'Solo mia',
+      amount: -11_11,
+    }),
+  });
+  await page.goto(origin);
+  const picker = page.getByLabel('Conti di', { exact: true });
+  await picker.selectOption(`di:${me.id}`);
+  const tab = (name: string) =>
+    page
+      .getByRole('navigation', { name: 'Sezioni' })
+      .getByRole('link', { name })
+      .click();
+  const chip = page.getByRole('button', {
+    name: `Togli il filtro Conti di ${me.name}`,
+  });
+  const spent = async () =>
+    (
+      await page
+        .getByRole('main')
+        .locator('dl > div', { hasText: 'Uscite' })
+        .locator('dd')
+        .first()
+        .innerText()
+    ).replace(/\s/g, ' ');
+  await tab('Movimenti');
+  await chip.waitFor({ timeout: 15_000 }).catch(() => {
+    throw new Error('Vista: Movimenti non dice di chi sono i conti.');
+  });
+  const mine = await spent();
+  check(mine === '11,11 €', `Vista: le uscite sono ${mine} invece di 11,11 €.`);
+  // Ricaricando resta scelta, e vale anche in Scadenze.
+  await page.reload();
+  await chip.waitFor({ timeout: 15_000 }).catch(() => {
+    throw new Error('Vista: ricaricando la pagina si perde.');
+  });
+  await tab('Scadenze');
+  const back = page.getByRole('button', {
+    name: `Conti di ${me.name} Torna a Famiglia`,
+  });
+  const box = await back.boundingBox();
+  check(
+    box && box.height >= 43.5,
+    `Vista: il ritorno a Famiglia è alto ${box?.height} punti.`,
+  );
+  await tab('Movimenti');
+  await chip.click();
+  await chip.waitFor({ state: 'detached' });
+  const all = await spent();
+  check(all !== mine, 'Vista: tornando a Famiglia i totali non cambiano.');
+  await tab('Panoramica');
+  check(
+    (await picker.inputValue()) === '',
+    'Vista: la Panoramica non è tornata a Famiglia.',
+  );
+  check(!(await back.count()), 'Vista: l’etichetta resta anche su Famiglia.');
+};
+
+/** Il profilo ha un indirizzo suo, e chiuso non si riapre da solo. */
+const ownProfile: Flow = async (page, origin) => {
+  await page.goto(`${origin}/famiglia?profilo`);
+  const dialog = page.getByRole('dialog', { name: 'Il tuo profilo' });
+  await dialog.getByLabel('Nome', { exact: true }).waitFor({ timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Esci da Cash' }).waitFor();
+  check(!(await dialog.count()), 'Profilo: si riapre ricaricando la pagina.');
+};
+
+const VIEW_FLOWS = [oneView, ownProfile];
+
+// --- fine Vista per persona e benvenuto (gruppo N2) ---
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -1123,6 +1236,8 @@ async function usable(origin: string) {
       });
     }, today);
 
+    // N2: da qui in poi il benvenuto è chiuso, e gli altri flussi non lo vedono.
+    await firstVisit(page, origin, errors);
     const sections: [path: string, text: string][] = [
       ['/', 'Conto di prova'],
       ['/movimenti', 'Spesa di prova'],
@@ -1169,6 +1284,7 @@ async function usable(origin: string) {
       // Gruppo G6.
       analysisStart,
       spokenCharts,
+      ...VIEW_FLOWS,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);

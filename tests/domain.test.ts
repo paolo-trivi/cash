@@ -22,7 +22,14 @@ import type {
   Member,
   Transaction,
 } from '../src/domain/model';
-import { exchanges, inScope, scopes } from '../src/domain/owners';
+import {
+  exchangeLines,
+  exchanges,
+  inScope,
+  isChildScope,
+  onAccountsOf,
+  scopes,
+} from '../src/domain/owners';
 import {
   parsePeriod,
   periodBetween,
@@ -235,7 +242,7 @@ describe('persone', () => {
     expect(scopes(accounts, members).map((item) => item.label)).toEqual([
       'Anna',
       'Bruno',
-      'Comuni',
+      'Conti in comune',
     ]);
     expect(scopes(accounts.slice(0, 2), members)).toEqual([]);
     expect(inScope(accounts, 'di:p1').map((item) => item.id)).toEqual([
@@ -283,7 +290,7 @@ describe('figli', () => {
     ];
     expect(scopes(accounts, members).map((item) => item.label)).toEqual([
       'Bruno',
-      'Comuni',
+      'Conti in comune',
       'Ada',
     ]);
     expect(inScope(accounts, '').map((item) => item.id)).toEqual(['a', 'c']);
@@ -307,6 +314,56 @@ describe('figli', () => {
       { scope: 'di:f1', received: 10, given: 50 },
     ]);
     expect(exchanges(list, accounts.slice(0, 2), '')).toEqual([]);
+  });
+  it('a un figlio dice «famiglia», da qualunque conto arrivi il denaro', () => {
+    const family = [...accounts, { id: 'g', ownerId: 'f2', child: true }];
+    const people = [
+      { value: 'di:p1', label: 'Bruno' },
+      { value: 'di:', label: 'Conti in comune' },
+      { value: 'di:f1', label: 'Ada' },
+      { value: 'di:f2', label: 'Carlo' },
+    ];
+    const moved = (accountId: string, to: string, amount: number) => ({
+      accountId,
+      transferAccountId: to,
+      amount,
+    });
+    const list = [
+      moved('f', 'a', 50),
+      moved('f', 'c', 20),
+      moved('f', 'c', -10),
+      moved('f', 'g', -5),
+      moved('a', 'f', -50),
+      moved('c', 'f', -20),
+    ];
+    const lines = (scope: string) =>
+      exchangeLines(exchanges(list, family, scope), family, people, scope);
+    expect(lines('di:f1')).toEqual([
+      { label: 'Ricevuti dalla famiglia', cents: 70 },
+      { label: 'Dati alla famiglia', cents: 10 },
+      { label: 'Dati a Carlo', cents: 5 },
+    ]);
+    expect(lines('di:p1')).toEqual([{ label: 'Dati ad Ada', cents: 50 }]);
+    expect(
+      exchangeLines(
+        [{ scope: 'di:', received: 3, given: 4 }],
+        family,
+        people,
+        'di:p1',
+      ),
+    ).toEqual([
+      { label: 'Ricevuti dai conti in comune', cents: 3 },
+      { label: 'Dati ai conti in comune', cents: 4 },
+    ]);
+  });
+  it('filtra le scadenze per conto, e per la famiglia le lascia tutte', () => {
+    const due = [{ accountId: 'a' }, { accountId: 'c' }, { accountId: 'f' }];
+    expect(onAccountsOf(due, accounts, '')).toEqual(due);
+    expect(onAccountsOf(due, accounts, 'di:')).toEqual([{ accountId: 'c' }]);
+    expect(onAccountsOf(due, accounts, 'di:f1')).toEqual([{ accountId: 'f' }]);
+    expect(isChildScope(accounts, 'di:f1')).toBe(true);
+    for (const scope of ['', 'di:', 'di:p1'])
+      expect(isChildScope(accounts, scope)).toBe(false);
   });
 });
 

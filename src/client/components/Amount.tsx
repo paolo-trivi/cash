@@ -3,8 +3,8 @@ import { Eye, EyeOff } from 'lucide-react';
 import { eur } from '@domain/money';
 import { Button } from '@/components/ui/button';
 
-const KEY = 'cash.hideAmounts';
-let hidden = localStorage.getItem(KEY) === '1';
+export const HIDE_KEY = 'cash.hideAmounts';
+let hidden = localStorage.getItem(HIDE_KEY) === '1';
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -12,7 +12,7 @@ const subscribe = (listener: () => void) => {
 };
 const toggle = () => {
   hidden = !hidden;
-  localStorage.setItem(KEY, hidden ? '1' : '0');
+  localStorage.setItem(HIDE_KEY, hidden ? '1' : '0');
   listeners.forEach((listener) => listener());
 };
 export const useAmountsHidden = () =>

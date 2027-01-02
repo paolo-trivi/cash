@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ChevronRight,
   LogOut,
   Pencil,
   PiggyBank,
@@ -41,6 +42,37 @@ import { disablePush } from '@/lib/push';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 import { AccountDialog } from './Accounts';
+
+/** Un totale della persona: toccandolo si vedono i movimenti che lo fanno. */
+function TotalRow({
+  label,
+  cents,
+  to,
+}: {
+  label: string;
+  cents: number;
+  to: string;
+}) {
+  return (
+    <a
+      href={to}
+      className="-mx-2 flex min-h-[2.75rem] basis-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 text-sm outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring active:bg-muted/60"
+      onClick={(event) => {
+        event.preventDefault();
+        navigate(to);
+      }}
+    >
+      <span className="min-w-0 flex-1 text-muted-foreground">{label}</span>
+      <span className="font-medium tabular-nums">
+        <Amount cents={cents} />
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </a>
+  );
+}
 
 /** Facoltativa: chi non la scrive non perde nulla. */
 function BirthDateField({
@@ -275,7 +307,7 @@ function HolderDialog({
                   ? 'Dopo aver salvato, potrai farla entrare.'
                   : access?.ready
                     ? 'Per farla entrare serve chi amministra Cash.'
-                    : 'Per farla entrare, autorizza la stessa email anche in Cloudflare Access.')
+                    : 'Per farla entrare, chi ha installato Cash deve autorizzare la stessa email in Cloudflare Access.')
           }
           type="email"
           value={email}
@@ -335,25 +367,20 @@ export function Family() {
   );
   // Un'email cambiata o una persona in più cambiano anche gli accessi.
   useEffect(() => void loadAccess(), [loadAccess, members]);
-  const [editing, setEditing] = useState(false);
+  // «Il tuo profilo» in Altro porta qui con il pannello già aperto.
+  const [editing, setEditing] = useState(() =>
+    new URLSearchParams(location.search).has('profilo'),
+  );
+  const closeProfile = () => {
+    setEditing(false);
+    // Ricaricando la pagina non deve riaprirsi.
+    if (location.search) history.replaceState(null, '', location.pathname);
+  };
   const [holder, setHolder] = useState<{ member?: Member }>();
   const [saving, setSaving] = useState<Member>();
   return (
     <>
-      <PageHeader
-        title="Famiglia"
-        actions={[
-          {
-            label: 'Esci',
-            icon: LogOut,
-            // Chi esce non vuole più gli avvisi su questo dispositivo.
-            onClick: () =>
-              void disablePush()
-                .catch(() => undefined)
-                .then(() => location.assign('/cdn-cgi/access/logout')),
-          },
-        ]}
-      />
+      <PageHeader title="Famiglia" />
       <Card>
         <CardHeader>
           <CardTitle>Persone</CardTitle>
@@ -364,7 +391,7 @@ export function Family() {
               ? 'Con la sua email puoi anche farla entrare in Cash.'
               : access?.ready
                 ? 'Chi può entrare in Cash lo decide chi lo amministra.'
-                : 'Chi può entrare in Cash si decide invece in Cloudflare Access, e compare qui dopo il primo accesso.'}
+                : 'Chi può entrare in Cash lo decide chi lo ha installato. La persona compare qui dopo il primo accesso.'}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -379,7 +406,7 @@ export function Family() {
                     key={member.id}
                     className="flex flex-wrap items-center gap-3 py-3"
                   >
-                    <span className="min-w-40 flex-1">
+                    <span className="min-w-40 flex-1 wrap-anywhere">
                       <span className="flex items-center gap-2 font-medium">
                         {member.name}
                         {member.id === me.id ? (
@@ -453,6 +480,19 @@ export function Family() {
                     ) : null}
                     {member.child ? (
                       <>
+                        {accounts.some((item) => item.ownerId === member.id) ? (
+                          <TotalRow
+                            label="Ha da parte"
+                            cents={
+                              balances(
+                                accounts.filter(
+                                  (item) => item.ownerId === member.id,
+                                ),
+                              ).net
+                            }
+                            to={`/movimenti?conto=${scopeOf(member.id)}`}
+                          />
+                        ) : null}
                         <Button
                           variant="outline"
                           size="sm"
@@ -461,47 +501,19 @@ export function Family() {
                           <PiggyBank aria-hidden="true" />
                           Aggiungi soldi
                         </Button>
-                        {accounts.some((item) => item.ownerId === member.id) ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              navigate(`/movimenti?conto=${scopeOf(member.id)}`)
-                            }
-                          >
-                            Ha da parte:{' '}
-                            <Amount
-                              cents={
-                                balances(
-                                  accounts.filter(
-                                    (item) => item.ownerId === member.id,
-                                  ),
-                                ).net
-                              }
-                            />
-                          </Button>
-                        ) : null}
                       </>
                     ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          navigate(`/movimenti?persona=${member.id}`)
+                      <TotalRow
+                        label={`Ha pagato nel ${year}`}
+                        cents={
+                          totals(
+                            counted.filter((item) => item.paidBy === member.id),
+                            categories,
+                          ).expense
                         }
-                      >
-                        Pagati nel {year}:{' '}
-                        <Amount
-                          cents={
-                            totals(
-                              counted.filter(
-                                (item) => item.paidBy === member.id,
-                              ),
-                              categories,
-                            ).expense
-                          }
-                        />
-                      </Button>
+                        // Lo stesso anno: lì si ritrova questa cifra.
+                        to={`/movimenti?persona=${member.id}&periodo=${year}`}
+                      />
                     )}
                   </li>
                 );
@@ -522,7 +534,20 @@ export function Family() {
           </Button>
         </CardContent>
       </Card>
-      {editing ? <ProfileDialog onClose={() => setEditing(false)} /> : null}
+      <Button
+        variant="outline"
+        className="self-start max-md:w-full"
+        // Chi esce non vuole più gli avvisi su questo dispositivo.
+        onClick={() =>
+          void disablePush()
+            .catch(() => undefined)
+            .then(() => location.assign('/cdn-cgi/access/logout'))
+        }
+      >
+        <LogOut aria-hidden="true" />
+        Esci da Cash
+      </Button>
+      {editing ? <ProfileDialog onClose={closeProfile} /> : null}
       {holder ? (
         <HolderDialog
           {...holder}

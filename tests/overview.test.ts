@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bankAlerts,
+  banksInScope,
   othersFine,
   type BankAlert,
 } from '../src/client/lib/bank-alerts';
@@ -112,6 +113,39 @@ describe('avvisi delle banche', () => {
     expect(othersFine([broken, connection()], now)).toBe(true);
     expect(othersFine([broken], now)).toBe(false);
     expect(othersFine([connection()], now)).toBe(false);
+  });
+});
+
+describe('avvisi delle banche nella vista di un figlio', () => {
+  const accounts = [
+    account('conto', { ownerId: 'anna' }),
+    account('libretto', { ownerId: 'leo', child: true }),
+    account('salvadanaio', { ownerId: 'ada', child: true }),
+  ];
+  const automation = {
+    connections: [{ id: 'c1' }, { id: 'c2' }] as BankConnection[],
+    bankAccounts: [
+      { connectionId: 'c1', accountId: 'conto' },
+      { connectionId: 'c2', accountId: 'libretto' },
+    ] as BankAccount[],
+    dailyAt: '2027-01-02 05:00:00',
+  };
+  const banks = (scope: string) =>
+    banksInScope(accounts, automation, scope).automation.connections.map(
+      (item) => item.id,
+    );
+
+  it('restano solo le banche da cui arrivano i suoi soldi', () => {
+    expect(banks(scopeOf('leo'))).toEqual(['c2']);
+    expect(banks(scopeOf('ada'))).toEqual([]);
+  });
+
+  it('un adulto e la famiglia le vedono tutte', () => {
+    for (const scope of ['', scopeOf(null), scopeOf('anna')])
+      expect(banksInScope(accounts, automation, scope)).toEqual({
+        accounts,
+        automation,
+      });
   });
 });
 

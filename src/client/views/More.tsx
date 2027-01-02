@@ -26,8 +26,8 @@ export function More() {
   ).length;
   const active = accounts.filter((item) => !item.archived).length;
   const rows = [
-    // Il profilo si cambia in Famiglia, accanto al proprio nome.
-    ['/famiglia', 'Il tuo profilo', UserRound, me.name],
+    // Il profilo sta in Famiglia: l'indirizzo lo apre subito.
+    ['/famiglia?profilo', 'Il tuo profilo', UserRound, me.name],
     [
       '/conti',
       'Conti',

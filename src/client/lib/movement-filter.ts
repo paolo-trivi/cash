@@ -1,5 +1,6 @@
 import { type DateRange, shiftMonth } from '@domain/dates';
 import type { Transaction } from '@domain/model';
+import { FAMILY, type Scope } from '@domain/owners';
 import {
   parsePeriod,
   type Period,
@@ -11,7 +12,10 @@ import { EMPTY_FILTER, type TransactionFilter } from '@domain/summary';
 import { dayIt, monthIt, periodIt } from './format';
 
 /** Ciò che si è scelto in Movimenti. */
-export interface MovementFilter extends Omit<TransactionFilter, 'period'> {
+export interface MovementFilter extends Omit<
+  TransactionFilter,
+  'period' | 'accountId'
+> {
   /**
    * Vuoto per tutti i periodi; `null` finché non se ne sceglie uno. Così, se
    * l'app resta aperta fino al mese dopo, l'elenco arriva sempre a oggi.
@@ -22,13 +26,50 @@ export interface MovementFilter extends Omit<TransactionFilter, 'period'> {
    * tutti i periodi, finché non se ne sceglie uno mentre si cerca.
    */
   narrowed: boolean;
+  /**
+   * `null` finché non se ne scelgono altri: si parte dai conti della vista,
+   * che vale in tutta l'app. Vuoto per la famiglia, anche in un'altra vista.
+   */
+  accountId: string | null;
 }
 
 export const START_FILTER: MovementFilter = {
   ...EMPTY_FILTER,
   period: null,
   narrowed: false,
+  accountId: null,
 };
+
+/** I conti che si stanno guardando davvero. */
+export const activeAccounts = (filter: MovementFilter, scope: Scope): string =>
+  filter.accountId ?? scope;
+
+/** I filtri dopo una scelta, e la vista se cambia anche quella. */
+interface AccountsChoice {
+  filter: MovementFilter;
+  scope?: Scope;
+}
+/**
+ * Di chi sono i conti si decide una volta per tutta l'app: sceglierlo qui
+ * cambia la vista. Un conto solo, invece, è un filtro di questa pagina.
+ */
+export const chooseAccounts = (
+  filter: MovementFilter,
+  value: string,
+  people: Scope[],
+): AccountsChoice =>
+  value === FAMILY || people.includes(value)
+    ? { filter: { ...filter, accountId: null }, scope: value }
+    : { filter: { ...filter, accountId: value } };
+
+/** Tolto un conto si torna alla vista; tolta la vista, a tutta la famiglia. */
+export const withoutAccounts = (
+  filter: MovementFilter,
+  scope: Scope,
+): AccountsChoice => ({
+  filter: { ...filter, accountId: null },
+  ...(activeAccounts(filter, scope) === scope ? { scope: FAMILY } : {}),
+});
 
 /**
  * Da dove si parte. L'anno in corso, a gennaio, nasconderebbe quasi tutto:
@@ -43,7 +84,10 @@ export const startPeriod = (today: string): Period => {
 const chosenOrStart = (period: Period, today: string) =>
   period === startPeriod(today) ? null : period;
 
-/** I filtri scritti nell'indirizzo: le altre sezioni aprono Movimenti così. */
+/**
+ * I filtri scritti nell'indirizzo: le altre sezioni aprono Movimenti così, e
+ * vincono sulla vista. Ciò che ha pagato una persona si conta su tutti i conti.
+ */
 export function filterFromUrl(search: string, today: string): MovementFilter {
   const query = new URLSearchParams(search);
   const period = query.get('periodo') ?? query.get('mese') ?? '';
@@ -52,7 +96,7 @@ export function filterFromUrl(search: string, today: string): MovementFilter {
     ...START_FILTER,
     period: parsePeriod(period) ? chosenOrStart(period, today) : null,
     categoryId: query.get('categoria') ?? '',
-    accountId: query.get('conto') ?? '',
+    accountId: query.get('conto') ?? (query.has('persona') ? FAMILY : null),
     memberId: query.get('persona') ?? '',
     direction:
       direction === 'eccezionali'

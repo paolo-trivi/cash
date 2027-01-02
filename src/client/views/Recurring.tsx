@@ -7,15 +7,18 @@ import {
   ChevronRight,
   Repeat,
   TrendingUp,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { localDate, shiftDays } from '@domain/dates';
 import type { Recurring, Suggestion } from '@domain/model';
+import { FAMILY, isChildScope, onAccountsOf } from '@domain/owners';
 import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
 import { dueGroups, dueTotals, endLabel, registerNow } from '@domain/schedule';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
+import { LinkRow } from '@/components/LinkRow';
 import { RecurringDialog } from '@/components/RecurringDialog';
 import { RecurringActions } from '@/components/RecurringActions';
 import { EmptyState, PageHeader, Segmented } from '@/components/shared';
@@ -325,19 +328,28 @@ const yearly = (items: Recurring[]) =>
 
 export function RecurringView() {
   const isMobile = useIsMobile();
-  const { accounts, categories, recurring, suggestions } = useStore();
+  const store = useStore();
+  const { accounts, categories, scope, setScope } = store;
+  // Come in Panoramica: conta di chi è il conto, non chi paga.
+  const ours = onAccountsOf(store.recurring, accounts, scope);
+  const suggestions = onAccountsOf(store.suggestions, accounts, scope);
   const [dialog, setDialog] = useState<{ item?: Recurring }>();
   const [order, setOrder] = useState<Order>(() =>
     isMobile ? 'date' : 'category',
   );
   // Senza scadenze le proposte sono la cosa da fare: si vedono già aperte.
-  const [showProposals, setShowProposals] = useState(!recurring.length);
+  const [showProposals, setShowProposals] = useState(!store.recurring.length);
   const today = localDate();
   const children = new Set(
     accounts.filter((item) => item.child).map((item) => item.id),
   );
-  const expenses = recurring.filter(
-    (item) => item.active && item.amount < 0 && !children.has(item.accountId),
+  // Chi guarda i soldi di un figlio vede le sue spese; la famiglia no.
+  const ofChild = isChildScope(accounts, scope);
+  const expenses = ours.filter(
+    (item) =>
+      item.active &&
+      item.amount < 0 &&
+      (ofChild || !children.has(item.accountId)),
   );
   const soon = expenses.filter((item) => item.nextDate <= shiftDays(today, 30));
   const increase = expenses.reduce(
@@ -356,10 +368,10 @@ export function RecurringView() {
   );
 
   const groups = new Map<string, Recurring[]>();
-  for (const item of recurring) {
+  for (const item of ours) {
     const label = !item.active
       ? 'Sospese'
-      : children.has(item.accountId)
+      : !ofChild && children.has(item.accountId)
         ? 'Dei figli'
         : categoryLabel(categories, item.categoryId);
     groups.set(label, [...(groups.get(label) ?? []), item]);
@@ -370,10 +382,15 @@ export function RecurringView() {
   );
 
   // Per data vengono dopo ciò che scade adesso: prima del primo mese futuro.
-  const dated = dueGroups(recurring, today);
+  const dated = dueGroups(ours, today);
   const future = dated.findIndex(
     ({ key }) => key !== 'late' && key > today.slice(0, 7),
   );
+  // Un avviso può riguardare un conto fuori dalla vista: qui si sa che c'è.
+  const elsewhere = store.recurring.filter(
+    (item) => item.active && !ours.includes(item),
+  );
+  const lateElsewhere = elsewhere.filter((item) => isLate(item, today)).length;
   const proposals = (
     <Suggestions
       key="proposals"
@@ -395,7 +412,8 @@ export function RecurringView() {
           },
         ]}
       />
-      {recurring.length ? (
+      {/* Con le sole entrate sarebbero quattro zeri. */}
+      {expenses.length ? (
         <Stats
           items={[
             {
@@ -423,8 +441,23 @@ export function RecurringView() {
           ]}
         />
       ) : null}
-      {order === 'category' || !recurring.length ? proposals : null}
-      {recurring.length ? (
+      {ours.length && elsewhere.length ? (
+        <LinkRow
+          icon={Users}
+          title={
+            elsewhere.length === 1
+              ? '1 altra scadenza in famiglia'
+              : `Altre ${elsewhere.length} scadenze in famiglia`
+          }
+          onClick={() => setScope(FAMILY)}
+        >
+          {lateElsewhere
+            ? `${lateElsewhere} in ritardo, su altri conti`
+            : 'Su altri conti'}
+        </LinkRow>
+      ) : null}
+      {order === 'category' || !ours.length ? proposals : null}
+      {ours.length ? (
         <>
           <div className="md:w-80">
             <Segmented
@@ -511,7 +544,25 @@ export function RecurringView() {
                 );
               })}
         </>
-      ) : suggestions.length ? null : (
+      ) : suggestions.length ? null : elsewhere.length ? (
+        <EmptyState
+          icon={CalendarClock}
+          title="Nessuna scadenza su questi conti"
+          description={
+            lateElsewhere
+              ? `In famiglia ${lateElsewhere === 1 ? 'ce n’è 1' : `ce ne sono ${lateElsewhere}`} in ritardo, su altri conti.`
+              : 'Quelle della famiglia sono su altri conti.'
+          }
+        >
+          <Button onClick={() => setScope(FAMILY)}>
+            Vedi tutte le scadenze
+          </Button>
+          <Button variant="outline" onClick={() => setDialog({})}>
+            <CalendarPlus aria-hidden="true" />
+            Aggiungi una scadenza
+          </Button>
+        </EmptyState>
+      ) : (
         <EmptyState
           icon={CalendarClock}
           title="Nessuna scadenza"
