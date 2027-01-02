@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { cn } from 'cn';
 import { Trash2 } from 'lucide-react';
 import { localDate, type Frequency } from '@domain/dates';
-import type { Recurring, RecurringInput } from '@domain/model';
+import type { Recurring, RecurringCreate, RecurringInput } from '@domain/model';
 import { plainEuro } from '@domain/money';
 import {
   CategoryField,
@@ -72,6 +72,8 @@ export function RecurringDialog({
   );
   const [notes, setNotes] = useState(start?.notes ?? '');
   const [deleting, setDeleting] = useState(false);
+  // Uno per finestra: riprovare non crea una seconda scadenza.
+  const [newId] = useState(() => crypto.randomUUID());
 
   if (deleting && item)
     return (
@@ -110,7 +112,11 @@ export function RecurringDialog({
           remindDays: remindDaysOf(reminder),
         };
         if (item) await api('PUT', `/recurring/${item.id}`, input);
-        else await api('POST', '/recurring', input);
+        else
+          await api('POST', '/recurring', {
+            ...input,
+            id: newId,
+          } satisfies RecurringCreate);
         if (paid)
           await api('POST', '/transactions/bulk', {
             action: 'exceptional',

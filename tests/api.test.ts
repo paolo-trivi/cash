@@ -581,6 +581,34 @@ describe('salvataggi ripetuti', () => {
   });
 });
 
+describe('scadenze ripetute', () => {
+  it('riprovare a salvare una scadenza nuova non ne crea due', async () => {
+    const accountId = await account('Conto');
+    const due = (description: string, id: string) => ({
+      description,
+      amount: -600_00,
+      accountId,
+      categoryId: 'casa-mutuo',
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: '2999-01-31',
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+      id,
+    });
+    const id = crypto.randomUUID();
+    expect(await create('/recurring', due('Affitto demo', id))).toBe(id);
+    // Il secondo passo era fallito: la persona corregge e salva di nuovo.
+    expect(await create('/recurring', due('Affitto casa', id))).toBe(id);
+    expect(
+      (await bootstrap()).recurring.map((item) => item.description),
+    ).toEqual(['Affitto casa']);
+  });
+});
+
 describe('trasferimenti', () => {
   it('sposta denaro senza cambiare il totale e resta coerente', async () => {
     const bank = await account('Banca', { openingBalance: 500_00 });

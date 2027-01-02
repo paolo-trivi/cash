@@ -326,6 +326,8 @@ export const recurringInput = z.strictObject({
   lastDate: date.nullable(),
   remindDays,
 });
+/** Con lo stesso id, riprovare aggiorna la scadenza invece di farne un'altra. */
+export const recurringCreateInput = recurringInput.extend({ id: newId });
 export const reminderInput = z.strictObject({ remindDays });
 /** `dueDate` è la scadenza che l'utente vedeva: evita doppie conferme. */
 export const recurringConfirmInput = z.strictObject({
@@ -414,6 +416,7 @@ export type BulkInput = z.infer<typeof bulkInput>;
 export type TransferInput = z.infer<typeof transferInput>;
 export type TransferCreate = z.infer<typeof transferCreateInput>;
 export type RecurringInput = z.infer<typeof recurringInput>;
+export type RecurringCreate = z.infer<typeof recurringCreateInput>;
 export type BudgetInput = z.infer<typeof budgetInput>;
 export type ImportRow = z.infer<typeof importRow>;
 export type ImportInput = z.infer<typeof importInput>;

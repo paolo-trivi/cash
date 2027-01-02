@@ -29,6 +29,7 @@ import {
   pushStateInput,
   receiptInput,
   recurringConfirmInput,
+  recurringCreateInput,
   recurringInput,
   recurringSkipInput,
   reminderInput,
@@ -1442,13 +1443,23 @@ api.delete('/transfers/:id', async (c) => {
 });
 
 api.post('/recurring', async (c) => {
-  const value = await input(c, recurringInput);
-  const id = crypto.randomUUID();
+  const value = await input(c, recurringCreateInput);
+  const id = value.id ?? crypto.randomUUID();
+  // Chi riprova dopo una risposta persa ritrova la sua scadenza: valgono gli
+  // ultimi dati scritti nella finestra.
   await c.env.DB.prepare(
     `INSERT INTO recurring (id, description, amount, account_id, category_id,
         paid_by, frequency, next_date, anchor_day, active, notes, match_text,
         variable, last_date, remind_days)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET description = excluded.description,
+        amount = excluded.amount, account_id = excluded.account_id,
+        category_id = excluded.category_id, paid_by = excluded.paid_by,
+        frequency = excluded.frequency, next_date = excluded.next_date,
+        anchor_day = excluded.anchor_day, active = excluded.active,
+        notes = excluded.notes, match_text = excluded.match_text,
+        variable = excluded.variable, last_date = excluded.last_date,
+        remind_days = excluded.remind_days`,
   )
     .bind(
       id,
