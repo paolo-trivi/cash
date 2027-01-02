@@ -63,6 +63,7 @@ import {
   changeBase,
   dayTitle,
   filterFromUrl,
+  hintRows,
   isPeriodChosen,
   monthChoices,
   type MovementFilter,
@@ -177,6 +178,7 @@ export function Transactions() {
     !filter.memberId;
   // Solo ciò che si vede può essere selezionato e modificato insieme.
   const visible = rows.slice(0, limit);
+  const asked = hintRows(visible);
   const chosen = visible.filter((item) => selected.has(item.id));
   const ids = chosen.map((item) => item.id);
   const stopSelecting = () => {
@@ -726,9 +728,9 @@ export function Transactions() {
                     }
                     footer={
                       // Mentre si scelgono più movimenti, niente altre domande.
-                      item.hintId && !selected.size && !selecting ? (
-                        <div className="flex basis-full flex-wrap items-center gap-2 pb-2.5 text-xs text-muted-foreground md:pl-11">
-                          <span className="min-w-0 flex-1">
+                      asked.has(item.id) && !selected.size && !selecting ? (
+                        <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-2.5 pl-12 text-xs text-muted-foreground md:pl-18">
+                          <span className="min-w-0 wrap-anywhere max-md:basis-full">
                             Sembra un giroconto con «
                             {accounts.find(
                               (account) => account.id === item.hintAccountId,
@@ -736,7 +738,7 @@ export function Transactions() {
                             ».
                           </span>
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={deciding}
                             onClick={() =>
@@ -750,7 +752,7 @@ export function Transactions() {
                             Unisci
                           </Button>
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="ghost"
                             disabled={deciding}
                             onClick={() =>
