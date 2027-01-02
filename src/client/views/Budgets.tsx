@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Gauge, Plus } from 'lucide-react';
+import { localDate } from '@domain/dates';
 import type { BudgetInput } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
 import { budgetProgress } from '@domain/summary';
 import { Amount } from '@/components/Amount';
-import { ShareBar } from '@/components/charts';
-import { BudgetMeter } from '@/components/BudgetMeter';
+import { BudgetBar, BudgetMeter } from '@/components/BudgetMeter';
 import {
   CategoryField,
   EmptyState,
@@ -14,9 +14,11 @@ import {
   PageHeader,
   TextField,
 } from '@/components/shared';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { api } from '@/lib/api';
 import { monthIt } from '@/lib/format';
+import { monthPoint } from '@/lib/month-point';
 import { useStore } from '@/lib/store';
 
 function BudgetDialog({
@@ -82,6 +84,7 @@ export function Budgets() {
     )?.parentId;
     return !parent || !budgeted.has(parent);
   });
+  const point = monthPoint(month, localDate());
   const total = (key: 'budget' | 'spent') =>
     top.reduce((sum, item) => sum + item[key], 0);
   return (
@@ -97,7 +100,7 @@ export function Budgets() {
       {progress.length ? (
         <Card className="gap-0 pb-1">
           <CardContent className="grid gap-2 border-b pb-4">
-            <p className="flex items-baseline justify-between gap-3">
+            <p className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="text-muted-foreground">Spesi in tutto</span>
               <span className="tabular-nums">
                 <span className="text-xl font-semibold tracking-tight">
@@ -108,15 +111,20 @@ export function Budgets() {
                 </span>
               </span>
             </p>
-            <ShareBar
-              value={total('spent')}
-              max={total('budget')}
-              className={
-                total('spent') > total('budget')
-                  ? 'bg-destructive'
-                  : 'bg-primary'
-              }
+            <BudgetBar
+              spent={total('spent')}
+              budget={total('budget')}
+              today={point?.percent}
             />
+            {point ? (
+              <p className="flex items-center gap-2 pt-1 text-sm text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-0.5 shrink-0 rounded-full bg-muted-foreground"
+                />
+                Oggi è il giorno {point.day} di {point.days}
+              </p>
+            ) : null}
           </CardContent>
           <ul className="divide-y">
             {progress.map((item) => (
@@ -127,7 +135,7 @@ export function Budgets() {
                   onClick={() => setDialog({ current: item })}
                 >
                   <span className="sr-only">Modifica il budget: </span>
-                  <BudgetMeter item={item} />
+                  <BudgetMeter item={item} today={point?.percent} />
                 </button>
               </li>
             ))}
@@ -137,8 +145,13 @@ export function Budgets() {
         <EmptyState
           icon={Gauge}
           title="Nessun budget"
-          description="Imposta un limite mensile per una categoria: quello di una categoria principale comprende le sue sottocategorie."
-        />
+          description="Scegli una categoria, per esempio la spesa, e quanto vuoi spendere al mese: qui vedi quanto ti resta. Il limite di una categoria vale anche per le sue sottocategorie."
+        >
+          <Button onClick={() => setDialog({})}>
+            <Plus aria-hidden="true" />
+            Nuovo budget
+          </Button>
+        </EmptyState>
       )}
       {dialog ? (
         <BudgetDialog {...dialog} onClose={() => setDialog(undefined)} />
