@@ -63,15 +63,17 @@ export const daysBetween = (from: string, to: string): number =>
   Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
 /**
- * Con cosa si confronta: il periodo prima. Se uno più lungo di un mese è ancora
- * in corso, solo i giorni già passati: un anno appena iniziato non si misura
- * con uno intero.
+ * Con cosa si confronta: il periodo prima. Se è ancora in corso, solo i giorni
+ * già passati: due giorni di gennaio non si misurano con tutto dicembre. Un
+ * mese più corto si prende fino alla sua fine.
  */
 export function previousPeriod(period: Period, today: string): Period {
   const range = periodRange(period);
   const before = shiftPeriod(period, -1);
-  if (period.length === 7 || today < range.from || today >= range.to)
-    return before;
+  // Un mese è in corso anche nel suo ultimo giorno: il 28 febbraio si guarda
+  // gennaio fino al 28.
+  const isOver = period.length === 7 ? today > range.to : today >= range.to;
+  if (today < range.from || isOver) return before;
   const { from, to } = periodRange(before);
   const same = shiftDays(from, daysBetween(range.from, today));
   return periodBetween({ from, to: same < to ? same : to });

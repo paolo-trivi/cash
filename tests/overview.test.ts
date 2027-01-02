@@ -8,6 +8,7 @@ import {
 import {
   budgetsToWatch,
   childQuestions,
+  comparedTo,
   netLabel,
   toDo,
   topCategories,
@@ -20,6 +21,7 @@ import type {
   Transaction,
 } from '../src/domain/model';
 import { scopeOf } from '../src/domain/owners';
+import { previousPeriod } from '../src/domain/periods';
 import type { BudgetProgress, Slice } from '../src/domain/summary';
 
 const account = (id: string, extra: Partial<Account> = {}): Account =>
@@ -272,5 +274,34 @@ describe('differenza fra entrate e uscite', () => {
   it('dice a quale anno si riferisce il totale', () => {
     expect(yearLabel('2027', '2027-01-02')).toBe('Da inizio anno');
     expect(yearLabel('2026', '2027-01-02')).toBe('In tutto il 2026');
+  });
+});
+
+describe('con che cosa si confronta', () => {
+  const than = (period: string, today: string, long?: boolean) =>
+    comparedTo(previousPeriod(period, today), period, long);
+
+  it('un mese in corso: i primi giorni del mese prima', () => {
+    expect(than('2027-01', '2027-01-02')).toBe('al 1–2 dic');
+    expect(than('2027-01', '2027-01-02', true)).toBe('al 1–2 dicembre');
+    expect(than('2027-01', '2027-01-01', true)).toBe('al 1° dicembre');
+  });
+  it('un mese chiuso: il mese prima, per nome', () => {
+    expect(than('2026-12', '2027-01-02')).toBe('a novembre');
+    expect(than('2026-09', '2027-01-02')).toBe('ad agosto');
+    expect(than('2027-03', '2027-03-31')).toBe('a febbraio');
+  });
+  it('un anno o due date: con l’anno', () => {
+    expect(than('2026', '2027-01-02')).toBe('al 2025');
+    expect(than('2027', '2027-01-02')).toBe('al 1–2 gen 2026');
+    expect(than('2026-03-19_2026-03-29', '2027-01-02')).toBe(
+      'all’8–18 mar 2026',
+    );
+    expect(than('2026-07-01_2026-09-30', '2027-01-02')).toBe(
+      'ad apr – giu 2026',
+    );
+    expect(than('2026-03-10_2026-04-18', '2027-01-02')).toBe(
+      'al 29 gen – 9 mar 2026',
+    );
   });
 });

@@ -62,10 +62,11 @@ import {
 } from '@/components/ui/card';
 import { Welcome } from '@/components/Welcome';
 import { bankAlerts } from '@/lib/bank-alerts';
-import { dueIt, monthIt, percent, periodIt } from '@/lib/format';
+import { dueIt, percent } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
 import {
   budgetsToWatch,
+  comparedTo,
   DUE_SHOWN,
   LATEST_SHOWN,
   netLabel,
@@ -362,16 +363,24 @@ export function Dashboard() {
   const before = previousPeriod(period, today);
   // Senza movimenti prima, per esempio con un conto appena aggiunto, il
   // confronto direbbe solo che prima non c'erano dati.
-  const earlier = inRange(counted, periodRange(before));
-  const previous = earlier.length ? totals(earlier, categories) : undefined;
+  const beforeRange = periodRange(before);
+  const earlier = inRange(counted, beforeRange);
+  // I primi giorni di un mese possono essere vuoti anche se i dati ci sono.
+  const known =
+    earlier.length > 0 ||
+    (isMonth &&
+      before.length !== 7 &&
+      counted.some((item) => item.date < beforeRange.from));
+  const previous = known ? totals(earlier, categories) : undefined;
   const compare = (now: number, then: number | undefined) =>
-    then === undefined ? null : (
-      <>
-        <Amount cents={now - then} plus /> su{' '}
-        {isMonth
-          ? monthIt(before).split(' ')[0]!.toLowerCase()
-          : periodIt(before)}
-      </>
+    then === undefined || (!now && !then) ? null : (
+      <span className="block min-w-0">
+        <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
+          <Amount cents={now - then} plus />
+        </span>
+        rispetto{' '}
+        <span className="inline-block">{comparedTo(before, period)}</span>
+      </span>
     );
   const exceptional = exceptionalTransactions(latest, categories);
   // Un periodo in corso si ferma a oggi: il resto sembrerebbe una pausa.

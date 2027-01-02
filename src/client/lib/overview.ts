@@ -1,8 +1,10 @@
 import { undecidedUses } from '@domain/children';
 import type { Account, Transaction } from '@domain/model';
 import { scopeOf, type Scope } from '@domain/owners';
+import { isWholeMonths, type Period, periodRange } from '@domain/periods';
 import type { BudgetProgress, Slice } from '@domain/summary';
 import type { BankAlert } from './bank-alerts';
+import { monthIt, monthShort, periodIt } from './format';
 
 /** Ciò che la Panoramica mostra di ogni elenco: il resto è nella sua sezione. */
 export const DUE_SHOWN = 3;
@@ -120,3 +122,43 @@ export const netLabel = (net: number, isMonth: boolean): string =>
 /** A che cosa si riferisce il totale dell'anno, sotto quello del mese. */
 export const yearLabel = (year: string, today: string): string =>
   year === today.slice(0, 4) ? 'Da inizio anno' : `In tutto il ${year}`;
+
+/** Un giorno dopo «rispetto»: «all’8», «al 15». */
+const atDay = (day: number): string =>
+  day === 8 || day === 11 ? `all’${day}` : `al ${day}`;
+/**
+ * Il periodo del confronto, dopo «rispetto»: «a novembre», «al 1–2 dic»,
+ * «al 2025». `long` scrive il mese intero, dove c'è posto.
+ */
+export function comparedTo(
+  before: Period,
+  /** Quello che si guarda: di un mese, l'anno vicino si capisce da solo. */
+  period: Period,
+  long = false,
+): string {
+  const isMonth = period.length === 7;
+  if (before.length === 4) return `al ${before}`;
+  const { from, to } = periodRange(before);
+  if (isWholeMonths({ from, to })) {
+    const name = isMonth
+      ? monthIt(before).split(' ')[0]!.toLowerCase()
+      : periodIt(before).toLowerCase();
+    return `${name.startsWith('a') ? 'ad' : 'a'} ${name}`;
+  }
+  const first = Number(from.slice(8));
+  const month = to.slice(0, 7);
+  if (from.slice(0, 7) !== month)
+    return `${atDay(first)} ${periodIt(before).replace(/^\d+ /, '')}`;
+  const last = Number(to.slice(8));
+  const days =
+    first < last
+      ? `${atDay(first)}–${last}`
+      : first === 1
+        ? 'al 1°'
+        : atDay(first);
+  return [
+    days,
+    long ? monthIt(month).split(' ')[0]!.toLowerCase() : monthShort(month),
+    ...(isMonth ? [] : [month.slice(0, 4)]),
+  ].join(' ');
+}

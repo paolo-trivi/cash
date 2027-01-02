@@ -202,10 +202,41 @@ describe('periodi', () => {
   it('confronta un periodo lungo in corso solo con gli stessi giorni', () => {
     expect(previousPeriod('2027', '2027-01-10')).toBe('2026-01-01_2026-01-10');
     expect(previousPeriod('2026', '2027-01-10')).toBe('2025');
-    expect(previousPeriod('2027-01', '2027-01-10')).toBe('2026-12');
     expect(previousPeriod('2026-12-01_2027-01-31', '2027-01-31')).toBe(
       '2026-10-01_2026-11-30',
     );
+  });
+  it('confronta un mese in corso con gli stessi giorni del mese prima', () => {
+    expect(previousPeriod('2027-01', '2027-01-02')).toBe(
+      '2026-12-01_2026-12-02',
+    );
+    expect(previousPeriod('2027-01', '2027-01-01')).toBe(
+      '2026-12-01_2026-12-01',
+    );
+    // Anche nell'ultimo giorno: febbraio non si misura con 31 giorni.
+    expect(previousPeriod('2027-02', '2027-02-28')).toBe(
+      '2027-01-01_2027-01-28',
+    );
+    expect(previousPeriod('2028-02', '2028-02-29')).toBe(
+      '2028-01-01_2028-01-29',
+    );
+  });
+  it('se il mese prima è più corto, lo prende fino alla fine', () => {
+    expect(previousPeriod('2027-03', '2027-03-31')).toBe('2027-02');
+    expect(previousPeriod('2027-03', '2027-03-28')).toBe('2027-02');
+    expect(previousPeriod('2027-03', '2027-03-27')).toBe(
+      '2027-02-01_2027-02-27',
+    );
+    // Nel 2028 febbraio ha 29 giorni.
+    expect(previousPeriod('2028-03', '2028-03-28')).toBe(
+      '2028-02-01_2028-02-28',
+    );
+    expect(previousPeriod('2028-03', '2028-03-31')).toBe('2028-02');
+  });
+  it('confronta un mese chiuso, o futuro, con il mese prima intero', () => {
+    expect(previousPeriod('2026-12', '2027-01-02')).toBe('2026-11');
+    expect(previousPeriod('2027-02', '2027-03-01')).toBe('2027-01');
+    expect(previousPeriod('2027-02', '2027-01-02')).toBe('2027-01');
   });
   it('sa quale mese mostrare e quali mesi tocca', () => {
     expect(periodMonth('2027', '2027-03-10')).toBe('2027-03');
