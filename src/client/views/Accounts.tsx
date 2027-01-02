@@ -23,6 +23,7 @@ import {
   BANKS,
   type Account,
   type AccountInput,
+  type AccountUpdate,
 } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
 import { FAMILY, inScope } from '@domain/owners';
@@ -172,22 +173,29 @@ export function AccountDialog({
         const face = quoted ? parseEuro(nominal) : null;
         if (face === undefined || (face !== null && face <= 0))
           throw new Error('Scrivi il valore nominale, per esempio 10000,00.');
-        const input: AccountInput = {
+        const fields = {
           name,
           kind,
           bank: bank || null,
           ownerId: ownerId || null,
-          // Si scrive il saldo di oggi; quello iniziale si ricava dai movimenti.
-          openingBalance:
-            cents - (account ? account.balance - account.openingBalance : 0),
           archived,
           isin: quoted ? isin : null,
           nominal: face,
           debitAccountId: debited ? debitAccountId || null : null,
           inChildName: child ? inChildName : null,
         };
-        if (account) await api('PUT', `/accounts/${account.id}`, input);
-        else await api('POST', '/accounts', input);
+        if (account)
+          await api('PUT', `/accounts/${account.id}`, {
+            ...fields,
+            // Si scrive il saldo di oggi, e solo se è cambiato: quello di
+            // partenza lo ricava il server dai movimenti che ha in quel momento.
+            ...(cents === account.balance ? {} : { balance: cents }),
+          } satisfies AccountUpdate);
+        else
+          await api('POST', '/accounts', {
+            ...fields,
+            openingBalance: cents,
+          } satisfies AccountInput);
         await reload();
       }}
       onClose={onClose}

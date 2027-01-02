@@ -1883,8 +1883,8 @@ describe('sincronizzazione', () => {
       bank: null,
       ownerId: null,
       archived: false,
-      ...extra,
-      openingBalance: 310_00,
+      kind: 'investment',
+      balance: 310_00,
     });
     expect(await values()).toMatchObject([{ date: today, amount: 310_00 }]);
     const rows = [{ date: ago(30), value: 250.5 }];

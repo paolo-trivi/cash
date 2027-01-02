@@ -275,7 +275,6 @@ describe('conti e movimenti', () => {
       kind: 'bank',
       bank: null,
       ownerId: lia,
-      openingBalance: 1000_00,
       archived: false,
     };
     await call('PUT', `/accounts/${hers}`, body);
@@ -500,6 +499,43 @@ describe('conti e movimenti', () => {
         (item) => item.categoryId === 'svago' && item.excluded,
       ),
     ).toBe(true);
+  });
+});
+
+describe('saldo di un conto', () => {
+  const edit = (id: string, extra: object = {}) =>
+    call('PUT', `/accounts/${id}`, {
+      name: 'Banca nuova',
+      kind: 'bank',
+      bank: null,
+      ownerId: null,
+      archived: false,
+      ...extra,
+    });
+  const saved = async () => (await bootstrap()).accounts[0]!;
+
+  // Il browser mostra dati vecchi: nel frattempo è arrivato un movimento.
+  it('cambiare il nome non tocca il saldo', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    await create('/transactions', movement(bank, -40_00));
+    expect((await edit(bank)).status).toBe(204);
+    expect(await saved()).toMatchObject({
+      name: 'Banca nuova',
+      openingBalance: 100_00,
+      balance: 60_00,
+    });
+  });
+
+  it('il saldo scritto è quello che resta, con i movimenti di adesso', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    await create('/transactions', movement(bank, -40_00));
+    expect((await edit(bank, { balance: 200_00 })).status).toBe(204);
+    expect(await saved()).toMatchObject({
+      openingBalance: 240_00,
+      balance: 200_00,
+    });
+    // Il saldo di partenza non si manda più: lo calcola il server.
+    expect((await edit(bank, { openingBalance: 1 })).status).toBe(400);
   });
 });
 

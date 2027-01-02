@@ -8,6 +8,7 @@ import {
   BANKS,
   accessInput,
   accountInput,
+  accountUpdateInput,
   accountOrderInput,
   bankAccountInput,
   bankAppInput,
@@ -702,7 +703,7 @@ const bankColumns = (bank: string | null): [string | null, string | null] =>
 const debitAccount = ({
   kind,
   debitAccountId,
-}: z.infer<typeof accountInput>) =>
+}: Pick<z.infer<typeof accountInput>, 'kind' | 'debitAccountId'>) =>
   kind === 'card' || kind === 'loan' ? debitAccountId : null;
 
 /**
@@ -765,11 +766,17 @@ api.put('/accounts/order', async (c) => {
   return c.body(null, 204);
 });
 api.put('/accounts/:id', async (c) => {
-  const value = await input(c, accountInput);
+  const value = await input(c, accountUpdateInput);
   await run(
     c.env.DB.prepare(
+      // Il saldo di partenza si ricava qui, dai movimenti di adesso: il browser
+      // può averne di vecchi. Senza un saldo nuovo, resta com'è.
       `UPDATE accounts SET name = ?, kind = ?, bank = ?, bank_name = ?,
-        owner_id = ?, opening_balance = ?, archived = ?, isin = ?, nominal = ?,
+        owner_id = ?,
+        opening_balance = iif(?6 IS NULL, opening_balance, ?6 - (
+          SELECT ifnull(sum(amount), 0) FROM transactions
+          WHERE account_id = accounts.id)),
+        archived = ?, isin = ?, nominal = ?,
         debit_account_id = ?,
         in_child_name = iif(?, ?, in_child_name) WHERE id = ?`,
     ).bind(
@@ -777,7 +784,7 @@ api.put('/accounts/:id', async (c) => {
       value.kind,
       ...bankColumns(value.bank),
       value.ownerId,
-      value.openingBalance,
+      value.balance ?? null,
       Number(value.archived),
       value.isin,
       value.nominal,

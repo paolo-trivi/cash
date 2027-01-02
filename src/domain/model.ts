@@ -83,13 +83,12 @@ export const holderInput = z
 /** L'indirizzo mostrato nella conferma: se nel frattempo è cambiato, si rifiuta. */
 export const accessInput = z.strictObject({ email: z.string().max(200) });
 
-export const accountInput = z.strictObject({
+const accountFields = z.strictObject({
   name,
   kind: z.enum(ACCOUNT_KINDS),
   /** Una di `BANKS` o, per il solo collegamento, il nome su Enable Banking. */
   bank: z.string().trim().min(1).max(80).nullable(),
   ownerId: id.nullable(),
-  openingBalance: cents,
   archived: z.boolean(),
   /** Titolo quotato: il saldo segue il prezzo in percentuale del nominale. */
   isin: z
@@ -107,6 +106,16 @@ export const accountInput = z.strictObject({
    * parte; `null` se non è indicato. Se manca, non cambia.
    */
   inChildName: z.boolean().nullable().optional(),
+});
+/** Un conto nuovo parte dal suo saldo: non ha ancora movimenti. */
+export const accountInput = accountFields.extend({ openingBalance: cents });
+/**
+ * Chi modifica un conto scrive il saldo di oggi, e solo se lo vuole cambiare:
+ * quello di partenza lo ricava il server dai movimenti che ci sono in quel
+ * momento. Calcolarlo nel browser userebbe dati che possono essere vecchi.
+ */
+export const accountUpdateInput = accountFields.extend({
+  balance: cents.optional(),
 });
 
 /** I servizi di notifica dei browser: Cash non scrive a nessun altro indirizzo. */
@@ -404,6 +413,7 @@ export const bankCheckInput = z.strictObject({
 export const bankAccountInput = z.strictObject({ accountId: id.nullable() });
 
 export type AccountInput = z.infer<typeof accountInput>;
+export type AccountUpdate = z.infer<typeof accountUpdateInput>;
 export type InvestmentInput = z.infer<typeof investmentInput>;
 export type PastValuesInput = z.infer<typeof pastValuesInput>;
 export type CategoryInput = z.infer<typeof categoryInput>;

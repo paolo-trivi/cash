@@ -19,7 +19,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import {
   canReceive,
   type Account,
-  type AccountInput,
+  type AccountUpdate,
   type BankAccount,
   type BankConnection,
 } from '@domain/model';
@@ -161,12 +161,12 @@ function AlignBalance({ row }: { row: BankAccount }) {
   if (!account || account.balance === row.balance) return null;
   const difference = row.balance! - account.balance;
   const align = () => {
-    const input: AccountInput = {
+    const input: AccountUpdate = {
       name: account.name,
       kind: account.kind,
       bank: account.bank,
       ownerId: account.ownerId,
-      openingBalance: account.openingBalance + difference,
+      balance: row.balance!,
       archived: account.archived,
       isin: account.isin,
       nominal: account.nominal,
