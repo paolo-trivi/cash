@@ -255,7 +255,7 @@ function RegisterStep({
             </FieldLabel>
             <Textarea
               id={commandId}
-              className="max-h-28 font-mono text-xs"
+              className="max-h-28 font-mono md:text-xs"
               value={command}
               onChange={(event) => setCommand(event.target.value)}
               placeholder="curl -X POST -H …"
