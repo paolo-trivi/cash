@@ -349,7 +349,7 @@ export function Segmented<T extends string>({
         {options.map((option) => (
           <label
             key={option.value}
-            className="grid cursor-pointer min-w-0 place-items-center rounded-md px-1 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.5rem] dark:has-checked:bg-secondary"
+            className="grid cursor-pointer min-w-0 place-items-center rounded-md px-1 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.75rem] dark:has-checked:bg-secondary"
           >
             <input
               type="radio"

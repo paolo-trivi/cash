@@ -54,7 +54,11 @@ export function CheckField({
   return (
     <Field orientation="horizontal">
       <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-      <FieldLabel htmlFor={id} className="font-normal">
+      {/* Anche le parole si toccano: la riga è alta almeno 44 px. */}
+      <FieldLabel
+        htmlFor={id}
+        className="font-normal max-md:-my-2 max-md:min-h-[2.75rem] max-md:items-center"
+      >
         {label}
       </FieldLabel>
     </Field>

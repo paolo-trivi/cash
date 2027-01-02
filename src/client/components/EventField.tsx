@@ -30,7 +30,7 @@ export function EventField({
               type="button"
               size="xs"
               variant="secondary"
-              className="max-w-full rounded-full"
+              className="max-w-full rounded-full max-md:h-[2.75rem]"
               onClick={() => onChange(name)}
             >
               <span className="truncate">{name}</span>
