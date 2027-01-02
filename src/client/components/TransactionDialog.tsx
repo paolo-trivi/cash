@@ -319,6 +319,9 @@ export function TransactionDialog({
   // i grandi. Una spesa è per lui, se non si dice altro.
   const child = useChildOf(accountId);
   const otherChild = useChildOf(transaction?.transferAccountId ?? '');
+  // Un movimento nuovo su un mutuo o un investimento nasce fuori dai totali.
+  const kind = accounts.find((item) => item.id === accountId)?.kind;
+  const aside = !transaction && (kind === 'loan' || kind === 'investment');
   const asksUse =
     child && !same && (linked ? !otherChild : direction === 'expense');
   const [chosenUse, setChosenUse] = useState<ChildUse | ''>();
@@ -363,7 +366,7 @@ export function TransactionDialog({
       notes,
       excluded,
       // Chi non ha mai deciso resta da decidere.
-      ...(exceptional
+      ...(exceptional && !aside
         ? { exceptional: part.trim() ? requireCents(part) : cents, event }
         : transaction?.exceptional
           ? { exceptional: 0, event: null }
@@ -596,7 +599,7 @@ export function TransactionDialog({
           onChange={setChosenUse}
         />
       ) : null}
-      {linked || excluded || same ? null : (
+      {linked || excluded || same || aside ? null : (
         <div
           className={cn(
             'grid gap-4',
@@ -644,6 +647,12 @@ export function TransactionDialog({
             Scollega
           </Button>
         </div>
+      ) : aside ? (
+        <p className="rounded-lg bg-muted p-3 text-sm">
+          Su un mutuo o un investimento cambia solo il saldo: non conta fra
+          entrate e uscite. Se i soldi arrivano da un altro conto, registra un
+          trasferimento.
+        </p>
       ) : (
         <CheckField
           label="Escludi dai totali e dai budget"

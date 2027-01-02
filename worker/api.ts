@@ -1065,6 +1065,18 @@ async function refuseTwin(
       `La banca ha già portato un movimento con questo importo, del ${twin.date.split('-').reverse().join('/')}. Se è un altro, arriverà da solo.`,
     );
 }
+/**
+ * Mutui e investimenti non sono soldi da spendere: un movimento scritto a mano
+ * ne cambia il saldo, ma non è un'entrata né un'uscita della famiglia.
+ */
+const ASIDE = "kind IN ('loan', 'investment')";
+const isAside = async (db: D1Database, accountId: string) =>
+  Boolean(
+    await db
+      .prepare(`SELECT 1 FROM accounts WHERE id = ? AND ${ASIDE}`)
+      .bind(accountId)
+      .first(),
+  );
 const ALREADY_SAVED =
   'Era già stato salvato, prima delle ultime modifiche. Ricarica la pagina e correggilo da Movimenti.';
 /**
@@ -1104,7 +1116,8 @@ api.post('/transactions', async (c) => {
     categoryId: value.categoryId,
     paidBy: value.paidBy,
     notes: value.notes,
-    excluded: value.excluded,
+    // Per contarlo lo stesso, dopo si riapre e si toglie l'esclusione.
+    excluded: value.excluded || (await isAside(db, value.accountId)),
     exceptional: value.exceptional ?? null,
     event: value.exceptional ? (value.event ?? null) : null,
     childUse: value.childUse ?? null,
@@ -1636,9 +1649,11 @@ api.post('/recurring/:id/confirm', async (c) => {
     db
       .prepare(
         `INSERT INTO transactions (id, date, description, amount, account_id,
-            category_id, paid_by, notes, created_by, recurring_id)
+            category_id, paid_by, notes, created_by, recurring_id, excluded)
           SELECT ?1, ?2, description, ?3, account_id, category_id, paid_by,
-            notes, ?4, id
+            notes, ?4, id,
+            EXISTS (SELECT 1 FROM accounts
+              WHERE id = recurring.account_id AND ${ASIDE})
           FROM recurring WHERE id = ?5 AND next_date = ?6`,
       )
       .bind(

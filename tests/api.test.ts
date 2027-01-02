@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import type { Bootstrap, Transaction } from '../src/domain/model';
+import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
 import { ORIGIN, testEnv } from './helpers';
@@ -536,6 +537,63 @@ describe('saldo di un conto', () => {
     });
     // Il saldo di partenza non si manda più: lo calcola il server.
     expect((await edit(bank, { openingBalance: 1 })).status).toBe(400);
+  });
+});
+
+describe('mutui e investimenti', () => {
+  it('un movimento scritto a mano cambia il saldo, non entrate e uscite', async () => {
+    const loan = await account('Mutuo', {
+      kind: 'loan',
+      openingBalance: -1000_00,
+    });
+    const fund = await account('Fondo', { kind: 'investment' });
+    const paid = await create('/transactions', movement(loan, 100_00));
+    await create('/transactions', movement(fund, 20_00));
+    const rows = await all();
+    expect(rows.map((item) => item.excluded)).toEqual([true, true]);
+    expect(totals(countedTransactions(rows, []))).toMatchObject({
+      income: 0,
+      expense: 0,
+    });
+    const { accounts } = await bootstrap();
+    expect(
+      [loan, fund].map(
+        (id) => accounts.find((item) => item.id === id)!.balance,
+      ),
+    ).toEqual([-900_00, 20_00]);
+    // Chi vuole contarlo lo riapre e toglie l'esclusione.
+    await call('PUT', `/transactions/${paid}`, movement(loan, 100_00));
+    expect((await all()).find((item) => item.id === paid)!.excluded).toBe(
+      false,
+    );
+  });
+
+  it('confermare la scadenza di un mutuo non la conta fra le uscite', async () => {
+    const loan = await account('Mutuo', {
+      kind: 'loan',
+      openingBalance: -1000_00,
+    });
+    const id = await create('/recurring', {
+      description: 'Rata',
+      amount: 100_00,
+      accountId: loan,
+      categoryId: null,
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: '2026-01-31',
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+    });
+    const reply = await call('POST', `/recurring/${id}/confirm`, {
+      dueDate: '2026-01-31',
+      date: '2026-01-31',
+      amount: 100_00,
+    });
+    expect(reply.status).toBe(204);
+    expect((await all()).map((item) => item.excluded)).toEqual([true]);
   });
 });
 
