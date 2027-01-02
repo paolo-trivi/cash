@@ -118,7 +118,7 @@ function DayChips({
         {REMINDER_DAYS.map((days) => (
           <label
             key={days}
-            className="grid h-[2.75rem] cursor-pointer place-items-center rounded-lg border px-1 text-center leading-tight font-medium transition-colors motion-reduce:transition-none select-none has-checked:border-primary has-checked:bg-primary/20 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:h-9 md:text-sm"
+            className="grid h-[2.75rem] cursor-pointer place-items-center rounded-lg border px-1 text-center text-[min(1em,5vw)] leading-tight font-medium transition-colors motion-reduce:transition-none select-none has-checked:border-primary has-checked:bg-primary/20 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:h-9 md:text-sm"
           >
             <input
               type="checkbox"

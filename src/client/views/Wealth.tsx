@@ -32,6 +32,7 @@ import {
   EmptyState,
   FormDialog,
   PageHeader,
+  RoomyStats,
   Segmented,
   TextField,
 } from '@/components/shared';
@@ -268,15 +269,15 @@ function Row({
   strong?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <dt className={strong ? 'font-medium' : 'text-muted-foreground'}>
         {label}
       </dt>
-      <dd className="text-right font-medium tabular-nums">
-        <Amount cents={cents} plus={plus ?? false} />
-        {hint ? (
-          <span className="ml-2 text-muted-foreground">{hint}</span>
-        ) : null}
+      <dd className="ml-auto flex flex-wrap justify-end gap-x-2 text-right font-medium tabular-nums">
+        <span>
+          <Amount cents={cents} plus={plus ?? false} />
+        </span>
+        {hint ? <span className="text-muted-foreground">{hint}</span> : null}
       </dd>
     </div>
   );
@@ -569,39 +570,41 @@ export function WealthView() {
           {error}
         </p>
       ) : null}
-      <StatGroup label="Patrimonio">
-        <StatCard
-          wide
-          hero
-          title="Patrimonio"
-          icon={ChartLine}
-          value={<Amount cents={now.net} living />}
-        >
-          {change('net')}
-        </StatCard>
-        <StatCard
-          wide
-          title="Disponibile"
-          icon={WalletCards}
-          value={<Amount cents={now.available} />}
-        >
-          {change('available')}
-        </StatCard>
-        <StatCard
-          title="Investimenti"
-          icon={TrendingUp}
-          value={<Half cents={now.investments} />}
-        >
-          {change('investments')}
-        </StatCard>
-        <StatCard
-          title="Mutui e prestiti"
-          icon={House}
-          value={<Half cents={now.debts} />}
-        >
-          {change('debts')}
-        </StatCard>
-      </StatGroup>
+      <RoomyStats>
+        <StatGroup label="Patrimonio">
+          <StatCard
+            wide
+            hero
+            title="Patrimonio"
+            icon={ChartLine}
+            value={<Amount cents={now.net} living />}
+          >
+            {change('net')}
+          </StatCard>
+          <StatCard
+            wide
+            title="Saldo di oggi"
+            icon={WalletCards}
+            value={<Amount cents={now.available} />}
+          >
+            {change('available')}
+          </StatCard>
+          <StatCard
+            title="Investimenti"
+            icon={TrendingUp}
+            value={<Half cents={now.investments} />}
+          >
+            {change('investments')}
+          </StatCard>
+          <StatCard
+            title="Mutui e prestiti"
+            icon={House}
+            value={<Half cents={now.debts} />}
+          >
+            {change('debts')}
+          </StatCard>
+        </StatGroup>
+      </RoomyStats>
       <ChildrenCard />
       <ChildLoanCard />
       <Card className="min-w-0">

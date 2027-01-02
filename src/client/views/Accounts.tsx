@@ -53,6 +53,7 @@ import {
   EmptyState,
   FormDialog,
   PageHeader,
+  RoomyStats,
   TextField,
   useMemberOptions,
 } from '@/components/shared';
@@ -235,7 +236,7 @@ export function AccountDialog({
         placeholder="Conto Famiglia, Personale, Carta, Contanti…"
         required
       />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <ChoiceField
           label="Tipo"
           options={ACCOUNT_KINDS.map((value) => ({
@@ -302,7 +303,7 @@ export function AccountDialog({
         />
       ) : null}
       {kind === 'investment' ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <TextField
             label="Codice ISIN del BTP (facoltativo)"
             value={isin}
@@ -421,7 +422,11 @@ function Coverage({ accountId }: { accountId: string }) {
 /** Il microchip delle carte originali. */
 function CardChip() {
   return (
-    <svg viewBox="0 0 44 34" aria-hidden="true" className="h-6 w-8 shrink-0">
+    <svg
+      viewBox="0 0 44 34"
+      aria-hidden="true"
+      className="h-6 w-8 shrink-0 @max-[15rem]:hidden"
+    >
       <rect width="44" height="34" rx="5" fill="#C9963A" />
       <rect x="14" width="16" height="34" fill="#B8852A" />
       <rect y="11" width="44" height="12" fill="#B8852A" />
@@ -448,7 +453,7 @@ function AccountCard({
     <div
       className={cn(
         // Sul telefono è alta quanto ciò che contiene.
-        'relative isolate flex min-w-0 md:min-h-40 flex-col justify-between overflow-hidden rounded-2xl bg-linear-to-br gap-1 px-4 py-2.5 md:gap-3 md:py-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
+        '@container relative isolate flex min-w-0 md:min-h-40 flex-col justify-between overflow-hidden rounded-2xl bg-linear-to-br gap-1 px-4 py-2.5 md:gap-3 md:py-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
         brand?.card ?? KIND_CARDS[account.kind],
         // Grigia, ma con le scritte ben leggibili.
         account.archived && 'grayscale',
@@ -462,7 +467,10 @@ function AccountCard({
         {account.kind === 'bank' || account.kind === 'card' ? (
           <CardChip />
         ) : (
-          <Icon aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
+          <Icon
+            aria-hidden="true"
+            className="mt-0.5 size-6 shrink-0 @max-[15rem]:hidden"
+          />
         )}
         <div className="min-w-0 flex-1">
           <h3 className="line-clamp-2 leading-6 font-semibold wrap-anywhere">
@@ -480,7 +488,7 @@ function AccountCard({
           <img
             src={brand.logo}
             alt=""
-            className={cn('mt-0.5 w-auto', brand.logoClass)}
+            className={cn('mt-0.5 w-auto @max-[15rem]:hidden', brand.logoClass)}
           />
         ) : null}
         <Button
@@ -495,7 +503,7 @@ function AccountCard({
       </div>
       <div className="grid gap-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums">
+          <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums @max-[15rem]:text-[12cqw]">
             <Amount cents={account.balance} living />
           </p>
           <button
@@ -628,25 +636,28 @@ export function Accounts() {
       {accounts.length ? (
         <>
           <div className="md:hidden">
-            <StatGroup label="Saldi">
-              <StatCard
-                wide
-                hero
-                title="Disponibile"
-                icon={WalletCards}
-                value={<Amount cents={available} living />}
-              >
-                {net === available ? null : (
-                  <>
-                    Patrimonio con investimenti e debiti: <Amount cents={net} />
-                  </>
-                )}
-              </StatCard>
-              <BankStatus
-                onConnect={connect}
-                className="col-span-2 border-t px-4"
-              />
-            </StatGroup>
+            <RoomyStats>
+              <StatGroup label="Saldi">
+                <StatCard
+                  wide
+                  hero
+                  title="Saldo di oggi"
+                  icon={WalletCards}
+                  value={<Amount cents={available} living />}
+                >
+                  {net === available ? null : (
+                    <>
+                      Con gli investimenti, meno i debiti:{' '}
+                      <Amount cents={net} />
+                    </>
+                  )}
+                </StatCard>
+                <BankStatus
+                  onConnect={connect}
+                  className="col-span-2 border-t px-4"
+                />
+              </StatGroup>
+            </RoomyStats>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-4 max-md:hidden">
             <p className="text-sm text-muted-foreground">

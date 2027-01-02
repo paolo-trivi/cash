@@ -297,7 +297,7 @@ function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
         <span className="block font-medium">{row.name}</span>
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <CornerDownRight aria-hidden="true" className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 wrap-anywhere">
             {account ? (
               <>
                 In Cash è <b className="text-foreground">{account.name}</b>
@@ -459,13 +459,16 @@ export function BankConnections({
   // Le stesse azioni sono già nel riquadro «Nessun conto».
   if (!accounts.length && !connections.length && !services) return null;
   return (
-    <section aria-labelledby="banche" className="grid gap-3 md:gap-5">
+    <section
+      aria-labelledby="banche"
+      className="grid grid-cols-1 gap-3 md:gap-5"
+    >
       <div className="pt-2">
-        <div className="flex min-h-[2.75rem] items-center gap-3">
+        <div className="flex min-h-[2.75rem] flex-wrap items-center gap-x-3">
           <h2
             id="banche"
             tabIndex={-1}
-            className="min-w-0 flex-1 scroll-mt-[calc(var(--top-bar)+1rem)] text-lg font-semibold outline-none"
+            className="min-w-0 flex-1 basis-36 scroll-mt-[calc(var(--top-bar)+1rem)] text-lg font-semibold outline-none"
           >
             Banche collegate
           </h2>
@@ -505,8 +508,8 @@ export function BankConnections({
           )?.name;
           return (
             <Card key={connection.id} className="gap-0 py-0">
-              <div className="flex items-start gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start gap-x-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-28">
                   <h3 className="text-base font-semibold">{connection.bank}</h3>
                   <p className="text-muted-foreground">
                     {own ? 'Il tuo accesso' : `Accesso di ${owner}`}
@@ -552,13 +555,16 @@ export function BankConnections({
                   ))}
               </ul>
               {missing(connection) ? (
-                <div className="flex items-center gap-3 border-t px-4 py-2">
-                  <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-3 border-t px-4 py-2">
+                  <p className="min-w-0 flex-1 basis-32 text-xs text-muted-foreground">
                     La banca può dare anche i movimenti più vecchi.
                   </p>
                   <Button
                     size="sm"
-                    className={OFF}
+                    className={cn(
+                      OFF,
+                      'max-md:h-auto max-md:min-h-[2.75rem] max-md:max-w-full max-md:whitespace-normal',
+                    )}
                     disabled={busy || !automation.bankApp}
                     onClick={() => setRecovering(connection)}
                   >
@@ -567,8 +573,8 @@ export function BankConnections({
                   </Button>
                 </div>
               ) : null}
-              <div className="flex items-center gap-2 border-t px-4 py-2">
-                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-2 border-t px-4 py-2">
+                <p className="min-w-0 flex-1 basis-28 text-xs text-muted-foreground">
                   Autorizzata fino al{' '}
                   <span className="whitespace-nowrap">
                     {dateIt(connection.validUntil.slice(0, 10))}
@@ -614,7 +620,7 @@ export function BankConnections({
 
       <Button
         variant="outline"
-        className="justify-self-start max-md:w-full"
+        className="justify-self-start max-md:h-auto max-md:min-h-[2.75rem] max-md:w-full max-md:whitespace-normal"
         disabled={busy}
         onClick={() => onConnect({})}
       >

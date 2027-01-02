@@ -140,7 +140,7 @@ export function RecurringDialog({
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
       {/* Prima gli stessi campi del nuovo movimento, nello stesso ordine. */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <DirectionField value={direction} onChange={setDirection} />
         <TextField
           label="Importo (€)"
