@@ -17,6 +17,7 @@ import { isLate } from '@domain/recurring';
 import type { Recurring, Transaction } from '@domain/model';
 import { exchanges, inScope, scopes, SHARED } from '@domain/owners';
 import { isWholeMonths, periodRange, previousPeriod } from '@domain/periods';
+import { registerNow } from '@domain/schedule';
 import {
   balances,
   budgetProgress,
@@ -74,11 +75,6 @@ import {
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
-export const FLOW_SERIES = [
-  { key: 'income', label: 'Entrate', color: 'var(--income)' },
-  { key: 'expense', label: 'Uscite', color: 'var(--expense)' },
-];
-
 function DueRow({ item, today }: { item: Recurring; today: string }) {
   const { categories } = useStore();
   const late = isLate(item, today);
@@ -104,7 +100,7 @@ function DueRow({ item, today }: { item: Recurring; today: string }) {
       <span className="shrink-0 font-medium tabular-nums">
         <Amount cents={item.amount} plus />
       </span>
-      {late || !item.matchText ? (
+      {registerNow(item, today) ? (
         // Sul telefono il pulsante va a capo: l'importo resta sempre intero.
         <span className="max-md:w-full max-md:pl-11">
           <RecurringActions item={item} />
