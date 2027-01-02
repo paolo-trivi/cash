@@ -56,14 +56,28 @@ export function periodIt(period: Period): string {
 export const monthYear = (value: string): string =>
   `${monthShort(value)} ${value.slice(2, 4)}`;
 
-const compact = new Intl.NumberFormat('it-IT', {
-  notation: 'compact',
-  maximumFractionDigits: 1,
+const whole = new Intl.NumberFormat('it-IT', {
+  maximumFractionDigits: 0,
+  useGrouping: 'always',
 });
-const whole = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
-/** Per gli assi dei grafici: intero fino a 10.000 €, poi abbreviato. */
-export const axisEuro = (cents: number): string =>
-  `${(Math.abs(cents) < 1_000_000 ? whole : compact).format(cents / 100)} €`;
+const decimals = new Intl.NumberFormat('it-IT', {
+  maximumFractionDigits: 3,
+  useGrouping: 'always',
+});
+/**
+ * Per gli assi dei grafici: «500 €», «8,2 mila €», «−82 mila €», «1,2 mln €».
+ * «Mila» parte da due: «1 mila» non si dice. Gli spazi non vanno a capo.
+ */
+export const axisEuro = (cents: number): string => {
+  const euros = Math.round(Math.abs(cents) / 100);
+  const text =
+    euros < 2000
+      ? whole.format(euros)
+      : euros < 1_000_000
+        ? `${decimals.format(euros / 1000)} mila`
+        : `${decimals.format(euros / 1_000_000)} mln`;
+  return `${cents < 0 && euros ? '−' : ''}${text} €`.replaceAll(' ', '\u00a0');
+};
 
 /** «1 movimento», «3 movimenti» */
 export const movements = (count: number): string =>

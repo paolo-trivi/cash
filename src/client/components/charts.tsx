@@ -22,11 +22,77 @@ import {
   monthShort,
   monthYear,
 } from '@/lib/format';
+import {
+  axisTicks,
+  chartSummary,
+  dateTicks,
+  monthInText,
+  yearMarks,
+} from '@/lib/charts';
 
 export interface Series {
   key: string;
   label: string;
   color: string;
+}
+
+export const FLOW_SERIES: Series[] = [
+  { key: 'income', label: 'Entrate', color: 'var(--income)' },
+  { key: 'expense', label: 'Uscite', color: 'var(--expense)' },
+];
+
+/** I numeri dell'asse, tondi e tutti nello stesso formato. */
+function useAxis(low: number, high: number) {
+  const hidden = useAmountsHidden();
+  const ticks = axisTicks(low, high);
+  return {
+    ticks,
+    domain: [ticks[0]!, ticks.at(-1)!],
+    interval: 0,
+    tickFormatter: (cents: number) => (hidden ? '·:-=' : axisEuro(cents)),
+    tickLine: false,
+    axisLine: false,
+    width: 'auto',
+    tick: { fill: 'var(--color-muted-foreground)' },
+  } as const;
+}
+
+/** Il grafico a parole: il disegno, per chi ascolta la pagina, non c'è. */
+function Spoken({ lines }: { lines: string[] }) {
+  const hidden = useAmountsHidden();
+  return (
+    <p className="sr-only">
+      {hidden ? 'Gli importi sono nascosti.' : lines.join(' ')}
+    </p>
+  );
+}
+
+/** Il mese e, dove cambia, l'anno. */
+function MonthTick({
+  x,
+  y,
+  month,
+  year,
+  text,
+}: {
+  x: number | string;
+  y: number | string;
+  month: string;
+  year: string | undefined;
+  text: (month: string) => string;
+}) {
+  return (
+    <text x={x} y={y} textAnchor="middle" fill="var(--color-muted-foreground)">
+      <tspan x={x} dy="0.71em">
+        {text(month)}
+      </tspan>
+      {year ? (
+        <tspan x={x} dy="1.25em">
+          {year}
+        </tspan>
+      ) : null}
+    </text>
+  );
 }
 
 /** Colonne per mese. Con due serie c'è la legenda; i valori esatti sono nella tabella. */
@@ -42,13 +108,32 @@ export function MonthlyBars({
   const isMobile = useIsMobile();
   // Su più di un anno lo stesso mese torna: serve l'anno, e non c'è posto per tutti.
   const long = data.length > 12;
-  const hidden = useAmountsHidden();
   const euro = useEuroText();
-  const below = data.some((row) =>
-    series.some((item) => Number(row[item.key]) < 0),
+  const values = data.flatMap((row) =>
+    series.map((item) => Number(row[item.key])),
   );
+  const low = Math.min(0, ...values);
+  const axis = useAxis(low, Math.max(0, ...values));
+  const years = yearMarks(long ? [] : data.map((row) => row.month));
+  const monthText = long
+    ? monthYear
+    : isMobile && data.length > 6
+      ? monthLetter
+      : monthShort;
   return (
     <figure aria-label={label} className="min-w-0">
+      <Spoken
+        lines={series.map((item) => {
+          const text = chartSummary(
+            data.map((row) => ({
+              when: monthInText(row.month),
+              value: Number(row[item.key]),
+            })),
+            euro,
+          );
+          return series.length > 1 ? `${item.label}. ${text}` : text;
+        })}
+      />
       {series.length > 1 ? (
         <figcaption className="mb-2 flex gap-4 text-xs text-muted-foreground">
           {series.map((item) => (
@@ -63,37 +148,42 @@ export function MonthlyBars({
           ))}
         </figcaption>
       ) : null}
-      <div className="h-60 w-full text-xs max-md:h-52">
+      <div aria-hidden="true" className="h-60 w-full text-xs max-md:h-52">
         <ResponsiveContainer initialDimension={{ width: 320, height: 240 }}>
           <BarChart
+            // Senza, il disegno si prende il fuoco del Tab e non ha un nome.
+            accessibilityLayer={false}
             data={data}
             barGap={2}
-            margin={{ top: 8, right: 0, left: 0, bottom: 0 }}
+            // Sotto l'ultima colonna, a volte, c'è l'anno: più largo di lei.
+            margin={{ top: 8, right: years.size ? 6 : 0, left: 0, bottom: 0 }}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
             {/* Un mese con più rimborsi che spese scende sotto lo zero. */}
-            {below ? (
+            {low < 0 ? (
               <ReferenceLine y={0} stroke="var(--color-muted-foreground)" />
             ) : null}
             <XAxis
               dataKey="month"
-              tickFormatter={
-                long ? monthYear : isMobile ? monthLetter : monthShort
-              }
-              interval={isMobile && !long ? 0 : undefined}
+              tickFormatter={monthText}
+              interval={long ? undefined : 0}
+              height={years.size ? 40 : 30}
               tickLine={false}
               axisLine={{ stroke: 'var(--border)' }}
-              tick={{ fill: 'var(--color-muted-foreground)' }}
+              tick={({ x, y, payload }) => {
+                const month = String(payload.value);
+                return (
+                  <MonthTick
+                    x={x}
+                    y={y}
+                    month={month}
+                    year={years.get(month)}
+                    text={monthText}
+                  />
+                );
+              }}
             />
-            <YAxis
-              tickFormatter={(cents: number) =>
-                hidden ? '·:-=' : axisEuro(cents)
-              }
-              tickLine={false}
-              axisLine={false}
-              width={isMobile ? 58 : 64}
-              tick={{ fill: 'var(--color-muted-foreground)' }}
-            />
+            <YAxis {...axis} />
             <Tooltip
               cursor={{ fill: 'var(--muted)' }}
               isAnimationActive={false}
@@ -170,7 +260,6 @@ export function TrendLine({
   reference?: { label: string; value: number } | undefined;
 }) {
   const isMobile = useIsMobile();
-  const hidden = useAmountsHidden();
   const euro = useEuroText();
   // Un solo punto pieno non fa una linea: il tratteggio arriva fino a lui.
   const data = points.map((point, index) => ({
@@ -184,13 +273,21 @@ export function TrendLine({
   }));
   const first = points[0]!.date;
   const last = points.at(-1)!.date;
-  const years = dayNumber(last) - dayNumber(first) > 366;
+  const dates = dateTicks(first, last, isMobile ? 4 : 7);
+  const byMonth = dates.length > 1 && dates.every((date) => /-01$/.test(date));
+  const dateText = !byMonth
+    ? dayMonth
+    : (date: string) =>
+        (first.slice(0, 4) === last.slice(0, 4) ? monthShort : monthYear)(
+          date.slice(0, 7),
+        );
   const values = points.map((point) => point.value);
   if (reference) values.push(reference.value);
   const low = Math.min(...values);
   const high = Math.max(...values);
   // Con valori quasi fermi la scala non deve ingigantire pochi euro.
   const room = Math.max((high - low) * 0.08, Math.abs(high) * 0.01, 100);
+  const axis = useAxis(low - room, high + room);
   const dot = data.length === 1 ? { r: 4 } : false;
   const line = {
     type: 'linear',
@@ -200,39 +297,41 @@ export function TrendLine({
   } as const;
   return (
     <figure aria-label={label} className="min-w-0">
-      <div className="h-60 w-full text-xs max-md:h-52">
+      <Spoken
+        lines={[
+          chartSummary(
+            points.map((point) => ({
+              when: dateIt(point.date),
+              value: point.value,
+            })),
+            euro,
+          ),
+          ...(reference
+            ? [`${reference.label}: ${euro(reference.value)}.`]
+            : []),
+        ]}
+      />
+      <div aria-hidden="true" className="h-60 w-full text-xs max-md:h-52">
         <ResponsiveContainer initialDimension={{ width: 320, height: 240 }}>
           <LineChart
+            accessibilityLayer={false}
             data={data}
-            margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+            // A destra c'è posto per metà dell'ultima data.
+            margin={{ top: 8, right: 20, left: 0, bottom: 0 }}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="day"
               type="number"
               domain={['dataMin', 'dataMax']}
-              tickCount={isMobile ? 3 : 6}
-              minTickGap={24}
-              allowDecimals={false}
-              tickFormatter={(day: number) => {
-                const date = dayDate(day);
-                return years ? monthYear(date.slice(0, 7)) : dayMonth(date);
-              }}
+              ticks={dates.map(dayNumber)}
+              interval={0}
+              tickFormatter={(day: number) => dateText(dayDate(day))}
               tickLine={false}
               axisLine={{ stroke: 'var(--border)' }}
               tick={{ fill: 'var(--color-muted-foreground)' }}
             />
-            <YAxis
-              domain={[low - room, high + room]}
-              // Con uno spazio normale il segno dell'euro andrebbe a capo.
-              tickFormatter={(cents: number) =>
-                hidden ? '·:-=' : axisEuro(cents).replace(' ', '\u00a0')
-              }
-              tickLine={false}
-              axisLine={false}
-              width={isMobile ? 62 : 68}
-              tick={{ fill: 'var(--color-muted-foreground)' }}
-            />
+            <YAxis {...axis} />
             <Tooltip
               cursor={{ stroke: 'var(--color-muted-foreground)' }}
               isAnimationActive={false}
