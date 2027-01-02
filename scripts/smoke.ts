@@ -752,6 +752,133 @@ const lateFirst: Flow = async (page, origin) => {
 };
 // --- fine G3 Scadenze ------------------------------------------------------
 
+// ─── G5 · Pannelli e annulla ────────────────────────────────────────────────
+
+/** Apre un movimento nuovo dalla Panoramica e restituisce la finestra. */
+async function newMovement(page: Page, origin: string) {
+  await page.goto(origin);
+  await page
+    .getByRole('button', { name: 'Nuovo movimento' })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Nuovo movimento' });
+  await dialog.waitFor();
+  return dialog;
+}
+
+/** Chiudere un modulo non butta via ciò che si è scritto senza chiederlo. */
+const keepsWriting: Flow = async (page, origin) => {
+  const dialog = await newMovement(page, origin);
+  const question = page.getByRole('alertdialog', {
+    name: 'Uscire senza salvare?',
+  });
+  const outside = () => page.mouse.click(195, 8);
+  // Senza modifiche si chiude subito.
+  await outside();
+  await dialog.waitFor({ state: 'hidden' });
+  await newMovement(page, origin);
+  await dialog.getByLabel('Importo (€)').fill('8,88');
+  await dialog.getByLabel('Descrizione').fill('Da non perdere');
+  // La maniglia in alto: giù con il dito, oltre la soglia.
+  const drag = async () => {
+    const { x, y, width } = (await dialog.boundingBox())!;
+    await page.mouse.move(x + width / 2, y + 20);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, y + 320, { steps: 8 });
+    await page.mouse.up();
+  };
+  for (const [way, leave] of [
+    ['toccando fuori', outside],
+    ['con Esc', () => page.keyboard.press('Escape')],
+    ['con la X', () => dialog.getByRole('button', { name: 'Chiudi' }).click()],
+    ['trascinando', drag],
+  ] as const) {
+    await leave();
+    await question.waitFor({ timeout: 5_000 }).catch(() => {
+      throw new Error(`Uscire senza salvare: ${way} non lo chiede.`);
+    });
+    await question.getByRole('button', { name: 'Continua a scrivere' }).click();
+    await question.waitFor({ state: 'hidden' });
+    check(
+      (await dialog.getByLabel('Importo (€)').inputValue()) === '8,88' &&
+        (await dialog.getByLabel('Descrizione').inputValue()) ===
+          'Da non perdere',
+      `Uscire senza salvare: ${way} i dati scritti si perdono.`,
+    );
+  }
+  await outside();
+  await question.getByRole('button', { name: 'Esci' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  check(
+    !(await described(page, 'Da non perdere')),
+    'Uscire senza salvare: il movimento è stato salvato lo stesso.',
+  );
+};
+
+/** Un campo vuoto lo spiega Cash, sotto il campo e a chi usa VoiceOver. */
+const explainsMissing: Flow = async (page, origin) => {
+  const dialog = await newMovement(page, origin);
+  await dialog.getByLabel('Importo (€)').fill('3,00');
+  await dialog.getByRole('button', { name: 'Salva' }).click();
+  await dialog
+    .getByText('Scrivi una descrizione, per esempio Spesa.')
+    .waitFor({ timeout: 5_000 });
+  const field = dialog.getByLabel('Descrizione');
+  // Come testo: questo file si compila senza i tipi del browser.
+  const told = await page.evaluate<string>(`(() => {
+    const item = document.activeElement;
+    return item.getAttribute('aria-invalid') + ' ' +
+      document.getElementById(item.getAttribute('aria-describedby'))?.textContent;
+  })()`);
+  check(
+    told === 'true Scrivi una descrizione, per esempio Spesa.',
+    `Campo mancante: il campo attivo dice «${told}».`,
+  );
+  await field.fill('Corretto');
+  await dialog
+    .getByText('Scrivi una descrizione, per esempio Spesa.')
+    .waitFor({ state: 'hidden' });
+};
+
+/** «Annulla» nell'avviso toglie il movimento appena aggiunto, e solo quello. */
+const undoesNew: Flow = async (page, origin) => {
+  const before = (await accounts(page)).reduce(
+    (sum, item) => sum + item.balance,
+    0,
+  );
+  const dialog = await newMovement(page, origin);
+  await dialog.getByLabel('Importo (€)').fill('9,99');
+  await dialog.getByLabel('Descrizione').fill('Da annullare');
+  await dialog.getByRole('button', { name: 'Salva' }).click();
+  await page
+    .getByText('Movimento aggiunto')
+    .first()
+    .waitFor({ timeout: 15_000 });
+  check(
+    (await described(page, 'Da annullare')) === 1,
+    'Annulla: il movimento non è stato aggiunto.',
+  );
+  await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+  await page
+    .getByText('Movimento eliminato')
+    .first()
+    .waitFor({ timeout: 15_000 });
+  check(
+    !(await described(page, 'Da annullare')),
+    'Annulla: il movimento c’è ancora.',
+  );
+  const after = (await accounts(page)).reduce(
+    (sum, item) => sum + item.balance,
+    0,
+  );
+  check(after === before, `Annulla: il saldo è ${after} invece di ${before}.`);
+};
+
+const panels = [keepsWriting, explainsMissing, undoesNew];
+
+// ─── fine G5 ────────────────────────────────────────────────────────────────
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -847,6 +974,7 @@ async function usable(origin: string) {
       touchAreas,
       otherPages,
       lateFirst,
+      ...panels,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);

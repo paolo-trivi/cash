@@ -22,6 +22,8 @@ function AlertDialogOverlay({
 }: AlertDialogPrimitive.Backdrop.Props) {
   return (
     <AlertDialogPrimitive.Backdrop
+      // Anche sopra un pannello: la domanda viene prima del modulo.
+      forceRender
       data-slot="alert-dialog-overlay"
       className={cn(
         'fixed inset-0 isolate z-50 bg-black/10 max-md:bg-black/50 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',

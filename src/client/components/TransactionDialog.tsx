@@ -27,6 +27,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import {
+  AMOUNT_PROBLEM,
+  amountProblem,
+  descriptionProblem,
+} from '@/lib/fields';
 import { dateShort } from '@/lib/format';
 import { CategoryIcon, CategoryTag } from '@/lib/icons';
 import { useStore } from '@/lib/store';
@@ -54,7 +59,11 @@ export function CheckField({
   return (
     <Field orientation="horizontal">
       <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-      <FieldLabel htmlFor={id} className="font-normal">
+      {/* Anche le parole si toccano: la riga è alta almeno 44 px. */}
+      <FieldLabel
+        htmlFor={id}
+        className="font-normal max-md:-my-2 max-md:min-h-[2.75rem] max-md:items-center"
+      >
         {label}
       </FieldLabel>
     </Field>
@@ -134,8 +143,7 @@ function FrequentCategories({
 
 export const requireCents = (text: string): number => {
   const cents = parseEuro(text);
-  if (!cents || cents < 0)
-    throw new Error('Scrivi un importo maggiore di zero, per esempio 12,50.');
+  if (!cents || cents < 0) throw new Error(AMOUNT_PROBLEM);
   return cents;
 };
 
@@ -184,6 +192,9 @@ function ReceiptNotes({
     </div>
   );
 }
+
+const remove = (id: string) =>
+  api('POST', '/transactions/bulk', { action: 'delete', ids: [id] });
 
 const nearby = (date: string) =>
   api<Transaction[]>(
@@ -402,34 +413,11 @@ export function TransactionDialog({
           });
       },
       transaction ? 'Movimento aggiornato' : 'Movimento aggiunto',
+      transaction
+        ? undefined
+        : { action: () => remove(newId), done: 'Movimento eliminato' },
     );
   };
-
-  if (deleting && transaction)
-    return (
-      <ConfirmDialog
-        title="Eliminare il movimento?"
-        description={
-          linked
-            ? 'È un trasferimento: si elimina anche il movimento sull’altro conto, tranne se viene da un estratto conto.'
-            : transaction.imported
-              ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Per non contarlo puoi escluderlo dai totali.'
-              : 'L’operazione non si può annullare.'
-        }
-        confirmLabel="Elimina"
-        onConfirm={() =>
-          act(
-            () =>
-              api('POST', '/transactions/bulk', {
-                action: 'delete',
-                ids: [transaction.id],
-              }),
-            'Movimento eliminato',
-          )
-        }
-        onClose={onClose}
-      />
-    );
 
   return (
     <FormDialog
@@ -523,6 +511,7 @@ export function TransactionDialog({
             label="Importo (€)"
             value={amount}
             onChange={setAmount}
+            problem={synced ? undefined : amountProblem(amount)}
             inputMode="decimal"
             placeholder="0,00"
             required
@@ -535,6 +524,7 @@ export function TransactionDialog({
             label="Descrizione"
             value={description}
             onChange={setDescription}
+            problem={descriptionProblem(description)}
             maxLength={500}
             required
           />
@@ -713,6 +703,25 @@ export function TransactionDialog({
             Crea
           </Button>
         </div>
+      ) : null}
+      {deleting && transaction ? (
+        <ConfirmDialog
+          title="Eliminare il movimento?"
+          description={
+            linked
+              ? 'È un trasferimento: si elimina anche il movimento sull’altro conto, tranne se viene da un estratto conto.'
+              : transaction.imported
+                ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Per non contarlo puoi escluderlo dai totali.'
+                : 'L’operazione non si può annullare.'
+          }
+          confirmLabel="Elimina"
+          onConfirm={async () => {
+            if (await act(() => remove(transaction.id), 'Movimento eliminato'))
+              onClose();
+          }}
+          // Ripensandoci si torna al modulo, con ciò che si era scritto.
+          onClose={() => setDeleting(false)}
+        />
       ) : null}
     </FormDialog>
   );

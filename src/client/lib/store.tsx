@@ -47,8 +47,18 @@ interface Store extends Bootstrap {
   loading: boolean;
   reload: () => Promise<unknown>;
   /** Esegue una modifica, ricarica e avvisa; restituisce false se fallisce. */
-  act: (action: () => Promise<unknown>, done: string) => Promise<boolean>;
+  act: Act;
 }
+
+/** Con `undo` l'avviso ha un pulsante «Annulla» per alcuni secondi. */
+type Act = (
+  action: () => Promise<unknown>,
+  done: string,
+  undo?: { action: () => Promise<unknown>; done: string },
+) => Promise<boolean>;
+
+/** Il tempo di leggere l'avviso e decidere. */
+const UNDO_MS = 8_000;
 
 const StoreContext = createContext<Store | null>(null);
 
@@ -157,8 +167,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [reload]);
 
-  const act = useCallback(
-    async (action: () => Promise<unknown>, done: string) => {
+  // «Annulla» si preme dopo: nel frattempo il periodo può essere cambiato.
+  const latestAct = useRef<Act>(undefined);
+  const act = useCallback<Act>(
+    async (action, done, undo) => {
       try {
         await action();
       } catch (cause) {
@@ -171,11 +183,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
       await reload();
-      toast.add({ type: 'success', title: done });
+      const id = toast.add({
+        type: 'success',
+        title: done,
+        ...(undo
+          ? {
+              timeout: UNDO_MS,
+              actionProps: {
+                children: 'Annulla',
+                onClick: () => {
+                  // Subito via: un secondo tocco non deve ripeterlo.
+                  toast.close(id);
+                  void latestAct.current?.(undo.action, undo.done);
+                },
+              },
+            }
+          : {}),
+      });
       return true;
     },
     [reload],
   );
+  useEffect(() => {
+    latestAct.current = act;
+  }, [act]);
 
   const value = useMemo<Store | undefined>(() => {
     if (!state) return undefined;

@@ -22,6 +22,7 @@ import {
 } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { amountProblem, descriptionProblem } from '@/lib/fields';
 import {
   FREQUENCY_LABELS,
   reminderOptions,
@@ -44,7 +45,7 @@ export function RecurringDialog({
   paid?: string;
   onClose: () => void;
 }) {
-  const { act, reload } = useStore();
+  const { act } = useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accounts = useAccountOptions(start?.accountId);
   const [direction, setDirection] = useState<'income' | 'expense'>(
@@ -75,21 +76,8 @@ export function RecurringDialog({
   // Uno per finestra: riprovare non crea una seconda scadenza.
   const [newId] = useState(() => crypto.randomUUID());
 
-  if (deleting && item)
-    return (
-      <ConfirmDialog
-        title="Eliminare la scadenza?"
-        description="I movimenti già registrati restano."
-        confirmLabel="Elimina"
-        onConfirm={() =>
-          act(
-            () => api('DELETE', `/recurring/${item.id}`),
-            'Scadenza eliminata',
-          )
-        }
-        onClose={onClose}
-      />
-    );
+  const remove = (id: string) => api('DELETE', `/recurring/${id}`);
+
   return (
     <FormDialog
       title={item ? 'Modifica scadenza' : 'Nuova scadenza'}
@@ -124,7 +112,14 @@ export function RecurringDialog({
             exceptional: false,
             event: null,
           });
-        await reload();
+        await act(
+          async () => {},
+          item ? 'Scadenza aggiornata' : 'Scadenza aggiunta',
+          // Nata da un pagamento ha cambiato anche quello: non basta eliminarla.
+          item || paid
+            ? undefined
+            : { action: () => remove(newId), done: 'Scadenza eliminata' },
+        );
       }}
       onClose={onClose}
       footer={
@@ -144,25 +139,30 @@ export function RecurringDialog({
       {accounts.length ? null : (
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
-      <TextField
-        label="Descrizione"
-        value={description}
-        onChange={setDescription}
-        maxLength={500}
-        placeholder="Affitto, assicurazione, palestra…"
-        required
-      />
+      {/* Prima gli stessi campi del nuovo movimento, nello stesso ordine. */}
       <div className="grid gap-4 sm:grid-cols-2">
         <DirectionField value={direction} onChange={setDirection} />
         <TextField
           label="Importo (€)"
           value={amount}
           onChange={setAmount}
+          problem={amountProblem(amount)}
           inputMode="decimal"
           placeholder="0,00"
           required
           className={BIG_AMOUNT}
         />
+        <div className="sm:col-span-2">
+          <TextField
+            label="Descrizione"
+            value={description}
+            onChange={setDescription}
+            problem={descriptionProblem(description, 'Affitto')}
+            maxLength={500}
+            placeholder="Affitto, assicurazione, palestra…"
+            required
+          />
+        </div>
         <ChoiceField
           label="Frequenza"
           options={Object.entries(FREQUENCY_LABELS).map(([value, label]) => ({
@@ -233,6 +233,18 @@ export function RecurringDialog({
           onChange={setReminder}
         />
       </div>
+      {deleting && item ? (
+        <ConfirmDialog
+          title="Eliminare la scadenza?"
+          description="I movimenti già registrati restano."
+          confirmLabel="Elimina"
+          onConfirm={async () => {
+            if (await act(() => remove(item.id), 'Scadenza eliminata'))
+              onClose();
+          }}
+          onClose={() => setDeleting(false)}
+        />
+      ) : null}
     </FormDialog>
   );
 }
