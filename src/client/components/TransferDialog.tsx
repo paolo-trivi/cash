@@ -53,6 +53,8 @@ export function TransferDialog({
   if (linked)
     return (
       <FormDialog
+        // Una finestra nuova: quello che si era scritto è già salvato.
+        key="salvato"
         title="Trasferimento salvato"
         description={
           linked.length > 1

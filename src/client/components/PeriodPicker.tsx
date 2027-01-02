@@ -20,6 +20,7 @@ function PeriodDialog({ onClose }: { onClose: () => void }) {
     <FormDialog
       title="Scegli il periodo"
       submitLabel="Mostra"
+      confirmClose={false}
       onSubmit={() => {
         if (!parsePeriod(`${from}_${to}`))
           return Promise.reject(

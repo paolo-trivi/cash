@@ -189,6 +189,9 @@ function ReceiptNotes({
   );
 }
 
+const remove = (id: string) =>
+  api('POST', '/transactions/bulk', { action: 'delete', ids: [id] });
+
 const nearby = (date: string) =>
   api<Transaction[]>(
     'GET',
@@ -408,32 +411,6 @@ export function TransactionDialog({
       transaction ? 'Movimento aggiornato' : 'Movimento aggiunto',
     );
   };
-
-  if (deleting && transaction)
-    return (
-      <ConfirmDialog
-        title="Eliminare il movimento?"
-        description={
-          linked
-            ? 'È un trasferimento: si elimina anche il movimento sull’altro conto, tranne se viene da un estratto conto.'
-            : transaction.imported
-              ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Per non contarlo puoi escluderlo dai totali.'
-              : 'L’operazione non si può annullare.'
-        }
-        confirmLabel="Elimina"
-        onConfirm={() =>
-          act(
-            () =>
-              api('POST', '/transactions/bulk', {
-                action: 'delete',
-                ids: [transaction.id],
-              }),
-            'Movimento eliminato',
-          )
-        }
-        onClose={onClose}
-      />
-    );
 
   return (
     <FormDialog
@@ -717,6 +694,25 @@ export function TransactionDialog({
             Crea
           </Button>
         </div>
+      ) : null}
+      {deleting && transaction ? (
+        <ConfirmDialog
+          title="Eliminare il movimento?"
+          description={
+            linked
+              ? 'È un trasferimento: si elimina anche il movimento sull’altro conto, tranne se viene da un estratto conto.'
+              : transaction.imported
+                ? 'Viene da un estratto conto: importando di nuovo lo stesso periodo tornerebbe. Per non contarlo puoi escluderlo dai totali.'
+                : 'L’operazione non si può annullare.'
+          }
+          confirmLabel="Elimina"
+          onConfirm={async () => {
+            if (await act(() => remove(transaction.id), 'Movimento eliminato'))
+              onClose();
+          }}
+          // Ripensandoci si torna al modulo, con ciò che si era scritto.
+          onClose={() => setDeleting(false)}
+        />
       ) : null}
     </FormDialog>
   );

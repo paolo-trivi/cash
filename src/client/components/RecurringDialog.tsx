@@ -75,21 +75,8 @@ export function RecurringDialog({
   // Uno per finestra: riprovare non crea una seconda scadenza.
   const [newId] = useState(() => crypto.randomUUID());
 
-  if (deleting && item)
-    return (
-      <ConfirmDialog
-        title="Eliminare la scadenza?"
-        description="I movimenti già registrati restano."
-        confirmLabel="Elimina"
-        onConfirm={() =>
-          act(
-            () => api('DELETE', `/recurring/${item.id}`),
-            'Scadenza eliminata',
-          )
-        }
-        onClose={onClose}
-      />
-    );
+  const remove = (id: string) => api('DELETE', `/recurring/${id}`);
+
   return (
     <FormDialog
       title={item ? 'Modifica scadenza' : 'Nuova scadenza'}
@@ -236,6 +223,18 @@ export function RecurringDialog({
           onChange={setReminder}
         />
       </div>
+      {deleting && item ? (
+        <ConfirmDialog
+          title="Eliminare la scadenza?"
+          description="I movimenti già registrati restano."
+          confirmLabel="Elimina"
+          onConfirm={async () => {
+            if (await act(() => remove(item.id), 'Scadenza eliminata'))
+              onClose();
+          }}
+          onClose={() => setDeleting(false)}
+        />
+      ) : null}
     </FormDialog>
   );
 }

@@ -16,7 +16,12 @@ import {
 import { cn } from 'cn';
 import { shiftMonth } from '@domain/dates';
 import { categoryTree } from '@domain/summary';
-import { ActionSheet, type Action } from '@/components/BottomSheet';
+import {
+  ActionSheet,
+  SHEET_GRIP,
+  SheetHandle,
+  type Action,
+} from '@/components/BottomSheet';
 import { CategorySelect } from '@/components/CategorySelect';
 import {
   AlertDialog,
@@ -49,8 +54,41 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { SelectField } from '@/components/ui/selection-field';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useSheetDrag } from '@/hooks/use-sheet-drag';
+import { useUnsaved } from '@/hooks/use-unsaved';
 import { monthIt } from '@/lib/format';
 import { useStore } from '@/lib/store';
+
+/** Prima di buttare via ciò che si è scritto. */
+function LeaveDialog({
+  onStay,
+  onLeave,
+}: {
+  onStay: () => void;
+  onLeave: () => void;
+}) {
+  const stay = useRef<HTMLButtonElement>(null);
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && onStay()}>
+      <AlertDialogContent initialFocus={stay}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Uscire senza salvare?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Quello che hai scritto andrà perso.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button type="button" variant="outline" onClick={onLeave}>
+            Esci
+          </Button>
+          <AlertDialogCancel ref={stay} variant="default">
+            Continua a scrivere
+          </AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
 /** Un modulo in una finestra: gli errori restano nella finestra, vicino ai dati. */
 export function FormDialog({
@@ -62,6 +100,7 @@ export function FormDialog({
   onClose,
   footer,
   hideCancel,
+  confirmClose = true,
   children,
 }: {
   title: string;
@@ -70,6 +109,8 @@ export function FormDialog({
   disabled?: boolean;
   /** Quando non c'è più nulla da annullare: il salvataggio è già avvenuto. */
   hideCancel?: boolean;
+  /** `false` se chiudendo non si perde nulla che valga una domanda. */
+  confirmClose?: boolean;
   /**
    * Lancia un errore per restare aperta e mostrarlo; restituisce `false` per
    * restare aperta e passare ad altro.
@@ -83,6 +124,16 @@ export function FormDialog({
   const popup = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [leaving, setLeaving] = useState(false);
+  const { watch, unsaved } = useUnsaved();
+  /** Vero se si può chiudere subito; altrimenti, se serve, lo chiede. */
+  const mayClose = () => {
+    if (pending) return false;
+    if (!confirmClose || !unsaved()) return true;
+    setLeaving(true);
+    return false;
+  };
+  const drag = useSheetDrag(popup, { mayClose, onClose });
   const submit = async () => {
     setPending(true);
     setError(undefined);
@@ -95,7 +146,7 @@ export function FormDialog({
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && mayClose() && onClose()}>
       <DialogContent
         ref={popup}
         // Sul telefono la tastiera si apre solo dove serve subito.
@@ -110,13 +161,18 @@ export function FormDialog({
       >
         {/* Titolo e pulsanti restano fermi: scorre solo il contenuto. */}
         <form
-          className="flex max-h-[calc(100dvh-2rem-var(--keyboard,0px))] min-w-0 flex-col"
+          ref={watch}
+          className="flex max-h-[calc(100dvh-max(2rem,env(safe-area-inset-top)+0.5rem)-var(--keyboard,0px))] min-w-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <DialogHeader className="shrink-0 p-4 pr-14">
+          <DialogHeader
+            className={cn('shrink-0 p-4 pr-14', SHEET_GRIP)}
+            {...drag}
+          >
+            <SheetHandle />
             <DialogTitle className="max-md:text-lg max-md:leading-snug max-md:font-semibold">
               {title}
             </DialogTitle>
@@ -157,6 +213,9 @@ export function FormDialog({
             </Button>
           </DialogFooter>
         </form>
+        {leaving ? (
+          <LeaveDialog onStay={() => setLeaving(false)} onLeave={onClose} />
+        ) : null}
       </DialogContent>
     </Dialog>
   );
