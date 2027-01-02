@@ -1,8 +1,13 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Gauge,
   Scale,
   Upload,
   Wallet,
@@ -10,44 +15,39 @@ import {
 import { localDate, shiftDays } from '@domain/dates';
 import { isLate } from '@domain/recurring';
 import type { Recurring, Transaction } from '@domain/model';
-import { inScope } from '@domain/owners';
-import {
-  isWholeMonths,
-  periodMonths,
-  periodRange,
-  previousPeriod,
-} from '@domain/periods';
+import { exchanges, inScope, scopes, SHARED } from '@domain/owners';
+import { isWholeMonths, periodRange, previousPeriod } from '@domain/periods';
 import {
   balances,
   budgetProgress,
   countedTransactions,
   dailyProgress,
+  exceptionalTransactions,
   expensesByCategory,
   shareBase,
   inRange,
-  monthlyTotals,
   totals,
+  type BudgetProgress,
+  type Slice,
 } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { AsciiHero } from '@/components/AsciiHero';
-import {
-  AutomationAlert,
-  TransferHintsAlert,
-} from '@/components/AutomationCard';
+import { moment, useConnectionName } from '@/components/AutomationCard';
 import { BudgetMeter } from '@/components/BudgetMeter';
-import { MonthlyBars, ShareBar } from '@/components/charts';
-import { ChildLoanCard, ChildUseCard } from '@/components/ChildUse';
-import { ExceptionalCard, UnusualCard } from '@/components/Exceptional';
+import { ShareBar } from '@/components/charts';
+import { ChildLoanCard } from '@/components/ChildUse';
 import { ImportDialog } from '@/components/ImportDialog';
+import { LinkRow } from '@/components/LinkRow';
 import { PeriodPicker } from '@/components/PeriodPicker';
 import {
-  ChildrenCard,
+  ChildrenRow,
   ExchangeCard,
   PersonPicker,
 } from '@/components/PersonView';
 import { RecurringActions } from '@/components/RecurringActions';
-import { EmptyState, PageHeader } from '@/components/shared';
+import { PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
+import { ToDoRow } from '@/components/ToDo';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
 import { Button } from '@/components/ui/button';
@@ -59,8 +59,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { Welcome } from '@/components/Welcome';
+import { bankAlerts } from '@/lib/bank-alerts';
 import { dueIt, monthIt, percent, periodIt } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
+import {
+  budgetsToWatch,
+  DUE_SHOWN,
+  LATEST_SHOWN,
+  netLabel,
+  topCategories,
+  yearLabel,
+} from '@/lib/overview';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
@@ -68,9 +78,6 @@ export const FLOW_SERIES = [
   { key: 'income', label: 'Entrate', color: 'var(--income)' },
   { key: 'expense', label: 'Uscite', color: 'var(--expense)' },
 ];
-
-/** Quante scadenze stanno nella panoramica; le altre sono nella sezione. */
-const DUE_SHOWN = 6;
 
 function DueRow({ item, today }: { item: Recurring; today: string }) {
   const { categories } = useStore();
@@ -107,57 +114,238 @@ function DueRow({ item, today }: { item: Recurring; today: string }) {
   );
 }
 
-/** Sotto il saldo, con i figli: i loro risparmi e il patrimonio con e senza. */
-function WealthRows({ rows }: { rows: [label: string, cents: number][] }) {
+/** Il pulsante in alto a destra di un riquadro: porta all'elenco intero. */
+function SeeAll({ label = 'Vedi tutti', to }: { label?: string; to: string }) {
   return (
-    <a
-      href="/patrimonio"
-      className="mt-2 block rounded-sm border-t pt-2 outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={(event) => {
-        event.preventDefault();
-        navigate('/patrimonio');
-      }}
-    >
-      {rows.map(([label, cents]) => (
-        <span
-          key={label}
-          className="flex justify-between gap-x-3 py-1 max-md:text-sm lg:max-2xl:flex-col"
-        >
-          <span>{label}</span>
-          <span className="font-medium text-foreground tabular-nums">
-            <Amount cents={cents} />
-          </span>
-        </span>
-      ))}
-    </a>
+    <CardAction>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-muted-foreground -mr-2 max-md:-my-2.5 max-md:-mr-3"
+        onClick={() => navigate(to)}
+      >
+        {label}
+      </Button>
+    </CardAction>
   );
 }
 
+/** Le scadenze più vicine; quelle in ritardo vengono prima da sole. */
+function DueBlock({ due, today }: { due: Recurring[]; today: string }) {
+  if (!due.length)
+    return (
+      <LinkRow
+        icon={CalendarClock}
+        title="Nessuna scadenza in arrivo"
+        onClick={() => navigate('/scadenze')}
+      >
+        Nei prossimi 30 giorni
+      </LinkRow>
+    );
+  const total = -due.reduce((sum, item) => sum + Math.min(0, item.amount), 0);
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>Prossime scadenze</CardTitle>
+        {/* Con solo entrate in arrivo non c'è nulla da pagare. */}
+        {total > 0 ? (
+          <CardDescription>
+            <Amount cents={total} /> entro 30 giorni
+          </CardDescription>
+        ) : null}
+        <SeeAll label="Vedi tutte" to="/scadenze" />
+      </CardHeader>
+      <CardContent>
+        <ul className="grid grid-cols-1 gap-3 max-md:gap-4">
+          {due.slice(0, DUE_SHOWN).map((item) => (
+            <DueRow key={item.id} item={item} today={today} />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Solo i budget che chiedono attenzione: se vanno bene, basta dirlo. */
+function BudgetBlock({
+  progress,
+  closed,
+  whole,
+}: {
+  progress: BudgetProgress[];
+  /** Il periodo è finito: un budget quasi esaurito non è più un rischio. */
+  closed: boolean;
+  /** Mesi interi; altrimenti contano in proporzione ai giorni. */
+  whole: boolean;
+}) {
+  const watch = budgetsToWatch(progress, closed);
+  if (!watch.length)
+    return (
+      <LinkRow
+        icon={progress.length ? CircleCheck : Gauge}
+        title={progress.length ? 'Budget in regola' : 'Imposta un budget'}
+        onClick={() => navigate('/budget')}
+      >
+        {progress.length
+          ? progress.length === 1
+            ? `${progress[0]!.name}: entro il limite`
+            : `Tutte e ${progress.length} le categorie sono entro il limite`
+          : 'Scegli quanto spendere al mese in una categoria'}
+      </LinkRow>
+    );
+  const fine = progress.length - watch.length;
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>Budget da tenere d’occhio</CardTitle>
+        {whole ? null : (
+          <CardDescription>In proporzione ai giorni scelti</CardDescription>
+        )}
+        <SeeAll to="/budget" />
+      </CardHeader>
+      <CardContent className="grid grid-cols-1 gap-4">
+        {watch.map((item) => (
+          <BudgetMeter key={item.categoryId} item={item} />
+        ))}
+        {fine ? (
+          <p className="text-xs text-muted-foreground">
+            {fine === 1
+              ? 'L’altro è in regola.'
+              : `Gli altri ${fine} sono in regola.`}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Le categorie più grandi; le altre si aprono qui, senza cambiare periodo. */
+function CategoriesBlock({
+  slices,
+  exceptional,
+  path,
+}: {
+  slices: Slice[];
+  /** Ciò che i totali del periodo non contano, con il suo segno. */
+  exceptional: number | undefined;
+  /** I movimenti del periodo, da restringere a una categoria. */
+  path: string;
+}) {
+  const { categories } = useStore();
+  const [all, setAll] = useState(false);
+  const { top, rest } = topCategories(slices, all ? slices.length : undefined);
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>Dove vanno i soldi</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {slices.length ? (
+          <ul className="grid grid-cols-1 gap-3 max-md:gap-1">
+            {top.map((slice) => (
+              <li key={slice.id}>
+                <button
+                  type="button"
+                  className="grid w-full gap-1.5 rounded-sm text-left outline-none active:opacity-70 max-md:py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => navigate(`${path}&categoria=${slice.id}`)}
+                >
+                  <span className="flex items-center gap-2">
+                    <CategoryTile categories={categories} id={slice.id} />
+                    <span className="min-w-0 flex-1 truncate">
+                      {slice.name}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {percent(slice.amount, shareBase(slices))}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <Amount cents={slice.amount} />
+                    </span>
+                  </span>
+                  <ShareBar value={slice.amount} max={slices[0]!.amount} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-muted-foreground">
+            Nessuna uscita nel periodo scelto.
+          </p>
+        )}
+        {rest.count ? (
+          <FootLink expands onClick={() => setAll(true)} amount={rest.amount}>
+            {rest.count === 1
+              ? 'Un’altra categoria'
+              : `Altre ${rest.count} categorie`}
+          </FootLink>
+        ) : null}
+        {exceptional === undefined ? null : (
+          <FootLink
+            onClick={() => navigate(`${path}&tipo=eccezionali`)}
+            amount={exceptional}
+          >
+            Eccezionali, a parte
+          </FootLink>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Una riga discreta in fondo a un riquadro. */
+function FootLink({
+  amount,
+  expands,
+  onClick,
+  children,
+}: {
+  amount: number;
+  /** Apre il resto qui sotto invece di un'altra sezione. */
+  expands?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const Chevron = expands ? ChevronDown : ChevronRight;
+  return (
+    <button
+      type="button"
+      className="mt-2 -mb-2 flex min-h-[2.75rem] w-full items-center gap-2 border-t text-left text-muted-foreground outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring md:mt-3"
+      onClick={onClick}
+    >
+      <span className="min-w-0 flex-1">{children}</span>
+      <span className="tabular-nums">
+        <Amount cents={amount} />
+      </span>
+      <Chevron aria-hidden="true" className="size-4" />
+    </button>
+  );
+}
+
+/** Sotto il saldo: di chi è, o a quando risale se arriva dalle banche. */
+function BalanceNote() {
+  const { accounts, automation, members, scope } = useStore();
+  const nameOf = useConnectionName();
+  if (scope) {
+    const name = scopes(accounts, members).find(
+      (item) => item.value === scope,
+    )?.label;
+    return scope === SHARED ? 'Solo i conti comuni' : `Solo i conti di ${name}`;
+  }
+  const [oldest] = automation.connections
+    .flatMap((item) => item.lastSyncAt ?? [])
+    .toSorted();
+  // Con un avviso aperto la data farebbe credere che sia tutto a posto.
+  return oldest && !bankAlerts(accounts, automation, nameOf).length
+    ? `Banche lette ${moment(oldest)}`
+    : null;
+}
+
 export function Dashboard() {
-  const {
-    accounts,
-    budgets,
-    categories,
-    loaded,
-    period,
-    recurring,
-    scope,
-    suggestions,
-    unusual,
-  } = useStore();
+  const { accounts, budgets, categories, loaded, period, recurring, scope } =
+    useStore();
   const [editing, setEditing] = useState<Transaction>();
   const [importing, setImporting] = useState(false);
 
-  if (!accounts.length)
-    return (
-      <EmptyState
-        icon={Wallet}
-        title="Benvenuto in Cash"
-        description="Per iniziare crea il primo conto, per esempio Conto Famiglia o Contanti. Poi potrai aggiungere movimenti o importare un estratto conto."
-      >
-        <Button onClick={() => navigate('/conti')}>Crea un conto</Button>
-      </EmptyState>
-    );
+  if (!accounts.length) return <Welcome />;
 
   const own = inScope(accounts, scope);
   const ids = new Set(own.map((item) => item.id));
@@ -172,11 +360,6 @@ export function Dashboard() {
   const latest = inRange(all, range);
   const inPeriod = inRange(counted, range);
 
-  const { available, net } = balances(own);
-  // I conti della famiglia non comprendono quelli dei figli: insieme sono tutti
-  // i conti, ognuno contato una volta.
-  const childAccounts = accounts.filter((item) => item.child);
-  const ofChildren = !scope && childAccounts.length ? childAccounts : undefined;
   const current = totals(inPeriod, categories);
   const before = previousPeriod(period, today);
   // Senza movimenti prima, per esempio con un conto appena aggiunto, il
@@ -192,8 +375,7 @@ export function Dashboard() {
           : periodIt(before)}
       </>
     );
-  const slices = expensesByCategory(inPeriod, categories);
-  const progress = budgetProgress(budgets, counted, categories, period);
+  const exceptional = exceptionalTransactions(latest, categories);
   // Un periodo in corso si ferma a oggi: il resto sembrerebbe una pausa.
   const progressByDay = dailyProgress(
     inPeriod,
@@ -203,24 +385,15 @@ export function Dashboard() {
     },
     categories,
   );
-  // Un solo mese si guarda dentro il suo anno.
   const year = range.to.slice(0, 4);
-  const inYear = periodMonths(period).length === 1;
   const yearly = totals(inRange(counted, periodRange(year)), categories);
-  const chartLabel = inYear ? year : periodIt(period);
-  const chartMonths = periodMonths(inYear ? year : period);
   const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
   const due = ours(recurring).filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
-  const dueTotal = -due.reduce(
-    (sum, item) => sum + Math.min(0, item.amount),
-    0,
-  );
-  const proposals = ours(suggestions);
 
   return (
-    <div className="dashboard-glass relative isolate flex min-w-0 flex-col gap-4 md:gap-5">
+    <div className="relative isolate flex min-w-0 flex-col gap-4 md:gap-5">
       <AsciiHero />
       <PageHeader
         title="Panoramica"
@@ -232,45 +405,38 @@ export function Dashboard() {
           },
         ]}
       >
-        <PersonPicker />
-        <PeriodPicker />
+        {/* Sul telefono di chi e quando stanno su una riga sola. */}
+        <div className="flex items-center gap-2 max-md:w-full">
+          <div className="max-md:w-[7.25rem] max-md:shrink-0 empty:hidden">
+            <PersonPicker compact />
+          </div>
+          <div className="min-w-0 flex-1">
+            <PeriodPicker />
+          </div>
+        </div>
       </PageHeader>
-      <AutomationAlert />
-      <TransferHintsAlert />
       <StatGroup label="Riepilogo">
         <StatCard
           wide
           hero
           title="Saldo di oggi"
           icon={Wallet}
-          value={<Amount cents={available} living />}
-        >
-          {ofChildren ? (
-            <WealthRows
-              rows={[
-                ['Risparmi dei figli', balances(ofChildren).net],
-                ['Patrimonio senza figli', net],
-                ['Patrimonio con i figli', balances(accounts).net],
-              ]}
-            />
-          ) : net === available ? (
-            scope ? (
-              'Solo i conti scelti'
-            ) : (
-              'Tutti i conti'
-            )
-          ) : (
+          value={<Amount cents={balances(own).available} living />}
+          action={
             <a
               href="/patrimonio"
-              className="underline-offset-4 hover:underline max-md:-my-2 max-md:inline-block max-md:py-2"
+              className="-my-3 -mr-2 inline-flex items-center gap-0.5 rounded-sm px-2 py-3 outline-none hover:text-foreground active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
               onClick={(event) => {
                 event.preventDefault();
                 navigate('/patrimonio');
               }}
             >
-              Patrimonio: <Amount cents={net} /> ›
+              Patrimonio
+              <ChevronRight aria-hidden="true" className="size-4" />
             </a>
-          )}
+          }
+        >
+          <BalanceNote />
         </StatCard>
         <StatCard
           title="Entrate"
@@ -289,188 +455,59 @@ export function Dashboard() {
           {compare(current.expense, previous?.expense)}
         </StatCard>
         <StatCard
-          wide
-          title={isMonth ? 'Risparmio del mese' : 'Risparmio'}
+          row
+          title={netLabel(current.net, isMonth)}
           icon={Scale}
           value={<Amount cents={current.net} living />}
         >
           {isMonth ? (
             <>
-              {year}: <Amount cents={yearly.net} />
+              {yearLabel(year, today)}: <Amount cents={yearly.net} />
             </>
           ) : (
             compare(current.net, previous?.net)
           )}
         </StatCard>
       </StatGroup>
+      <ToDoRow />
       <div className="grid grid-cols-1 items-start gap-4 md:gap-5 lg:grid-cols-2">
-        <UnusualCard items={ours(unusual)} />
-        <ChildUseCard />
-        <ChildLoanCard />
-        <ExceptionalCard
-          transactions={latest}
-          path={`${movementsPath}&tipo=eccezionali`}
-        />
-        <ChildrenCard />
-        <ExchangeCard transactions={scope ? latest : inRange(loaded, range)} />
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Prossime scadenze</CardTitle>
-            {due.length ? (
-              <CardDescription>
-                <Amount cents={dueTotal} /> entro 30 giorni
-              </CardDescription>
-            ) : null}
-            <CardAction>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
-                onClick={() => navigate('/scadenze')}
-              >
-                {due.length > DUE_SHOWN ? `Tutte (${due.length})` : 'Gestisci'}
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            {due.length ? (
-              <ul className="grid grid-cols-1 gap-3 max-md:gap-4">
-                {due.slice(0, DUE_SHOWN).map((item) => (
-                  <DueRow key={item.id} item={item} today={today} />
-                ))}
-              </ul>
-            ) : (
-              <p className="text-muted-foreground">
-                Nessuna scadenza nei prossimi 30 giorni.
-              </p>
-            )}
-            {proposals.length ? (
-              <Button
-                variant="secondary"
-                className="mt-4 w-full"
-                onClick={() => navigate('/scadenze')}
-              >
-                {proposals.length === 1
-                  ? '1 nuova proposta da confermare'
-                  : `${proposals.length} nuove proposte da confermare`}
-              </Button>
-            ) : null}
-          </CardContent>
-        </Card>
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Dove vanno i soldi</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {slices.length ? (
-              <ul className="grid grid-cols-1 gap-3 max-md:gap-1">
-                {slices.slice(0, 7).map((slice) => (
-                  <li key={slice.id}>
-                    <button
-                      type="button"
-                      className="grid w-full gap-1.5 rounded-sm text-left outline-none active:opacity-70 max-md:py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() =>
-                        navigate(`${movementsPath}&categoria=${slice.id}`)
-                      }
-                    >
-                      <span className="flex items-center gap-2">
-                        <CategoryTile categories={categories} id={slice.id} />
-                        <span className="min-w-0 flex-1 truncate">
-                          {slice.name}
-                        </span>
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {percent(slice.amount, shareBase(slices))}
-                        </span>
-                        <span className="font-medium tabular-nums">
-                          <Amount cents={slice.amount} />
-                        </span>
-                      </span>
-                      <ShareBar value={slice.amount} max={slices[0]!.amount} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-muted-foreground">
-                Nessuna uscita nel periodo scelto.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Andamento {chartLabel}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <MonthlyBars
-              label={`Entrate e uscite per mese, ${chartLabel}`}
-              data={monthlyTotals(
-                inYear ? counted : inPeriod,
-                chartMonths,
-                categories,
-              ).map(({ month: key, income, expense }) => ({
-                month: key,
-                income,
-                expense,
-              }))}
-              series={FLOW_SERIES}
+        <div className="grid min-w-0 grid-cols-1 gap-4 md:gap-5">
+          <ChildLoanCard />
+          <DueBlock due={due} today={today} />
+          {/* I budget sono della famiglia, non di una persona. */}
+          {scope ? null : (
+            <BudgetBlock
+              progress={budgetProgress(budgets, counted, categories, period)}
+              closed={today > range.to}
+              whole={isWholeMonths(range)}
             />
-          </CardContent>
-        </Card>
-        {/* I budget sono della famiglia, non di una persona. */}
-        {scope ? null : (
-          <Card className="min-w-0">
-            <CardHeader>
-              <CardTitle>Budget</CardTitle>
-              {progress.length && !isWholeMonths(range) ? (
-                <CardDescription>
-                  In proporzione ai giorni scelti
-                </CardDescription>
-              ) : null}
-              <CardAction>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
-                  onClick={() => navigate('/budget')}
-                >
-                  {progress.length ? 'Gestisci' : 'Imposta'}
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-4">
-              {progress.length ? (
-                progress
-                  .slice(0, 5)
-                  .map((item) => (
-                    <BudgetMeter key={item.categoryId} item={item} />
-                  ))
-              ) : (
-                <p className="text-muted-foreground">
-                  Nessun budget nel periodo scelto.
-                </p>
-              )}
-            </CardContent>
-          </Card>
-        )}
+          )}
+        </div>
+        <div className="grid min-w-0 grid-cols-1 gap-4 md:gap-5">
+          <CategoriesBlock
+            key={`${period} ${scope}`}
+            slices={expensesByCategory(inPeriod, categories)}
+            exceptional={
+              exceptional.length
+                ? exceptional.reduce((sum, item) => sum + item.amount, 0)
+                : undefined
+            }
+            path={movementsPath}
+          />
+          {/* Spiega perché il saldo di una persona cambia senza entrate. */}
+          {scope && exchanges(latest, accounts, scope).length ? (
+            <ExchangeCard transactions={latest} />
+          ) : null}
+        </div>
       </div>
       <Card className="gap-2 pb-2">
         <CardHeader>
           <CardTitle>Ultimi movimenti</CardTitle>
-          <CardAction>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="max-md:-mt-2 max-md:-mr-3 max-md:text-muted-foreground"
-              onClick={() => navigate(movementsPath)}
-            >
-              Vedi tutti
-            </Button>
-          </CardAction>
+          <SeeAll to={movementsPath} />
         </CardHeader>
         {latest.length ? (
           <ul className="divide-y">
-            {latest.slice(0, 8).map((item) => (
+            {latest.slice(0, LATEST_SHOWN).map((item) => (
               <TransactionRow
                 key={item.id}
                 transaction={item}
@@ -485,6 +522,7 @@ export function Dashboard() {
           </p>
         )}
       </Card>
+      <ChildrenRow />
       {editing ? (
         <TransactionDialog
           transaction={editing}
