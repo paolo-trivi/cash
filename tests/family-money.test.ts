@@ -622,6 +622,109 @@ describe('soldi che girano in famiglia', () => {
       const { accounts } = await boot();
       expect(accounts[0]!.balance).toBe(100_00);
     });
+    /** Il CSV di Cash riporta i movimenti con il loro id. */
+    const reimport = async (extra: unknown[] = []) =>
+      call<{ added: number; present: number; error: string }>(
+        'POST',
+        '/imports',
+        {
+          fileName: 'cash.csv',
+          coverage: null,
+          rows: [
+            ...(await all()).map((item) => ({
+              id: item.id,
+              accountId: item.accountId,
+              date: item.date,
+              description: item.description,
+              amount: item.amount,
+              categoryId: null,
+              paidBy: null,
+              notes: item.notes,
+              excluded: item.excluded,
+              transferId: null,
+            })),
+            ...extra,
+          ],
+        },
+      );
+    const linked = async () => {
+      const a = await account('Conto');
+      await link(a);
+      balance = { [a]: 100_00 };
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar')] };
+      await sync();
+      await importRows(a, [
+        [200, -40_00, 'Vecchia spesa'],
+        [190, -10_00, 'Altra spesa'],
+      ]);
+      return a;
+    };
+    const opening = async () =>
+      (await env.DB.prepare('SELECT opening_balance FROM accounts').first<{
+        opening_balance: number;
+      }>())!.opening_balance;
+    it('reimportare il CSV di Cash non sposta il saldo di un conto collegato', async () => {
+      await linked();
+      expect((await boot()).accounts[0]!.balance).toBe(100_00);
+      // Due volte: la seconda non deve trovare nulla da correggere.
+      expect((await reimport()).body).toEqual({ added: 0, present: 3 });
+      expect((await boot()).accounts[0]!.balance).toBe(100_00);
+      expect((await reimport()).body).toEqual({ added: 0, present: 3 });
+      expect((await boot()).accounts[0]!.balance).toBe(100_00);
+    });
+    it('un CSV con righe già presenti e nuove corregge solo le nuove', async () => {
+      const a = await linked();
+      const again = await reimport([
+        {
+          accountId: a,
+          date: ago(180),
+          description: 'Spesa dimenticata',
+          amount: -7_00,
+          categoryId: null,
+          paidBy: null,
+          notes: '',
+          excluded: false,
+          transferId: null,
+        },
+      ]);
+      expect(again.body).toEqual({ added: 1, present: 3 });
+      expect((await boot()).accounts[0]!.balance).toBe(100_00);
+    });
+    it('un’importazione che non riesce non lascia nulla a metà', async () => {
+      const a = await linked();
+      await call('POST', '/transactions', manual(a, 150, -3_00));
+      const before = { opening: await opening(), rows: await all() };
+      const failed = await call<{ error: string }>('POST', '/imports', {
+        fileName: 'demo.xlsx',
+        coverage: { accountId: a, from: ago(210), to: ago(100) },
+        rows: [
+          [a, 151, -3_00, 'Bar Centro'],
+          [a, 170, -8_00, 'Forno'],
+          [crypto.randomUUID(), 170, -8_00, 'Conto che non esiste'],
+        ].map(([accountId, days, amount, description]) => ({
+          accountId,
+          date: ago(days as number),
+          description,
+          amount,
+          categoryId: null,
+          paidBy: null,
+          notes: '',
+          excluded: false,
+          transferId: null,
+        })),
+      });
+      expect(failed.status).toBe(409);
+      expect(await opening()).toBe(before.opening);
+      expect(await all()).toEqual(before.rows);
+      const { keys, periods } = (await env.DB.prepare(
+        `SELECT (SELECT count(*) FROM transactions
+            WHERE import_key IS NOT NULL) AS keys,
+          (SELECT count(*) FROM account_imports
+            WHERE file_name = 'demo.xlsx') AS periods`,
+      ).first<{ keys: number; periods: number }>())!;
+      // Le due righe del primo estratto, e nient'altro.
+      expect({ keys, periods }).toEqual({ keys: 2, periods: 0 });
+    });
     it('un estratto nel conto sbagliato si ferma', async () => {
       const a = await account('Conto A');
       const b = await account('Conto B');

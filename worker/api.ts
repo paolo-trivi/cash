@@ -1522,11 +1522,15 @@ async function refuseWrongAccount(
 /**
  * I movimenti più vecchi di quelli letti dalla banca erano già nel suo saldo:
  * si toglie dal saldo di partenza ciò che ora si vede in dettaglio.
+ *
+ * Gli stessi id passano due volte nello stesso batch: con «+» prima degli
+ * inserimenti e con «-» dopo. Le righe che c'erano già si annullano, e resta
+ * tolto solo ciò che è entrato davvero.
  */
-const keepBankBalance = (db: D1Database, ids: string[]) =>
+const keepBankBalance = (db: D1Database, ids: string[], sign: '+' | '-') =>
   db
     .prepare(
-      `UPDATE accounts SET opening_balance = opening_balance - old.total
+      `UPDATE accounts SET opening_balance = opening_balance ${sign} old.total
         FROM (SELECT t.account_id AS id, sum(t.amount) AS total
           FROM transactions t WHERE t.id IN (SELECT value FROM json_each(?))
             AND t.date < (SELECT min(date_from) FROM account_imports i
@@ -1536,20 +1540,23 @@ const keepBankBalance = (db: D1Database, ids: string[]) =>
           GROUP BY 1) AS old
         WHERE accounts.id = old.id AND accounts.kind IN ('bank', 'savings')`,
     )
-    .bind(JSON.stringify(ids))
-    .run();
+    .bind(JSON.stringify(ids));
 
 /**
  * Le righe di un estratto già arrivate con l'open banking, o scritte a mano,
  * hanno un'altra descrizione: si riconoscono da importo e data, prendono la
- * chiave dell'estratto e non vengono inserite una seconda volta.
+ * chiave dell'estratto e non vengono inserite una seconda volta. La scrittura
+ * torna a chi chiama, che la esegue insieme agli inserimenti.
  */
 async function claimSynced<
   T extends Pick<
     ImportInput['rows'][number],
     'accountId' | 'date' | 'amount' | 'description' | 'notes'
   > & { id: string; importKey: string },
->(db: D1Database, rows: T[]): Promise<T[]> {
+>(
+  db: D1Database,
+  rows: T[],
+): Promise<{ rows: T[]; claims: D1PreparedStatement[] }> {
   const accounts = JSON.stringify([
     ...new Set(rows.map((row) => row.accountId)),
   ]);
@@ -1582,7 +1589,7 @@ async function claimSynced<
     }>,
     D1Result<{ accountId: string; importKey: string }>,
   ];
-  if (!synced.results.length) return rows;
+  if (!synced.results.length) return { rows, claims: [] };
   const present = new Set(
     keys.results.map((item) => `${item.accountId}\n${item.importKey}`),
   );
@@ -1608,18 +1615,22 @@ async function claimSynced<
       claims.push({ id: candidates[match]!.id, key: row.importKey });
     });
   }
-  if (claims.length)
-    await db
-      .prepare(
-        `UPDATE transactions SET import_key = (
-            SELECT value ->> 'key' FROM json_each(?1)
-            WHERE value ->> 'id' = transactions.id)
-          WHERE import_key IS NULL
-            AND id IN (SELECT value ->> 'id' FROM json_each(?1))`,
-      )
-      .bind(JSON.stringify(claims))
-      .run();
-  return rows.filter((row) => !claimed.has(row));
+  return {
+    rows: rows.filter((row) => !claimed.has(row)),
+    claims: claims.length
+      ? [
+          db
+            .prepare(
+              `UPDATE transactions SET import_key = (
+                  SELECT value ->> 'key' FROM json_each(?1)
+                  WHERE value ->> 'id' = transactions.id)
+                WHERE import_key IS NULL
+                  AND id IN (SELECT value ->> 'id' FROM json_each(?1))`,
+            )
+            .bind(JSON.stringify(claims)),
+        ]
+      : [],
+  };
 }
 
 api.post('/imports', async (c) => {
@@ -1631,7 +1642,7 @@ api.post('/imports', async (c) => {
     ...row,
     id: row.id ?? crypto.randomUUID(),
   }));
-  const rows = await claimSynced(db, keyed);
+  const { rows, claims } = await claimSynced(db, keyed);
   const chunks = Array.from(
     { length: Math.ceil(rows.length / IMPORT_CHUNK) },
     (_, index) =>
@@ -1669,34 +1680,60 @@ api.post('/imports', async (c) => {
         ),
       ]
     : [];
-  // Se la banca ha già portato tutto, non c'è niente da scrivere.
-  const results = inserts.length
-    ? await db.batch([...inserts, ...repairs])
-    : [];
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const inserted = `(SELECT count(*) FROM transactions
+    WHERE id IN (SELECT value FROM json_each(?)))`;
+  // Il periodo si scrive prima di toccare il saldo, così i due passaggi di
+  // `keepBankBalance` vedono la stessa prima lettura. Quanti movimenti sono
+  // entrati lo dice la differenza fra prima e dopo.
+  const coverage = value.coverage
+    ? {
+        start: db
+          .prepare(
+            `INSERT INTO account_imports
+              (id, account_id, date_from, date_to, file_name, added, created_by)
+              SELECT ?, ?, ?, ?, ?, -${inserted}, ?`,
+          )
+          .bind(
+            importId,
+            value.coverage.accountId,
+            value.coverage.from,
+            value.coverage.to,
+            value.fileName,
+            ids,
+            me,
+          ),
+        end: db
+          .prepare(
+            `UPDATE account_imports SET added = added + ${inserted} WHERE id = ?`,
+          )
+          .bind(ids, importId),
+      }
+    : undefined;
+  const before = [
+    ...claims,
+    ...(coverage ? [coverage.start] : []),
+    keepBankBalance(
+      db,
+      rows.map((row) => row.id),
+      '+',
+    ),
+  ];
+  // Tutto insieme: un'interruzione non lascia il saldo a metà strada.
+  const results = await db.batch([
+    ...before,
+    ...inserts,
+    ...repairs,
+    keepBankBalance(
+      db,
+      rows.map((row) => row.id),
+      '-',
+    ),
+    ...(coverage ? [coverage.end] : []),
+  ]);
   const added = results
-    .slice(0, inserts.length)
+    .slice(before.length, before.length + inserts.length)
     .reduce((sum, result) => sum + result.meta.changes, 0);
-  if (value.coverage)
-    await db
-      .prepare(
-        `INSERT INTO account_imports
-          (id, account_id, date_from, date_to, file_name, added, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        importId,
-        value.coverage.accountId,
-        value.coverage.from,
-        value.coverage.to,
-        value.fileName,
-        added,
-        me,
-      )
-      .run();
-  await keepBankBalance(
-    db,
-    rows.map((row) => row.id),
-  );
   await mergeMisplaced(db);
   await settleFamily(db);
   await updateRecurring(db, romeDate());
