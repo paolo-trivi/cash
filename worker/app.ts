@@ -81,10 +81,27 @@ export function createApp(identify: Identify) {
         409,
       );
     if (message.includes('UNIQUE constraint failed'))
-      return c.json({ error: 'Esiste già una voce con questo nome.' }, 409);
+      return c.json({ error: uniqueMessage(message) }, 409);
     console.error(cause);
     return c.json({ error: 'Errore imprevisto. Riprova.' }, 500);
   });
 
   return app;
+}
+
+/**
+ * Che cosa c'è già, dal nome della colonna o dell'indice che SQLite scrive
+ * nell'errore. Dire «nome» per un movimento doppio manda a cercare nel posto
+ * sbagliato.
+ */
+export function uniqueMessage(message: string): string {
+  if (/accounts\.name|categories_name/.test(message))
+    return 'Esiste già una voce con questo nome.';
+  if (message.includes('category_rules.match_text'))
+    return 'Esiste già una regola con questo testo.';
+  if (message.includes('members.email'))
+    return 'Questa email è già di un’altra persona.';
+  if (/transactions\.|transactions_bank_ref/.test(message))
+    return 'Questo movimento c’è già nel conto.';
+  return 'Questo dato è già stato salvato. Ricarica la pagina.';
 }

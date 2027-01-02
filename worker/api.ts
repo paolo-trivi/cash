@@ -432,6 +432,10 @@ api.get('/bootstrap', async (c) =>
 // Ognuno può cambiare solo il proprio profilo; l'email arriva da Access.
 api.put('/me', async (c) => {
   const { name, birthDate, home } = await input(c, memberInput);
+  const me = c.get('me');
+  // Solo se cambia: chi ha già un doppione deve poter salvare il resto.
+  if (name.toLowerCase() !== me.name.toLowerCase())
+    await checkName(c.env.DB, name, me.id);
   await run(
     c.env.DB.prepare(
       `UPDATE members SET name = ?1, home = ifnull(?2, home),
@@ -442,7 +446,7 @@ api.put('/me', async (c) => {
       home ?? null,
       Number(birthDate !== undefined),
       birthDate ?? null,
-      c.get('me').id,
+      me.id,
     ),
   );
   return c.body(null, 204);

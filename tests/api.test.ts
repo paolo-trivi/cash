@@ -410,6 +410,18 @@ describe('conti e movimenti', () => {
     await call('PUT', '/me', { name: 'Anna', home: '' });
   });
 
+  it('non lascia prendere nel profilo il nome di un’altra persona', async () => {
+    await create('/members', { name: 'Luca B.', accountIds: [] });
+    const put = (body: object) => call('PUT', '/me', body);
+    expect(await put({ name: 'luca b.' })).toMatchObject({
+      status: 409,
+      body: { error: 'Esiste già una persona con questo nome.' },
+    });
+    // Il proprio nome si può sempre salvare di nuovo, con il resto.
+    expect((await put({ name: 'Anna', home: '' })).status).toBe(204);
+    expect((await bootstrap()).me.name).toBe('Anna');
+  });
+
   it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {
     const names = async () =>
       (await bootstrap()).accounts.map((item) => item.name);
@@ -927,6 +939,42 @@ describe('importazione', () => {
     ...movement(accountId, -10_00),
     transferId: null,
     ...extra,
+  });
+
+  it('dice che il movimento c’è già, non che esiste un nome uguale', async () => {
+    const first = await account('Conto');
+    const second = await account('Altro conto');
+    for (const accountId of [first, second])
+      await call('POST', '/imports', {
+        fileName: 'demo.csv',
+        rows: [row(accountId)],
+        coverage: { accountId, from: '2026-03-01', to: '2026-03-31' },
+      });
+    const moved = (await all()).find((item) => item.accountId === first)!;
+    // Spostato nell'altro conto sarebbe lo stesso movimento due volte.
+    expect(
+      await call('PUT', `/transactions/${moved.id}`, {
+        ...movement(second, -10_00),
+        date: moved.date,
+        description: moved.description,
+      }),
+    ).toMatchObject({
+      status: 409,
+      body: { error: 'Questo movimento c’è già nel conto.' },
+    });
+    expect(
+      await call('POST', '/accounts', {
+        name: 'conto',
+        kind: 'bank',
+        bank: null,
+        ownerId: null,
+        openingBalance: 0,
+        archived: false,
+      }),
+    ).toMatchObject({
+      status: 409,
+      body: { error: 'Esiste già una voce con questo nome.' },
+    });
   });
 
   it('conserva i doppioni legittimi e non ripete quelli già presenti', async () => {
