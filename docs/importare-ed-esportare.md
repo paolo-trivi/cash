@@ -1,6 +1,6 @@
 # Importare ed esportare
 
-L'importazione serve per caricare i mesi passati o per le banche non collegate. Si avvia da **Panoramica** o da **Movimenti**.
+L'importazione serve per caricare i mesi passati o per le banche non collegate. Si avvia da **Panoramica** o da **Movimenti**; sul telefono, dal menu «…» in alto.
 
 [← Torna al README](../README.md)
 
