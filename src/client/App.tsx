@@ -235,8 +235,9 @@ export function App() {
         <HistoryRunner />
         <HeaderSlot value={slot}>
           <div
-            // Una vista nuova riparte dai filtri scritti nell'indirizzo.
-            key={location}
+            // Una vista nuova riparte dai filtri scritti nell'indirizzo. Il
+            // profilo è un pannello: chiuso lui, Famiglia resta com'è.
+            key={location.replace('?profilo', '')}
             aria-busy={loading}
             className="section-enter mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 pt-2 max-md:pb-[calc(var(--tab-bar)+1.5rem)] md:gap-5 md:p-6"
           >
