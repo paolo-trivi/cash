@@ -1,6 +1,6 @@
 import { HISTORY_DAYS } from '../src/domain/bank-health';
 import { categorizer, type Categorized } from '../src/domain/categorize';
-import { italianDate, shiftDays } from '../src/domain/dates';
+import { italianDate, romeDate, shiftDays } from '../src/domain/dates';
 import type {
   Automation,
   BankAccount,
@@ -44,8 +44,7 @@ const OVERLAP_DAYS = 14;
 
 const LOAN_PAYMENT = /finanziamento rateale|rata mutuo/i;
 
-export const romeDate = (now = new Date()) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(now);
+export { romeDate };
 const message = (cause: unknown) =>
   cause instanceof BankError
     ? cause.message

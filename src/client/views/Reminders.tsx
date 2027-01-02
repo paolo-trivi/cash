@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Bell, BellOff, Send } from 'lucide-react';
-import { localDate, shiftDays } from '@domain/dates';
+import { romeDate, romeHour, shiftDays } from '@domain/dates';
 import type { PushPrefs, PushState, Recurring } from '@domain/model';
 import { notices } from '@domain/notices';
 import { nextReminder, othersAccounts, REMINDER_DAYS } from '@domain/reminders';
@@ -250,8 +250,10 @@ export function Reminders() {
     if (active && !(await run(() => savePush(next)))) setPrefs(prefs);
   };
 
-  const today = localDate();
-  const from = new Date().getHours() < prefs.hour ? today : shiftDays(today, 1);
+  // L'ora delle notifiche è quella italiana, come sul server: all'estero
+  // l'anteprima deve mostrare lo stesso giorno in cui arriverà davvero.
+  const today = romeDate();
+  const from = romeHour() < prefs.hour ? today : shiftDays(today, 1);
   const others = othersAccounts(accounts, me.id);
   const mine = recurring
     .filter((item) => !others.has(item.accountId))

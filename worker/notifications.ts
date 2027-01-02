@@ -6,7 +6,7 @@ import type {
 } from '../src/domain/model';
 import { notices, type Notice } from '../src/domain/notices';
 import { budgetProgress, countedTransactions } from '../src/domain/summary';
-import { romeDate } from './automation';
+import { romeDate, romeHour } from '../src/domain/dates';
 import {
   sendPush,
   serverKeys,
@@ -146,12 +146,6 @@ export async function sendTest(
   });
 }
 
-const romeHour = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Rome',
-  hour: '2-digit',
-  hourCycle: 'h23',
-});
-
 /**
  * Ogni ora: gli avvisi del giorno ai dispositivi che li vogliono a quest'ora.
  * Gli altri dati si leggono solo se ce n'è almeno uno.
@@ -161,7 +155,7 @@ export async function notifyHour(
   readState: () => Promise<State>,
   now: Date,
 ): Promise<void> {
-  const hour = Number(romeHour.format(now));
+  const hour = romeHour(now);
   const waiting = await db
     .prepare('SELECT 1 FROM push_devices WHERE hour = ? LIMIT 1')
     .bind(hour)
