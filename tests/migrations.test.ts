@@ -125,5 +125,11 @@ it('riconosce segreti e dati personali', () => {
   expect(found(['IT60X0542811101', '000000123456'].join(''))).toBe(1);
   expect(found('', 'movimenti.xlsx')).toBe(1);
   expect(found('', '.dev.vars')).toBe(1);
+  // Una copia del database, comunque si chiami e dovunque stia.
+  expect(found('', 'backup.sql')).toBe(1);
+  expect(found('', 'docs/copia-di-oggi.SQL')).toBe(1);
+  expect(found('', 'migrations/vecchie/0001_a.sql')).toBe(1);
+  expect(found('', 'cash.sqlite')).toBe(1);
+  expect(found('', 'migrations/0001_schema.sql')).toBe(0);
   expect(found('anna@example.com', '.dev.vars.example')).toBe(0);
 });
