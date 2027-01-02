@@ -1,6 +1,87 @@
 import { describe, expect, it } from 'vitest';
-import { changedBalance } from '../src/domain/account-list';
+import {
+  byHand,
+  changedBalance,
+  groupAccounts,
+} from '../src/domain/account-list';
 import { MAX_CENTS, fieldEuro, parseEuro } from '../src/domain/money';
+
+const members = [
+  { id: 'giulia', name: 'Giulia', child: false },
+  { id: 'leo', name: 'Leo', child: true },
+  { id: 'marco', name: 'Marco', child: false },
+];
+const account = (id: string, ownerId: string | null, archived = false) => ({
+  id,
+  ownerId,
+  archived,
+});
+
+describe('conti per intestatario', () => {
+  const accounts = [
+    account('comune', null),
+    account('vecchio', null, true),
+    account('leo', 'leo'),
+    account('leo-vecchio', 'leo', true),
+    account('marco', 'marco'),
+    account('giulia', 'giulia'),
+  ];
+
+  it('mette prima i propri, poi quelli di tutti, infine i figli', () => {
+    const order = (me: string) =>
+      groupAccounts(accounts, members, me).groups.map((group) => group.name);
+    expect(order('giulia')).toEqual([
+      'Giulia',
+      'Tutta la famiglia',
+      'Marco',
+      'Leo',
+    ]);
+    expect(order('marco')).toEqual([
+      'Marco',
+      'Tutta la famiglia',
+      'Giulia',
+      'Leo',
+    ]);
+  });
+
+  it('tiene gli archiviati a parte, senza toglierli dalla somma', () => {
+    const { groups, archived } = groupAccounts(accounts, members, 'giulia');
+    expect(archived.map((item) => item.id)).toEqual(['vecchio', 'leo-vecchio']);
+    for (const group of groups)
+      expect(group.accounts.some((item) => item.archived)).toBe(false);
+    const leo = groups.find((group) => group.ownerId === 'leo')!;
+    expect(leo.child).toBe(true);
+    expect(leo.accounts.map((item) => item.id)).toEqual(['leo']);
+    expect(leo.owned.map((item) => item.id)).toEqual(['leo', 'leo-vecchio']);
+  });
+
+  it('non mostra il gruppo di chi ha solo conti archiviati', () => {
+    const { groups, archived } = groupAccounts(
+      [account('marco', 'marco', true)],
+      members,
+      'giulia',
+    );
+    expect(groups).toEqual([]);
+    expect(archived).toHaveLength(1);
+  });
+});
+
+describe('conti aggiornati a mano', () => {
+  const row = { accountId: 'comune', connectionId: 'banca' };
+  const automation = (connections: { id: string }[]) =>
+    ({ bankAccounts: [row], connections }) as Parameters<typeof byHand>[1];
+
+  it('sono conti e carte senza una banca collegata', () => {
+    const linked = automation([{ id: 'banca' }]);
+    expect(byHand({ id: 'comune', kind: 'bank' }, linked)).toBe(false);
+    expect(byHand({ id: 'carta', kind: 'card' }, linked)).toBe(true);
+    expect(byHand({ id: 'contanti', kind: 'cash' }, linked)).toBe(false);
+  });
+
+  it('comprendono quelli di una banca scollegata', () => {
+    expect(byHand({ id: 'comune', kind: 'bank' }, automation([]))).toBe(true);
+  });
+});
 
 describe('saldo nel modulo del conto', () => {
   it('si legge in formato italiano', () => {

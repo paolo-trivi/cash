@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from 'cn';
 import {
   dailyLate,
@@ -20,8 +20,6 @@ import {
   Plus,
   RefreshCw,
   TriangleAlert,
-  Unlink,
-  type LucideIcon,
 } from 'lucide-react';
 import { localDate, shiftDays } from '@domain/dates';
 import {
@@ -256,7 +254,7 @@ function problemOf(connection: BankConnection) {
   return still ? `Non si aggiorna da ${still} giorni.` : undefined;
 }
 
-/** Sulla carta di un conto: da dove arrivano i movimenti e quando. */
+/** Sulla carta di un conto collegato: da dove arrivano i movimenti e quando. */
 export function SourceNote({ account }: { account: Account }) {
   const { automation, members } = useStore();
   const row = automation.bankAccounts.find(
@@ -265,42 +263,26 @@ export function SourceNote({ account }: { account: Account }) {
   const connection = automation.connections.find(
     (item) => item.id === row?.connectionId,
   );
-  if (!row || !connection)
-    return account.kind === 'bank' || account.kind === 'card' ? (
-      <SourceLine icon={Unlink}>
-        Non collegato a una banca: si aggiorna con gli estratti conto.
-      </SourceLine>
-    ) : null;
+  if (!row || !connection) return null;
   const problem =
     !row.available || problemOf(connection) ? 'da controllare' : undefined;
   const owner = members.find((item) => item.id === connection.memberId)?.name;
+  const Icon = problem ? TriangleAlert : Link2;
   return (
-    <SourceLine icon={problem ? TriangleAlert : Link2}>
-      <span className="block">
-        {connection.bank} · {row.name}
-      </span>
-      <span className="block opacity-75">
-        Accesso di {owner} ·{' '}
-        {problem ??
-          (connection.lastSyncAt
-            ? `aggiornato ${moment(connection.lastSyncAt)}`
-            : 'mai aggiornato')}
-      </span>
-    </SourceLine>
-  );
-}
-
-function SourceLine({
-  icon: Icon,
-  children,
-}: {
-  icon: LucideIcon;
-  children: ReactNode;
-}) {
-  return (
-    <div className="mt-1 flex items-start gap-2 border-t border-current/15 pt-2.5 text-xs">
+    <div className="mt-1 flex items-start gap-2 border-t border-current/15 pt-2 text-xs">
       <Icon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">{children}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block">
+          {connection.bank} · {row.name}
+        </span>
+        <span className="block">
+          Accesso di {owner} ·{' '}
+          {problem ??
+            (connection.lastSyncAt
+              ? `aggiornato ${moment(connection.lastSyncAt)}`
+              : 'mai aggiornato')}
+        </span>
+      </span>
     </div>
   );
 }
