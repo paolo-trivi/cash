@@ -362,6 +362,28 @@ describe('scadenze imparate', () => {
     expect(after.accounts[0]!.balance).toBe(before);
     expect(after.events).toMatchObject([{ amount: -2150_00, count: 2 }]);
 
+    // Una spesa in una categoria esclusa non conta, come nelle righe accanto.
+    const away = await call<{ id: string }>('POST', '/categories', {
+      name: 'Fuori dai totali',
+      parentId: null,
+      icon: null,
+      excluded: true,
+    });
+    const small = await find(-150_00);
+    await call('PUT', `/transactions/${small.id}`, {
+      date: small.date,
+      description: small.description,
+      amount: small.amount,
+      accountId,
+      categoryId: away.body.id,
+      paidBy: null,
+      notes: small.notes,
+      excluded: false,
+    });
+    expect((await state()).events).toMatchObject([
+      { amount: -2000_00, count: 1 },
+    ]);
+
     // Una parte sola; se chi salva non ne parla, la scelta resta.
     const income = await find(900_00);
     const input = {

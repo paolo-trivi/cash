@@ -233,6 +233,10 @@ const UNUSUAL_CENTS = 500_00;
 /** Lo stesso nome di una spesa già messa in un evento, in quei giorni. */
 const SAME_EVENT_CENTS = 100_00;
 const SAME_EVENT_DAYS = 90;
+/** La categoria del movimento, e la sua principale, non sono escluse dai totali. */
+const COUNTED_CATEGORY = `ifnull(category_id, '') NOT IN (SELECT g.id
+  FROM categories g LEFT JOIN categories p ON p.id = g.parent_id
+  WHERE g.excluded = 1 OR p.excluded = 1)`;
 const UNUSUAL = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
   WHERE exceptional IS NULL AND excluded = 0 AND transfer_id IS NULL
     AND ${hinted('id')} IS NULL
@@ -246,9 +250,7 @@ const UNUSUAL = `SELECT ${TRANSACTION_COLUMNS} FROM transactions
     AND account_id IN (SELECT a.id FROM accounts a
       LEFT JOIN members m ON m.id = a.owner_id
       WHERE a.kind NOT IN ('loan', 'investment') AND ifnull(m.child, 0) = 0)
-    AND ifnull(category_id, '') NOT IN (SELECT g.id FROM categories g
-      LEFT JOIN categories p ON p.id = g.parent_id
-      WHERE g.excluded = 1 OR p.excluded = 1)
+    AND ${COUNTED_CATEGORY}
   ORDER BY date DESC, id LIMIT 50`;
 const CHILD_ACCOUNTS = `SELECT a.id FROM accounts a
   JOIN members m ON m.id = a.owner_id WHERE m.child = 1`;
@@ -270,8 +272,13 @@ const TRANSFER_HINTS = `SELECT count(*) AS count, max(date) AS latest
   FROM transactions
   WHERE amount < 0 AND transfer_hint IS NOT NULL
     AND date >= date('now', '-400 days') AND ${hinted('id')} IS NOT NULL`;
-const EVENTS = `SELECT max(event) AS name, count(*) AS count,
-    sum(iif(amount < 0, -1, 1) * min(exceptional, abs(amount))) AS amount
+/**
+ * Contano gli stessi movimenti delle righe accanto (`countable`): non quelli
+ * in una categoria esclusa. Il nome resta comunque fra quelli da proporre.
+ */
+const EVENTS = `SELECT max(event) AS name, sum(${COUNTED_CATEGORY}) AS count,
+    sum(iif(${COUNTED_CATEGORY},
+      iif(amount < 0, -1, 1) * min(exceptional, abs(amount)), 0)) AS amount
   FROM transactions
   WHERE event IS NOT NULL AND exceptional > 0 AND excluded = 0
     AND transfer_id IS NULL
