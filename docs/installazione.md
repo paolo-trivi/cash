@@ -131,16 +131,55 @@ npm run deploy
 
 ## Copie di sicurezza
 
+Fai la copia e controllala subito: una copia mai provata non è una copia.
+
 ```sh
 npx wrangler d1 export cash --remote --output backup.sql
+npm run backup:check -- backup.sql
 ```
 
-Il file contiene tutti i dati della famiglia: conservalo in un posto sicuro. Git ignora i file `backup*.sql`, ma non quelli con un altro nome.
+Il secondo comando ricarica il file in un database in memoria, sul tuo computer: non usa la rete e non tocca Cloudflare. Dice quante righe ha ogni tabella e il saldo di ogni conto, nell'ordine della schermata **Conti** e senza nomi: confrontali con quelli che vedi in Cash. Se il file è stato tagliato, o se mancano dei pezzi, lo dice e termina con un errore.
 
-Per tornare indietro dopo un errore c'è anche il ripristino di D1, che copre gli ultimi 7 giorni, o 30 con il piano Workers a pagamento:
+Il file contiene tutti i dati della famiglia: conservalo in un posto sicuro, fuori dalla cartella del progetto. Git ignora ogni file `.sql` fuori da `migrations/`, e il controllo del repository lo rifiuta anche se aggiunto a forza.
 
-```sh
-npx wrangler d1 time-travel restore cash --timestamp 2026-01-31T08:00:00Z
-```
+**La copia non contiene i segreti del Worker**, e Cloudflare non li mostra più dopo averli salvati. Tieni da parte soprattutto `EB_KEYS_SECRET`: senza, dopo un ripristino ognuno deve ripetere la [registrazione della propria banca](aggiornamenti-automatici.md).
 
-Il ripristino **sostituisce tutto il database**: le modifiche fatte dopo quel momento si perdono.
+## Come ripristinare
+
+1. **Fermati.** Chiedi a tutti di non inserire altro. Annota l'ora e i saldi che vedi, e fai comunque una copia dello stato attuale: serve se il ripristino peggiora le cose.
+2. **Se l'errore è recente**, usa il ripristino di D1, che copre gli ultimi 7 giorni, o 30 con il piano Workers a pagamento:
+
+   ```sh
+   npx wrangler d1 time-travel restore cash --timestamp 2026-01-31T08:00:00Z
+   ```
+
+   Il ripristino **sostituisce tutto il database**: le modifiche fatte dopo quel momento si perdono. Il comando mostra un segnalibro dello stato precedente: conservalo, serve per annullare.
+
+3. **Se serve una copia più vecchia**, ricaricala in un database nuovo, mai sopra quello in uso:
+
+   ```sh
+   npm run backup:check -- backup.sql --ripristino backup-ripristino.sql
+   npx wrangler d1 create cash-ripristino
+   npx wrangler d1 execute cash-ripristino --remote --file backup-ripristino.sql
+   ```
+
+   Il primo comando serve davvero: nelle prove sul computer il file di `wrangler d1 export` così com'è **non si ricarica** in un database vuoto, perché crea le tabelle in un ordine che le loro regole non ammettono. `--ripristino` scrive gli stessi dati nell'ordine giusto, li prova e non sovrascrive un file che esiste già.
+
+   Il database nuovo deve essere vuoto: **non applicare le migrazioni prima**, sono già nel file. Poi scrivi il nuovo `database_id` e `database_name` in `wrangler.jsonc`, applica le migrazioni che mancano alla copia (il controllo le elenca) e pubblica:
+
+   ```sh
+   npx wrangler d1 migrations apply DB --remote
+   npm run deploy
+   ```
+
+   Tieni il database vecchio finché non hai finito i controlli.
+
+4. **Controlla:** i saldi in **Conti** devono essere quelli del resoconto. Guarda poi gli ultimi movimenti, un trasferimento, le scadenze e le banche collegate, e manda una notifica di prova.
+
+Dopo un ripristino da file:
+
+- un'autorizzazione bancaria rinnovata dopo la copia va rifatta;
+- possono tornare dispositivi che avevi tolto dalle notifiche, e ripetersi avvisi già arrivati;
+- `backup-ripristino.sql` contiene tutti i dati: cancellalo a lavoro finito.
+
+Il ripristino su Cloudflare non è stato provato con i dati veri: la prima volta fallo su un database di prova, con calma, prima di averne bisogno.

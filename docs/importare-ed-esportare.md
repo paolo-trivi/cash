@@ -6,12 +6,12 @@ L'importazione serve per caricare i mesi passati o per le banche non collegate. 
 
 ## File accettati
 
-| Origine         | File                      | Cosa si importa                                          |
-| --------------- | ------------------------- | -------------------------------------------------------- |
-| Fineco          | Excel dei movimenti       | Solo i movimenti contabilizzati                          |
-| Intesa Sanpaolo | Excel «Lista Operazione»  | Solo i movimenti contabilizzati, un conto alla volta     |
-| Revolut         | CSV in italiano           | Solo le operazioni completate in euro                    |
-| Cash            | CSV esportato da **Cash** | Tutto, comprese categorie, persone, note e trasferimenti |
+| Origine         | File                      | Cosa si importa                                                                      |
+| --------------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| Fineco          | Excel dei movimenti       | Solo i movimenti contabilizzati                                                      |
+| Intesa Sanpaolo | Excel «Lista Operazione»  | Solo i movimenti contabilizzati, un conto alla volta                                 |
+| Revolut         | CSV in italiano           | Solo le operazioni completate in euro                                                |
+| Cash            | CSV esportato da **Cash** | I movimenti, con categorie, persone, note, trasferimenti, eventi e parte eccezionale |
 
 Dall'estratto Intesa Sanpaolo restano fuori le singole spese della carta di credito: sono già comprese nell'addebito mensile.
 
@@ -61,6 +61,17 @@ Un rimborso lasciato in «Entrate › Rimborsi» resta un'entrata. Per fargli ri
 ## Esportare
 
 In **Movimenti**, **Esporta CSV** salva l'elenco che stai vedendo, filtri compresi.
+
+**Il CSV non è una copia di sicurezza.** Contiene solo i movimenti, e solo quelli dell'elenco. Restano fuori:
+
+- i conti, con saldo iniziale, tipo, intestatario e ordine: prima di reimportare vanno ricreati con gli stessi nomi;
+- le categorie (se mancano, il movimento resta senza), le regole e i budget;
+- le scadenze, e il legame fra una scadenza e i suoi pagamenti;
+- le persone, le banche collegate e i periodi già importati;
+- i valori dei titoli, le ricevute PayPal, le impostazioni e le notifiche;
+- di ogni movimento: il codice e la data della banca, chi l'ha inserito e la scelta «non è un giroconto».
+
+Per una copia completa usa le [copie di sicurezza](installazione.md#copie-di-sicurezza).
 
 Il file usa il punto e virgola come separatore e la virgola per i decimali. Si può anche scrivere a mano: bastano le colonne `Data`, `Descrizione` e `Importo`, negativo per le uscite.
 
