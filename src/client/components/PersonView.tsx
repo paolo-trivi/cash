@@ -46,8 +46,11 @@ export function PersonPicker() {
 /** I soldi passati fra la persona scelta e gli altri: non sono entrate né uscite. */
 export function ExchangeCard({
   transactions,
+  dates,
 }: {
   transactions: Transaction[];
+  /** Il periodo, dove non si vede già accanto. */
+  dates?: string;
 }) {
   const { accounts, members, scope } = useStore();
   const moved = new Map(
@@ -64,7 +67,9 @@ export function ExchangeCard({
         <CardTitle>
           {scope ? 'Passati in famiglia' : 'Messi da parte per i figli'}
         </CardTitle>
-        <CardDescription>Non contano in entrate e uscite</CardDescription>
+        <CardDescription>
+          {dates ? `${dates}, non contano` : 'Non contano'} in entrate e uscite
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {people.length ? (
@@ -121,7 +126,7 @@ export function ChildrenCard() {
             <li key={member.id}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm py-1.5 text-left outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 w-full items-center gap-2 rounded-sm py-1.5 text-left outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => {
                   setScope(scopeOf(member.id));
                   scrollTo({ top: 0 });

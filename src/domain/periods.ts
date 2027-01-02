@@ -91,22 +91,24 @@ export function periodMonth(period: Period, today: string): string {
   return (today >= from && today < to ? today : to).slice(0, 7);
 }
 
+/** Gli ultimi mesi, compreso quello in corso. */
+export const lastMonths = (today: string, count: number): Period =>
+  periodBetween({
+    from: `${shiftMonth(today.slice(0, 7), 1 - count)}-01`,
+    to: monthEnd(today.slice(0, 7)),
+  });
+
 /** Le scelte rapide, dalla più usata. */
 export function quickPeriods(
   today: string,
 ): { label: string; value: Period }[] {
   const month = today.slice(0, 7);
   const year = Number(today.slice(0, 4));
-  const last = (count: number) =>
-    periodBetween({
-      from: `${shiftMonth(month, 1 - count)}-01`,
-      to: monthEnd(month),
-    });
   return [
     { label: 'Questo mese', value: month },
     { label: 'Mese scorso', value: shiftMonth(month, -1) },
-    { label: 'Ultimi 3 mesi', value: last(3) },
-    { label: 'Ultimi 12 mesi', value: last(12) },
+    { label: 'Ultimi 3 mesi', value: lastMonths(today, 3) },
+    { label: 'Ultimi 12 mesi', value: lastMonths(today, 12) },
     { label: 'Quest’anno', value: String(year) },
     { label: 'Anno scorso', value: String(year - 1) },
   ];
