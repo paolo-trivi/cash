@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
+  Plus,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -617,7 +618,8 @@ export const HeaderSlot = createContext<HTMLElement | null>(null);
 
 /**
  * Titolo, filtri e azioni della sezione. Sul telefono il titolo sta
- * nell'intestazione fissa, con le azioni come icona o menu.
+ * nell'intestazione fissa, con «+» se l'unica azione è aggiungere, altrimenti
+ * con il menu «…».
  */
 export function PageHeader({
   title,
@@ -646,22 +648,23 @@ export function PageHeader({
         </div>
       </div>
     );
-  const [only] = actions;
-  const Icon = only && actions.length === 1 ? only.icon : Ellipsis;
+  // Da sola un'icona si capisce solo se è «+»: il resto sta in un menu, con le
+  // parole.
+  const add =
+    actions.length === 1 && actions[0]!.icon === Plus ? actions[0] : undefined;
+  const Icon = add ? Plus : Ellipsis;
   return (
     <>
       {children}
-      {only && slot
+      {actions.length && slot
         ? createPortal(
             <Button
               variant="ghost"
               size="icon"
-              aria-label={actions.length === 1 ? only.label : 'Altre azioni'}
-              aria-haspopup={actions.length === 1 ? undefined : 'dialog'}
-              disabled={actions.length === 1 && only.disabled}
-              onClick={
-                actions.length === 1 ? only.onClick : () => setMenu(true)
-              }
+              aria-label={add ? add.label : 'Altre azioni'}
+              aria-haspopup={add ? undefined : 'dialog'}
+              disabled={add?.disabled}
+              onClick={add ? add.onClick : () => setMenu(true)}
             >
               <Icon aria-hidden="true" className="size-5" />
             </Button>,
