@@ -22,18 +22,18 @@ L'email in `.dev.vars` diventa la prima persona del database locale. Se poi la c
 
 ## Comandi
 
-| Comando                     | Cosa fa                                                    |
-| --------------------------- | ---------------------------------------------------------- |
-| `npm run dev`               | Avvia Cash sul computer                                    |
-| `npm run dev:ui`            | Ricompila l'interfaccia a ogni modifica                    |
-| `npm run check`             | Controlla formato, lint e tipi, poi compila ed esegue test |
-| `npm test`                  | Esegue solo i test, dopo una compilazione                  |
-| `npm run smoke`             | Apre in Chrome l'app compilata e visita ogni sezione       |
-| `npm run backup:check`      | Controlla che una copia del database si ricarichi          |
-| `npm run format`            | Sistema il formato dei file                                |
-| `npm run db:migrate:local`  | Applica le migrazioni al database locale                   |
-| `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato               |
-| `npm run deploy`            | Compila e pubblica                                         |
+| Comando                     | Cosa fa                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `npm run dev`               | Avvia Cash sul computer                                                      |
+| `npm run dev:ui`            | Ricompila l'interfaccia a ogni modifica                                      |
+| `npm run check`             | Controlla formato, lint e tipi, poi compila ed esegue test                   |
+| `npm test`                  | Esegue solo i test, dopo una compilazione                                    |
+| `npm run smoke`             | Apre in Chrome l'app compilata, visita ogni sezione e prova i flussi critici |
+| `npm run backup:check`      | Controlla che una copia del database si ricarichi                            |
+| `npm run format`            | Sistema il formato dei file                                                  |
+| `npm run db:migrate:local`  | Applica le migrazioni al database locale                                     |
+| `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato                                 |
+| `npm run deploy`            | Compila e pubblica                                                           |
 
 Prima di aprire una pull request verso `main` esegui `npm run check`. GitHub fa gli stessi controlli, apre l'app in un browser e prova le migrazioni; dopo l'unione, [pubblica da solo](pubblicazione.md).
 
