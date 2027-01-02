@@ -59,22 +59,21 @@ export function TransactionRow({
           />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium max-md:text-[0.9375rem]">
+          <span className="line-clamp-2 font-medium wrap-anywhere max-md:text-[0.9375rem]">
             {transaction.description}
           </span>
-          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+          {/* Ciò che non sta accanto alla categoria scende sotto, intero. */}
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
             {transferId ? null : (
               <CategoryTag
                 categories={categories}
                 id={categoryId}
-                className="max-w-2/3 shrink-0"
+                className="rounded-xl wrap-anywhere"
               >
-                <span className="truncate">
-                  {category?.name ?? 'Senza categoria'}
-                </span>
+                {category?.name ?? 'Senza categoria'}
               </CategoryTag>
             )}
-            <span className="min-w-0 truncate">{details.join(' · ')}</span>
+            <span className="min-w-0 wrap-anywhere">{details.join(' · ')}</span>
           </span>
         </span>
         {excluded ? (
