@@ -343,15 +343,17 @@
     animation: section-enter 200ms ease-out;
   }
 
-  /* Un bagliore sotto il campo di caratteri, centrato sul logo. */
+  /* Un bagliore sotto il campo di caratteri, centrato sul logo. Ai bordi si
+     scioglie: nessun carattere arriva dietro un testo. */
   .ascii-hero {
     --hero-glow: 22%;
     --hero-glyphs: color-mix(in oklab, var(--primary) 55%, var(--foreground));
     background: radial-gradient(
-      ellipse 75% 40% at 50% 12%,
+      ellipse 50% 75% at 50% 45%,
       color-mix(in oklab, var(--accent) var(--hero-glow), transparent),
       transparent 100%
     );
+    mask-image: linear-gradient(to bottom, #000 84%, transparent);
   }
   .dark .ascii-hero {
     --hero-glow: 45%;
@@ -480,18 +482,6 @@
     .cash-sidebar [data-slot='sidebar-menu-button'] {
       transition: none;
     }
-  }
-}
-
-/* Fuori dai livelli per vincere sul colore del riquadro: nella Panoramica si
-   intravede il campo. Sul telefono niente sfocatura, che costa batteria. */
-.dashboard-glass [data-slot='card'] {
-  background: color-mix(in oklab, var(--card) 82%, transparent);
-}
-@media (min-width: 768px) {
-  .dashboard-glass [data-slot='card'] {
-    background: color-mix(in oklab, var(--card) 60%, transparent);
-    backdrop-filter: blur(5px);
   }
 }
 

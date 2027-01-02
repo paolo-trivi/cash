@@ -7,12 +7,12 @@ const RAMP = ' .·:-=+*#%@';
 const LOGO_RAMP = '#%@&$8B';
 const CELL_WIDTH = 8;
 const CELL_HEIGHT = 13;
-// Il campo copre quasi tutto lo schermo: 30 immagini al secondo, 15 sul telefono.
+// 30 immagini al secondo, 15 sul telefono.
 const FRAME_MS = 33;
 const TOUCH_FRAME_MS = 66;
-// Il logo ha una griglia più fitta, così le lettere restano leggibili.
-const LOGO_CELL_WIDTH = 4;
-const LOGO_CELL_HEIGHT = 6;
+// Il logo ha una griglia più fitta, così le lettere restano leggibili: su un
+// telefono è piccolo e i caratteri rimpiccioliscono con lui.
+const LOGO_CELLS = 32;
 
 /**
  * Il marchio originale di Cash: un campo di caratteri illuminato dal puntatore
@@ -99,16 +99,18 @@ export function AsciiHero() {
     // Caratteri fitti ritagliati sul contorno esatto del logo.
     const drawLogo = (time: number) => {
       const size = box.size;
+      const cellWidth = size / LOGO_CELLS;
+      const cellHeight = cellWidth * 1.5;
       layerContext.globalCompositeOperation = 'source-over';
       layerContext.clearRect(0, 0, size, size);
-      layerContext.font = `${LOGO_CELL_HEIGHT + 1}px ${mono}`;
+      layerContext.font = `${cellHeight * 1.17}px ${mono}`;
       layerContext.textBaseline = 'top';
       layerContext.fillStyle = ivory;
       // Una base leggera tiene chiare le lettere dove i caratteri lasciano vuoti.
-      layerContext.globalAlpha = 0.22;
+      layerContext.globalAlpha = 0.35;
       layerContext.fillRect(0, 0, size, size);
-      for (let row = 0, y = 0; y < size; row++, y += LOGO_CELL_HEIGHT)
-        for (let column = 0, x = 0; x < size; column++, x += LOGO_CELL_WIDTH) {
+      for (let row = 0, y = 0; y < size; row++, y += cellHeight)
+        for (let column = 0, x = 0; x < size; column++, x += cellWidth) {
           const light =
             gauss(box.left + x - pointer.x, box.top + y - pointer.y, 60) *
             pointer.strength;
@@ -216,8 +218,9 @@ export function AsciiHero() {
       canvas.height = Math.round(height * ratio);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       buildMask();
-      // Movimento ridotto: un'immagine ferma, ridisegnata se cambia la misura.
-      if (reduced) draw(4);
+      // Cambiare misura svuota il canvas: si ridisegna subito, senza un lampo.
+      // Con il movimento ridotto è sempre la stessa immagine ferma.
+      draw(reduced ? 4 : (performance.now() - start) / 1000);
     };
     const onMove = (event: PointerEvent) => {
       if (reduced) return;
@@ -270,7 +273,7 @@ export function AsciiHero() {
       wake();
     });
     intersectionObserver.observe(hero);
-    // Il campo sta dietro i riquadri: segue il puntatore su tutta la finestra.
+    // Il campo non riceve i tocchi: segue il puntatore da tutta la finestra.
     dark.addEventListener('change', onTheme);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerdown', onMove);
@@ -306,31 +309,28 @@ export function AsciiHero() {
   }, []);
 
   return (
-    <>
-      {/* Dietro tutta la prima schermata, sotto i riquadri. */}
+    <div aria-hidden="true" className="relative h-22 md:h-34">
+      {/* Solo intorno al logo: sotto cominciano i testi, e restano puliti. */}
       <div
         ref={heroRef}
-        aria-hidden="true"
-        className="ascii-hero pointer-events-none absolute -inset-x-4 -top-2 -z-10 h-svh md:-inset-x-6 md:-top-6"
+        className="ascii-hero pointer-events-none absolute -inset-x-4 -top-2 -bottom-4 -z-10 md:-inset-x-6 md:-top-6 md:-bottom-5"
       >
         <canvas ref={canvasRef} className="absolute inset-0 size-full" />
       </div>
-      <div aria-hidden="true" className="relative h-40 md:h-56">
-        {/* Il posto del logo: ci arriva l'apertura e ci disegna il canvas. */}
+      {/* Il posto del logo: ci arriva l'apertura e ci disegna il canvas. */}
+      <span
+        ref={logoRef}
+        className="ascii-hero-logo pointer-events-none absolute top-1/2 left-1/2 size-22 -translate-1/2 md:size-30"
+      >
         <span
-          ref={logoRef}
-          className="ascii-hero-logo pointer-events-none absolute top-1/2 left-1/2 size-32 -translate-1/2 md:size-44"
+          className={cn(
+            'block size-full transition-opacity duration-700 motion-reduce:transition-none',
+            !solidLogo && !fallback && 'opacity-0',
+          )}
         >
-          <span
-            className={cn(
-              'block size-full transition-opacity duration-700 motion-reduce:transition-none',
-              !solidLogo && !fallback && 'opacity-0',
-            )}
-          >
-            <LogoImages />
-          </span>
+          <LogoImages />
         </span>
-      </div>
-    </>
+      </span>
+    </div>
   );
 }
