@@ -516,7 +516,12 @@ export function RecurringView() {
           icon={CalendarClock}
           title="Nessuna scadenza"
           description="Aggiungi le spese fisse, come affitto, rate e abbonamenti. Cash propone da solo quelle che si ripetono nei movimenti."
-        />
+        >
+          <Button onClick={() => setDialog({})}>
+            <CalendarPlus aria-hidden="true" />
+            Aggiungi una scadenza
+          </Button>
+        </EmptyState>
       )}
       {dialog ? (
         <RecurringDialog {...dialog} onClose={() => setDialog(undefined)} />
