@@ -4,6 +4,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import type { PushPrefs, PushState, Recurring } from '@domain/model';
 import { notices } from '@domain/notices';
 import { nextReminder, othersAccounts, REMINDER_DAYS } from '@domain/reminders';
+import { useAmountsHidden } from '@/components/Amount';
 import { ReminderPreview } from '@/components/ReminderPreview';
 import { ChoiceField, PageHeader } from '@/components/shared';
 import { Button } from '@/components/ui/button';
@@ -205,6 +206,7 @@ function ReminderRow({
 
 export function Reminders() {
   const { accounts, me, recurring } = useStore();
+  const hidden = useAmountsHidden();
   const support = pushSupport();
   const [state, setState] = useState<PushState>();
   const [prefs, setPrefs] = useState(DEFAULTS);
@@ -272,7 +274,8 @@ export function Reminders() {
             budgets: [],
           },
           me.id,
-          prefs,
+          // Con «Nascondi importi» l'anteprima non li scrive; la notifica vera sì.
+          { ...prefs, amounts: prefs.amounts && !hidden },
           new Set(),
           first,
         ).find((notice) => notice.kind === 'due')

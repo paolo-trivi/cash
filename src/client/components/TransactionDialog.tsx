@@ -9,7 +9,7 @@ import type {
   TransactionCreate,
   TransactionInput,
 } from '@domain/model';
-import { eur, parseEuro, plainEuro } from '@domain/money';
+import { parseEuro, plainEuro } from '@domain/money';
 import {
   findTwin,
   TWIN_DAYS,
@@ -166,7 +166,9 @@ function ReceiptNotes({
           : 'Scontrino letto. Controlla e salva.'}
       </p>
       {receipt.vouchers ? (
-        <p>Ho tolto {eur(receipt.vouchers)} pagati con buoni pasto.</p>
+        <p>
+          Ho tolto <Amount cents={receipt.vouchers} /> pagati con buoni pasto.
+        </p>
       ) : null}
       {receipt.payment === 'cash' && account?.kind !== 'cash' ? (
         <p>

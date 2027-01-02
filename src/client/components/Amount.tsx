@@ -18,6 +18,17 @@ const toggle = () => {
 export const useAmountsHidden = () =>
   useSyncExternalStore(subscribe, () => hidden);
 
+/** Al posto di un importo dentro un grafico, dove non entra un componente. */
+const HIDDEN_TEXT = '·:-=+*#';
+/**
+ * L'importo come testo, per i grafici: assi, etichette e dettagli sono
+ * disegnati da funzioni, non da componenti, e `Amount` lì non si può usare.
+ */
+export const useEuroText = (): ((cents: number) => string) => {
+  const isHidden = useAmountsHidden();
+  return (cents) => (isHidden ? HIDDEN_TEXT : eur(cents));
+};
+
 // I caratteri del campo della Panoramica.
 const GLYPHS = '·:-=+*#%@';
 // Misura fissa: un importo nascosto non rivela l'ordine di grandezza.
