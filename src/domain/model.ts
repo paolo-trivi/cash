@@ -228,6 +228,16 @@ export const transactionInput = z
     path: ['exceptional'],
   });
 
+/**
+ * L'id lo sceglie il browser quando apre la finestra: se la risposta si perde
+ * e la persona riprova, il secondo salvataggio ritrova il primo invece di
+ * aggiungere un doppione.
+ */
+const newId = z.uuid().optional();
+export const transactionCreateInput = transactionInput.safeExtend({
+  id: newId,
+});
+
 /** La foto di uno scontrino, già rimpicciolita dal telefono. */
 export const receiptInput = z.strictObject({
   image: z
@@ -277,6 +287,7 @@ export const transferInput = z
     message: 'Scegli due conti diversi.',
     path: ['toAccountId'],
   });
+export const transferCreateInput = transferInput.safeExtend({ id: newId });
 export const transferLinkInput = z.strictObject({ firstId: id, secondId: id });
 export const transferFromInput = z.strictObject({
   transactionId: id,
@@ -398,8 +409,10 @@ export type RuleInput = z.infer<typeof ruleInput>;
 export type MemberInput = z.input<typeof memberInput>;
 export type HolderInput = z.input<typeof holderInput>;
 export type TransactionInput = z.infer<typeof transactionInput>;
+export type TransactionCreate = z.infer<typeof transactionCreateInput>;
 export type BulkInput = z.infer<typeof bulkInput>;
 export type TransferInput = z.infer<typeof transferInput>;
+export type TransferCreate = z.infer<typeof transferCreateInput>;
 export type RecurringInput = z.infer<typeof recurringInput>;
 export type BudgetInput = z.infer<typeof budgetInput>;
 export type ImportRow = z.infer<typeof importRow>;

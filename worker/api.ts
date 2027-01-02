@@ -33,9 +33,10 @@ import {
   recurringSkipInput,
   reminderInput,
   ruleInput,
+  transactionCreateInput,
   transactionInput,
   transferFromInput,
-  transferInput,
+  transferCreateInput,
   transferLinkInput,
   type AccessState,
   type Account,
@@ -1054,32 +1055,81 @@ async function refuseTwin(
       `La banca ha già portato un movimento con questo importo, del ${twin.date.split('-').reverse().join('/')}. Se è un altro, arriverà da solo.`,
     );
 }
+const ALREADY_SAVED =
+  'Era già stato salvato, prima delle ultime modifiche. Ricarica la pagina e correggilo da Movimenti.';
+/**
+ * Vero se questo id c'è già con gli stessi dati: il primo salvataggio era
+ * riuscito e si è persa solo la risposta. Con dati diversi si dice, così una
+ * correzione fatta fra i due tentativi non sparisce in silenzio.
+ */
+async function alreadySaved(
+  db: D1Database,
+  id: string,
+  createdBy: string,
+  row: Partial<Transaction>,
+): Promise<boolean> {
+  const saved = await db
+    .prepare(`SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE id = ?`)
+    .bind(id)
+    .first<Transaction>();
+  if (!saved) return false;
+  const found = flags(saved, 'excluded');
+  const same =
+    found.createdBy === createdBy &&
+    (Object.keys(row) as (keyof Transaction)[]).every(
+      (key) => found[key] === row[key],
+    );
+  return same || fail(409, ALREADY_SAVED);
+}
 api.post('/transactions', async (c) => {
-  const value = await input(c, transactionInput);
-  await refuseTwin(c.env.DB, value);
-  const id = crypto.randomUUID();
-  await c.env.DB.prepare(
-    `INSERT INTO transactions (id, date, description, amount, account_id,
-        category_id, paid_by, notes, excluded, exceptional, event, child_use,
-        created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
+  const value = await input(c, transactionCreateInput);
+  const db = c.env.DB;
+  const me = c.get('me').id;
+  const id = value.id ?? crypto.randomUUID();
+  const row = {
+    date: value.date,
+    description: value.description,
+    amount: value.amount,
+    accountId: value.accountId,
+    categoryId: value.categoryId,
+    paidBy: value.paidBy,
+    notes: value.notes,
+    excluded: value.excluded,
+    exceptional: value.exceptional ?? null,
+    event: value.exceptional ? (value.event ?? null) : null,
+    childUse: value.childUse ?? null,
+  };
+  // Prima del controllo sul doppione: la banca può averlo già riconosciuto.
+  if (value.id && (await alreadySaved(db, id, me, row)))
+    return c.json({ id }, 201);
+  await refuseTwin(db, value);
+  const { meta } = await db
+    .prepare(
+      `INSERT INTO transactions (id, date, description, amount, account_id,
+          category_id, paid_by, notes, excluded, exceptional, event, child_use,
+          created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO NOTHING`,
+    )
     .bind(
       id,
-      value.date,
-      value.description,
-      value.amount,
-      value.accountId,
-      value.categoryId,
-      value.paidBy,
-      value.notes,
-      Number(value.excluded),
-      value.exceptional ?? null,
-      value.exceptional ? (value.event ?? null) : null,
-      value.childUse ?? null,
-      c.get('me').id,
+      row.date,
+      row.description,
+      row.amount,
+      row.accountId,
+      row.categoryId,
+      row.paidBy,
+      row.notes,
+      Number(row.excluded),
+      row.exceptional,
+      row.event,
+      row.childUse,
+      me,
     )
     .run();
+  // Due richieste uguali insieme: vale la prima, e la seconda lo conferma.
+  if (!meta.changes && !(await alreadySaved(db, id, me, row)))
+    fail(409, ALREADY_SAVED);
   return c.json({ id }, 201);
 });
 api.post('/receipts/scan', async (c) => {
@@ -1257,45 +1307,77 @@ const insertSide = (
       side.createdBy,
     );
 
+/** I due lati di un trasferimento, dall'uscita all'entrata. */
+const transferSides = async (db: D1Database, transferId: string) =>
+  (
+    await db
+      .prepare(
+        `SELECT id, date, description, amount, account_id AS accountId
+          FROM transactions WHERE transfer_id = ? ORDER BY amount`,
+      )
+      .bind(transferId)
+      .all<
+        Pick<
+          Transaction,
+          'id' | 'date' | 'description' | 'amount' | 'accountId'
+        >
+      >()
+  ).results;
+
 api.post('/transfers', async (c) => {
-  const value = await input(c, transferInput);
+  const value = await input(c, transferCreateInput);
   const db = c.env.DB;
   const me = c.get('me').id;
-  const transferId = crypto.randomUUID();
+  const transferId = value.id ?? crypto.randomUUID();
   const sides = [
     { accountId: value.fromAccountId, amount: -value.amount },
     { accountId: value.toAccountId, amount: value.amount },
   ];
-  // Un lato già arrivato dalla banca o da un estratto si collega, non si ripete.
-  const statements = (
-    await Promise.all(
-      sides.map(async (side) => {
-        const real = await realTwin(db, { ...side, date: value.date }, 5);
-        return [
-          ...(real ? [claimSide(db, transferId, real.id)] : []),
-          insertSide(db, {
-            ...side,
-            date: value.date,
-            description: value.description,
-            notes: value.notes,
-            paidBy: me,
-            createdBy: me,
-            transferId,
-          }),
-        ];
-      }),
-    )
-  ).flat();
-  if (value.childUse)
-    statements.push(
-      db
-        .prepare(
-          `UPDATE transactions SET child_use = ?
-            WHERE transfer_id = ? AND account_id IN (${CHILD_ACCOUNTS})`,
-        )
-        .bind(value.childUse, transferId),
+  // Ripetuto dopo una risposta persa: c'è già, non si riscrive.
+  let saved = value.id ? await transferSides(db, transferId) : [];
+  if (!saved.length) {
+    // Un lato già arrivato dalla banca o da un estratto si collega, non si
+    // ripete. Ogni lato si scrive solo se il suo conto non lo ha già: vale
+    // anche per due richieste uguali arrivate insieme.
+    const statements = (
+      await Promise.all(
+        sides.map(async (side) => {
+          const real = await realTwin(db, { ...side, date: value.date }, 5);
+          return [
+            ...(real ? [claimSide(db, transferId, real.id)] : []),
+            insertSide(db, {
+              ...side,
+              date: value.date,
+              description: value.description,
+              notes: value.notes,
+              paidBy: me,
+              createdBy: me,
+              transferId,
+            }),
+          ];
+        }),
+      )
+    ).flat();
+    if (value.childUse)
+      statements.push(
+        db
+          .prepare(
+            `UPDATE transactions SET child_use = ?
+              WHERE transfer_id = ? AND account_id IN (${CHILD_ACCOUNTS})`,
+          )
+          .bind(value.childUse, transferId),
+      );
+    await db.batch(statements);
+    saved = await transferSides(db, transferId);
+  }
+  const same =
+    saved.length === 2 &&
+    sides.every(
+      (side, index) =>
+        saved[index]!.accountId === side.accountId &&
+        saved[index]!.amount === side.amount,
     );
-  await db.batch(statements);
+  if (!same) fail(409, ALREADY_SAVED);
   return c.json({ id: transferId }, 201);
 });
 /** Collega due movimenti esistenti, per esempio importati da due banche. */

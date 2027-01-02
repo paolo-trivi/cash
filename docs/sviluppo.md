@@ -63,6 +63,7 @@ flowchart LR
 
 - **Importi:** sono centesimi interi con segno. Le entrate sono positive, le uscite negative.
 - **Trasferimenti:** sono due movimenti con lo stesso `transfer_id` e non contano nei totali. Si uniscono solo con `linkPair` o `claimSide`, mai una riga per volta. Due movimenti con lo stesso `transfer_hint` sono una proposta: contano finché una persona non li unisce.
+- **Salvataggi ripetuti:** chi crea un movimento, un trasferimento o una scadenza manda un `id` scelto dal browser all'apertura della finestra. Se la risposta si perde e la persona riprova, il server ritrova il primo salvataggio; con dati diversi risponde 409 invece di scrivere.
 - **Eccezionali:** `exceptional` è la parte di un movimento che non si ripete, senza segno: `NULL` non ancora deciso, 0 normale. Conta nel saldo, ma `countedTransactions` la toglie dai totali e `usualAmount` dalle scadenze.
 - **Persone:** nelle viste di una persona contano i movimenti dei conti intestati a lei, chiunque abbia pagato. I conti di tutta la famiglia stanno sotto «Comuni», così le viste sommate danno il totale. I trasferimenti con gli altri si mostrano a parte.
 - **Figli:** i conti di una persona con `child` non sono della famiglia: `inScope` li lascia fuori da saldi, totali, budget e patrimonio. Si vedono scegliendo la persona.

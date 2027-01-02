@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { localDate } from '@domain/dates';
-import type { ChildUse, TransferInput } from '@domain/model';
+import type { ChildUse, TransferCreate } from '@domain/model';
 import { plainEuro } from '@domain/money';
 import { api } from '@/lib/api';
 import { useStore } from '@/lib/store';
@@ -22,6 +22,8 @@ export function TransferDialog({
   onClose: () => void;
 }) {
   const { reload } = useStore();
+  // Uno per finestra: riprovare dopo una risposta persa non lo raddoppia.
+  const [transferId] = useState(() => crypto.randomUUID());
   const accounts = useAccountOptions();
   const other = (id?: string) =>
     accounts.find((item) => item.value !== id)?.value ?? '';
@@ -57,7 +59,8 @@ export function TransferDialog({
           toAccountId: to,
           notes: '',
           ...(question && childUse ? { childUse } : {}),
-        } satisfies TransferInput);
+          id: transferId,
+        } satisfies TransferCreate);
         await reload();
       }}
       onClose={onClose}

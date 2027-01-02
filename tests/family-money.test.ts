@@ -818,6 +818,17 @@ describe('soldi che girano in famiglia', () => {
   });
 
   describe('file e automatico insieme', () => {
+    it('la banca che riconosce una spesa non ne blocca il salvataggio ripetuto', async () => {
+      const a = await account('Conto');
+      await link(a);
+      const body = { ...manual(a, 1, -5_00), id: crypto.randomUUID() };
+      expect((await call('POST', '/transactions', body)).status).toBe(201);
+      rows = { [a]: [tx('1', 1, -5_00, 'Bar Centro')] };
+      await sync();
+      // La risposta del primo salvataggio si era persa: la persona riprova.
+      expect((await call('POST', '/transactions', body)).status).toBe(201);
+      expect(await all()).toHaveLength(1);
+    });
     it('un estratto riconosce i movimenti scritti a mano', async () => {
       const a = await account('Conto');
       await call('POST', '/transactions', manual(a, 3, -5_00));

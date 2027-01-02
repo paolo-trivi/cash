@@ -503,6 +503,84 @@ describe('conti e movimenti', () => {
   });
 });
 
+describe('salvataggi ripetuti', () => {
+  // La risposta si perde, la finestra resta aperta e la persona riprova.
+  it('ripetere lo stesso salvataggio non crea un doppione', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    const id = crypto.randomUUID();
+    const body = { ...movement(bank, -40_00), id };
+    expect(await create('/transactions', body)).toBe(id);
+    expect(await create('/transactions', body)).toBe(id);
+    // Anche due richieste arrivate insieme.
+    const other = { ...movement(bank, -1_00), id: crypto.randomUUID() };
+    const both = await Promise.all([
+      call('POST', '/transactions', other),
+      call('POST', '/transactions', other),
+    ]);
+    expect(both.map((item) => item.status)).toEqual([201, 201]);
+    expect(await all()).toHaveLength(2);
+    expect((await bootstrap()).accounts[0]!.balance).toBe(59_00);
+  });
+
+  it('dopo un salvataggio riuscito, dati diversi non si perdono in silenzio', async () => {
+    const bank = await account('Banca');
+    const id = crypto.randomUUID();
+    await create('/transactions', { ...movement(bank, -40_00), id });
+    const changed = await call<{ error: string }>('POST', '/transactions', {
+      ...movement(bank, -45_00),
+      id,
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error).toMatch(/già stato salvato/);
+    // Nemmeno un'altra persona può riusare lo stesso id.
+    expect(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          { ...movement(bank, -40_00), id },
+          'bruno@example.com',
+        )
+      ).status,
+    ).toBe(409);
+    expect((await all()).map((item) => item.amount)).toEqual([-40_00]);
+    expect(
+      (await call('PUT', `/transactions/${id}`, { ...movement(bank, -1), id }))
+        .status,
+    ).toBe(400);
+  });
+
+  it('ripetere un trasferimento non lo raddoppia', async () => {
+    const bank = await account('Banca', { openingBalance: 500_00 });
+    const cash = await account('Contanti', { kind: 'cash' });
+    const transfer = (amount: number, id: string) => ({
+      date: '2026-03-01',
+      description: 'Prelievo',
+      amount,
+      fromAccountId: bank,
+      toAccountId: cash,
+      notes: '',
+      id,
+    });
+    const id = crypto.randomUUID();
+    expect(await create('/transfers', transfer(50_00, id))).toBe(id);
+    expect(await create('/transfers', transfer(50_00, id))).toBe(id);
+    expect((await call('POST', '/transfers', transfer(60_00, id))).status).toBe(
+      409,
+    );
+    const other = crypto.randomUUID();
+    const both = await Promise.all([
+      call('POST', '/transfers', transfer(10_00, other)),
+      call('POST', '/transfers', transfer(10_00, other)),
+    ]);
+    expect(both.map((item) => item.status)).toEqual([201, 201]);
+    expect(await all()).toHaveLength(4);
+    expect((await bootstrap()).accounts.map((item) => item.balance)).toEqual([
+      440_00, 60_00,
+    ]);
+  });
+});
+
 describe('trasferimenti', () => {
   it('sposta denaro senza cambiare il totale e resta coerente', async () => {
     const bank = await account('Banca', { openingBalance: 500_00 });

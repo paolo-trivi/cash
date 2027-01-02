@@ -6,6 +6,7 @@ import type {
   Account,
   ChildUse,
   Transaction,
+  TransactionCreate,
   TransactionInput,
 } from '@domain/model';
 import { eur, parseEuro, plainEuro } from '@domain/money';
@@ -202,6 +203,8 @@ export function TransactionDialog({
     (item) =>
       !item.archived && item.kind !== 'investment' && item.kind !== 'loan',
   );
+  // Uno per finestra: riprovare dopo una risposta persa non crea un doppione.
+  const [newId] = useState(() => crypto.randomUUID());
   const [direction, setDirection] = useState<Direction>(
     transaction && transaction.amount > 0 ? 'income' : 'expense',
   );
@@ -370,7 +373,11 @@ export function TransactionDialog({
         : {}),
     };
     if (transaction) await api('PUT', `/transactions/${transaction.id}`, input);
-    else await api('POST', '/transactions', input);
+    else
+      await api('POST', '/transactions', {
+        ...input,
+        id: newId,
+      } satisfies TransactionCreate);
     // Il movimento è salvato: un errore sulle regole non deve ripeterlo.
     await act(
       async () => {
