@@ -26,6 +26,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useStore } from '@/lib/store';
 import { readTaxFiles, type TaxDraft } from '@/lib/tax';
 
@@ -35,6 +36,7 @@ const sum = (items: { amount: number }[]) =>
 /** Le detrazioni a rate del 730: quanto deve ancora tornare, anno per anno. */
 export function TaxRefunds() {
   const { canScan, me, members, taxReturns } = useStore();
+  const isMobile = useIsMobile();
   const input = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string>();
@@ -85,15 +87,26 @@ export function TaxRefunds() {
     <>
       <PageHeader
         title="Rimborsi"
-        actions={[
-          {
-            label: 'Carica il 730',
-            icon: FileUp,
-            onClick: upload,
-            disabled: reading,
-          },
-        ]}
+        // Sul telefono resterebbe solo un'icona: il pulsante sta nella pagina.
+        actions={
+          isMobile
+            ? []
+            : [
+                {
+                  label: 'Carica il 730',
+                  icon: FileUp,
+                  onClick: upload,
+                  disabled: reading,
+                },
+              ]
+        }
       />
+      {isMobile && taxReturns.length ? (
+        <Button variant="outline" disabled={reading} onClick={upload}>
+          <FileUp aria-hidden="true" />
+          Carica il 730
+        </Button>
+      ) : null}
       <input
         ref={input}
         type="file"

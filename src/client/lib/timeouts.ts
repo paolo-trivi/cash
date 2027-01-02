@@ -9,6 +9,9 @@ export function timeoutFor(method: string, path: string): number {
   return method === 'GET' ? 30_000 : 60_000;
 }
 
+/** Cosa dire quando la richiesta non parte nemmeno. */
+export const OFFLINE_MESSAGE = 'Connessione assente. Riprova.';
+
 /**
  * Cosa dire quando la risposta non arriva o arriva a metà. Dopo una scrittura
  * non si sa se Cash ha salvato: «Riprova» da solo inviterebbe a farlo due volte.

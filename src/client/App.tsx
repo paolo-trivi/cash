@@ -128,6 +128,10 @@ function Navigation({ path }: { path: string }) {
 /** Le sezioni sempre a portata di pollice; le altre stanno in «Altro». */
 const TABS = ['/', '/movimenti', '/scadenze', '/altro'];
 
+/**
+ * Con il testo ingrandito le scritte crescono finché stanno nella loro
+ * colonna: «Panoramica» è la più lunga, e ne occupa un quinto dello schermo.
+ */
 function TabBar({ path, onAdd }: { path: string; onAdd: () => void }) {
   const current = TABS.includes(path) ? path : '/altro';
   const tab = (to: string) => {
@@ -137,7 +141,7 @@ function TabBar({ path, onAdd }: { path: string; onAdd: () => void }) {
         key={to}
         href={to}
         aria-current={current === to ? 'page' : undefined}
-        className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-muted-foreground outline-none focus-visible:bg-muted active:opacity-60 aria-[current=page]:text-foreground dark:aria-[current=page]:text-primary"
+        className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[min(0.6875rem,3.2vw)] font-medium text-muted-foreground outline-none focus-visible:bg-muted active:opacity-60 aria-[current=page]:text-foreground dark:aria-[current=page]:text-primary"
         onClick={(event) => {
           event.preventDefault();
           navigate(to);
@@ -145,10 +149,10 @@ function TabBar({ path, onAdd }: { path: string; onAdd: () => void }) {
       >
         <Icon
           aria-hidden="true"
-          className="size-6"
+          className="size-[min(--spacing(6),32px)]"
           strokeWidth={current === to ? 2.25 : 1.75}
         />
-        {label}
+        <span className="max-w-full truncate">{label}</span>
       </a>
     );
   };
@@ -162,10 +166,10 @@ function TabBar({ path, onAdd }: { path: string; onAdd: () => void }) {
         <button
           type="button"
           aria-label="Nuovo movimento"
-          className="grid size-[3.25rem] place-items-center rounded-full bg-primary text-foreground shadow-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:opacity-80 dark:text-primary-foreground"
+          className="grid size-[min(3.25rem,64px)] place-items-center rounded-full bg-primary text-foreground shadow-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:opacity-80 dark:text-primary-foreground"
           onClick={onAdd}
         >
-          <Plus aria-hidden="true" className="size-7" />
+          <Plus aria-hidden="true" className="size-[min(--spacing(7),36px)]" />
         </button>
       </div>
       {TABS.slice(2).map(tab)}
@@ -184,12 +188,12 @@ export function App() {
     <SidebarProvider>
       <Navigation path={path} />
       <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-(--top-bar) items-center gap-2 bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-lg md:z-10 md:h-14 md:rounded-t-xl md:border-b md:bg-background md:pt-0 md:backdrop-blur-none">
+        <header className="cash-header sticky top-0 z-20 flex h-(--top-bar) items-center gap-2 bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-lg md:z-10 md:h-14 md:rounded-t-xl md:border-b md:bg-background md:pt-0 md:backdrop-blur-none">
           <SidebarTrigger className="max-md:hidden" />
           {TABS.includes(path) ? (
             // Nella Panoramica il logo è quello grande, subito sotto.
             path === '/' ? null : (
-              <BrandLogo className="size-8 md:hidden" />
+              <BrandLogo className="size-[min(--spacing(8),40px)] md:hidden" />
             )
           ) : (
             <Button
@@ -199,10 +203,13 @@ export function App() {
               className="-ml-3 md:hidden"
               onClick={() => navigate('/altro')}
             >
-              <ChevronLeft aria-hidden="true" className="size-6" />
+              <ChevronLeft
+                aria-hidden="true"
+                className="size-[min(--spacing(6),32px)]"
+              />
             </Button>
           )}
-          <h1 className="min-w-0 truncate text-2xl font-bold tracking-tight md:hidden">
+          <h1 className="min-w-0 truncate text-[min(1.5rem,7vw)] font-bold tracking-tight md:hidden">
             {title}
           </h1>
           {loading ? <Spinner /> : null}

@@ -6,6 +6,7 @@ import {
   ReceiptEuro,
   Tags,
   TrendingUp,
+  UserRound,
   Users,
   WalletCards,
 } from 'lucide-react';
@@ -25,12 +26,21 @@ export function More() {
   ).length;
   const active = accounts.filter((item) => !item.archived).length;
   const rows = [
-    ['/conti', 'Conti', WalletCards, `${active} attivi, saldi e banche`],
+    // Il profilo si cambia in Famiglia, accanto al proprio nome.
+    ['/famiglia', 'Il tuo profilo', UserRound, me.name],
+    [
+      '/conti',
+      'Conti',
+      WalletCards,
+      active === 0
+        ? 'Aggiungi il primo conto'
+        : `${active === 1 ? '1 attivo' : `${active} attivi`}, saldi e banche`,
+    ],
     [
       '/patrimonio',
       'Patrimonio',
       TrendingUp,
-      'Andamento nel tempo e investimenti',
+      'Totale nel tempo e investimenti',
     ],
     ['/analisi', 'Analisi', ChartColumn, `Andamento e categorie del ${year}`],
     [
@@ -43,12 +53,7 @@ export function More() {
           ? '1 budget superato'
           : `${over} budget superati`,
     ],
-    [
-      '/rimborsi',
-      'Rimborsi',
-      ReceiptEuro,
-      'Le rate del 730 ancora da ricevere',
-    ],
+    ['/rimborsi', 'Rimborsi', ReceiptEuro, 'Le rate del 730 da ricevere'],
     ['/categorie', 'Categorie', Tags, 'Categorie e regole automatiche'],
     ['/notifiche', 'Promemoria', Bell, 'Cosa ricordarti, quando e come'],
     [
@@ -64,16 +69,17 @@ export function More() {
       <Card className="gap-0 py-0">
         <ul className="divide-y">
           {rows.map(([to, label, Icon, hint]) => (
-            <li key={to}>
+            <li key={label}>
               <a
                 href={to}
-                className="flex min-h-16 items-center gap-3 px-4 py-2.5 outline-none focus-visible:bg-muted active:bg-muted/60"
+                className="@container flex min-h-16 items-center gap-3 px-4 py-2.5 outline-none focus-visible:bg-muted active:bg-muted/60"
                 onClick={(event) => {
                   event.preventDefault();
                   navigate(to);
                 }}
               >
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
+                {/* Con il testo molto ingrandito il posto serve alle parole. */}
+                <span className="hidden size-9 shrink-0 place-items-center rounded-lg bg-muted @[12rem]:grid">
                   <Icon
                     aria-hidden="true"
                     strokeWidth={1.75}
@@ -82,13 +88,13 @@ export function More() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-medium">{label}</span>
-                  <span className="block truncate text-sm text-muted-foreground">
+                  <span className="block text-sm break-words text-muted-foreground">
                     {hint}
                   </span>
                 </span>
                 <ChevronRight
                   aria-hidden="true"
-                  className="size-5 text-muted-foreground"
+                  className="size-5 shrink-0 text-muted-foreground"
                 />
               </a>
             </li>

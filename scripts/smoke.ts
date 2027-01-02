@@ -475,6 +475,196 @@ const ACCOUNT_FLOWS = [connectBank, editAccount];
 
 // ---- fine Conti e banche ----
 
+/* ---- G7 · Avvio, testo grande e Altro: inizio ---- */
+
+/** Con la rete lenta l'apertura dice che sta caricando, ma non subito. */
+const slowStart: Flow = async (page, origin) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/**', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(origin);
+  const loading = page.getByRole('status').getByText('Carico i dati…');
+  check(!(await loading.count()), 'Avvio lento: avvisa prima di 3 secondi.');
+  await loading.waitFor({ timeout: 6_000 });
+  await page
+    .getByText('Ci sta mettendo più del solito.')
+    .waitFor({ timeout: 10_000 });
+  release();
+  await page.getByText('Saldo di oggi').first().waitFor({ timeout: 15_000 });
+  check(!(await loading.count()), 'Avvio lento: l’avviso resta a schermo.');
+  await page.unroute('**/api/**');
+};
+
+/** Un errore all'apertura si spiega a parole, e «Riprova» carica i dati. */
+const failedStart: Flow = async (page, origin, errors) => {
+  await page.route('**/api/bootstrap', (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: '{"error":"boom"}',
+    }),
+  );
+  await page.goto(origin);
+  await page
+    .getByRole('heading', { name: 'Cash non riesce a caricare i dati' })
+    .waitFor({ timeout: 15_000 });
+  await page.getByText('Errore 500: boom').waitFor();
+  await page.unroute('**/api/bootstrap');
+  await page.getByRole('button', { name: 'Riprova' }).click();
+  await page.getByText('Saldo di oggi').first().waitFor({ timeout: 15_000 });
+  // Gli errori voluti: la risposta 500 e la sua riga in console.
+  const wanted = errors.filter((text) => /\b500\b/.test(text));
+  check(wanted.length, 'Errore all’avvio: manca il 500 atteso.');
+  for (const text of wanted) errors.splice(errors.indexOf(text), 1);
+};
+
+/** Con il testo ingrandito barra in basso e titoli restano leggibili. */
+const bigText: Flow = async (page, origin) => {
+  const size = page.viewportSize()!;
+  for (const width of [375, 390])
+    for (const percent of [130, 160, 200]) {
+      await page.setViewportSize({ width, height: size.height });
+      for (const path of ['/', '/movimenti', '/categorie', '/notifiche']) {
+        await page.goto(origin + path);
+        await page.getByRole('link', { name: 'Panoramica' }).last().waitFor();
+        await page.addStyleTag({
+          content: `html { font-size: ${percent}% !important }`,
+        });
+        // Come testo: questo file si compila senza i tipi del browser.
+        const broken = await page.evaluate<string>(`(() => {
+          const range = document.createRange();
+          const text = (item) => {
+            range.selectNodeContents(item);
+            return range.getBoundingClientRect();
+          };
+          const out = [];
+          for (const link of document.querySelectorAll('nav[aria-label="Sezioni"] a')) {
+            const column = link.getBoundingClientRect();
+            const label = text(link.lastElementChild ?? link);
+            const own = text(link);
+            if (Math.min(label.left, own.left) < column.left - 0.5 ||
+                Math.max(label.right, own.right) > column.right + 0.5)
+              out.push(link.textContent);
+          }
+          const title = document.querySelector('header h1');
+          if (title.scrollWidth > title.clientWidth) out.push('titolo');
+          return out.join(', ');
+        })()`);
+        check(
+          !broken,
+          `Testo al ${percent}% a ${width} px, ${path}: non ci sta ${broken}.`,
+        );
+      }
+    }
+  await page.setViewportSize(size);
+};
+
+/** Le zone da toccare di queste pagine sono alte e larghe almeno 44 px. */
+const touchAreas: Flow = async (page, origin) => {
+  // Con le notifiche bloccate le scelte dei promemoria non compaiono.
+  await page.context().grantPermissions(['notifications'], { origin });
+  for (const [path, text] of [
+    ['/altro', 'Il tuo profilo'],
+    ['/budget', 'Nessun budget'],
+    ['/categorie', 'Regole automatiche'],
+    ['/notifiche', 'Quanto prima'],
+    ['/rimborsi', 'Quanto deve ancora tornare?'],
+  ]) {
+    await page.goto(origin + path);
+    await page.getByText(text!, { exact: true }).first().waitFor();
+    const small = await page.evaluate<string>(`
+      [...document.querySelectorAll(
+        'main a, main button, main select, main label:has(input), header button',
+      )]
+        .filter((item) => {
+          const { width, height } = item.getBoundingClientRect();
+          // L'interruttore è piccolo, ma si tocca la riga intera.
+          return width && !item.closest('label:has([role="switch"]) *') &&
+            (width < 43.5 || height < 43.5);
+        })
+        .map((item) => item.ariaLabel || item.textContent)
+        .join(', ')`);
+    check(!small, `${path}: meno di 44 px per ${small}.`);
+  }
+  // Toccare la scritta accende e spegne, una volta sola.
+  await page.goto(`${origin}/notifiche`);
+  const toggle = page.getByRole('switch', { name: 'Rincari' });
+  const before = await toggle.isChecked();
+  await page.getByText('Rincari', { exact: true }).click();
+  check(
+    (await toggle.isChecked()) !== before,
+    'Promemoria: toccando la riga l’interruttore non cambia.',
+  );
+  await toggle.click();
+  check(
+    (await toggle.isChecked()) === before,
+    'Promemoria: toccando l’interruttore non cambia, o cambia due volte.',
+  );
+  await page.context().clearPermissions();
+};
+
+/** Altro porta al profilo, Budget dice il giorno, Rimborsi cosa si carica. */
+const otherPages: Flow = async (page, origin) => {
+  await page.goto(`${origin}/altro`);
+  const profile = page.getByRole('link', { name: 'Il tuo profilo' });
+  await profile.click();
+  await page.getByRole('button', { name: 'Modifica il tuo profilo' }).waitFor();
+
+  await page.goto(`${origin}/budget`);
+  await page
+    .getByRole('main')
+    .getByText('Nuovo budget', { exact: true })
+    .click();
+  await page.getByRole('dialog', { name: 'Nuovo budget' }).waitFor();
+  const { categories, me } = await send<{
+    categories: { id: string }[];
+    me: { id: string };
+  }>(page, 'GET', 'bootstrap');
+  const month = await page.evaluate<string>(
+    `[new Date().getFullYear(), String(new Date().getMonth() + 1).padStart(2, '0')].join('-')`,
+  );
+  await send(page, 'PUT', 'budgets', {
+    categoryId: categories[0]!.id,
+    month,
+    amount: 100_00,
+  });
+  await page.goto(`${origin}/budget`);
+  const day = page.getByText(/^Oggi è il giorno \d+ di \d+$/);
+  await day.waitFor();
+  check(
+    (await page.locator('[data-slot="budget-today"]').count()) === 2,
+    'Budget: la tacca di oggi non è su ogni barra.',
+  );
+  await page.getByRole('button', { name: 'Mese precedente' }).click();
+  await day.waitFor({ state: 'hidden' });
+
+  await send(page, 'PUT', 'tax-returns', {
+    memberId: me.id,
+    year: new Date().getFullYear() - 1,
+    refund: null,
+    rates: [
+      {
+        description: 'Infissi',
+        year: new Date().getFullYear() - 1,
+        spent: 1_000_00,
+        percent: 50,
+        installment: 1,
+        installments: 10,
+      },
+    ],
+  });
+  await page.goto(`${origin}/rimborsi`);
+  await page.getByText('Anno per anno').waitFor();
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByText('Carica il 730', { exact: true }).click();
+  await choosing;
+};
+
+/* ---- G7 · Avvio, testo grande e Altro: fine ---- */
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -563,6 +753,12 @@ async function usable(origin: string) {
       hiddenAmounts,
       ...MOVEMENT_FLOWS,
       ...ACCOUNT_FLOWS,
+      // G7
+      slowStart,
+      failedStart,
+      bigText,
+      touchAreas,
+      otherPages,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);

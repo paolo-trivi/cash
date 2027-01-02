@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { cn } from 'cn';
 import logoDark from '@/assets/logo-dark.svg';
 import logoLight from '@/assets/logo-light.svg';
+import { LOADING_MS, SLOW_MS } from '@/lib/startup';
 
 /** Il logo originale, chiaro o scuro come il tema. */
 export function LogoImages() {
@@ -34,10 +35,13 @@ const INTRO_MS = 700;
 export function LaunchIntro({ ready }: { ready: boolean }) {
   const [shown, setShown] = useState(true);
   const [entered, setEntered] = useState(false);
+  const [wait, setWait] = useState<'short' | 'long' | 'slow'>('short');
   useEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const timer = setTimeout(() => setEntered(true), reduced ? 0 : INTRO_MS);
-    return () => clearTimeout(timer);
+    const long = setTimeout(() => setWait('long'), LOADING_MS);
+    const slow = setTimeout(() => setWait('slow'), SLOW_MS);
+    return () => [timer, long, slow].forEach(clearTimeout);
   }, []);
   useEffect(() => {
     if (!shown || !ready || !entered) return;
@@ -55,10 +59,23 @@ export function LaunchIntro({ ready }: { ready: boolean }) {
   }, [shown, ready, entered]);
   if (!shown) return null;
   return (
-    <div className="cash-intro" role="status" aria-label="Caricamento">
-      <span className="cash-intro-logo">
+    <div className="cash-intro">
+      <span aria-hidden="true" className="cash-intro-logo">
         <LogoImages />
       </span>
+      {/* Sempre presente: VoiceOver legge solo ciò che cambia al suo interno. */}
+      <div role="status" className="cash-intro-status">
+        {wait === 'short' ? (
+          <span className="sr-only">Apro Cash</span>
+        ) : (
+          <p className="font-medium">Carico i dati…</p>
+        )}
+        {wait === 'slow' ? (
+          <p className="mt-1 text-sm">
+            Ci sta mettendo più del solito. Controlla la connessione.
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

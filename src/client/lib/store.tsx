@@ -21,8 +21,10 @@ import {
 import { countedTransactions, inRange } from '@domain/summary';
 import { LaunchIntro, LogoImages } from '@/components/Brand';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { api, ApiError, newVersion, SessionExpired } from './api';
+import { startupError } from './startup';
 
 interface Store extends Bootstrap {
   /** Il periodo della Panoramica: un mese, un anno o due date. */
@@ -211,18 +213,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state, current, ready, month, year, chosenScope, reload, act]);
 
   const expired = error instanceof SessionExpired;
+  const [retrying, setRetrying] = useState(false);
   const retry = (
-    <Button onClick={() => (expired ? location.reload() : void reload())}>
-      <RotateCw aria-hidden="true" />
-      {expired ? 'Entra di nuovo' : 'Riprova'}
+    <Button
+      disabled={retrying}
+      onClick={() => {
+        if (expired) return location.reload();
+        setRetrying(true);
+        void reload().finally(() => setRetrying(false));
+      }}
+    >
+      {retrying ? <Spinner /> : <RotateCw aria-hidden="true" />}
+      {expired ? 'Entra di nuovo' : retrying ? 'Riprovo…' : 'Riprova'}
     </Button>
   );
+  const status = expired
+    ? 401
+    : error instanceof ApiError
+      ? error.status
+      : undefined;
+  const failure =
+    error && !value ? startupError(error.message, status) : undefined;
   return (
     <>
       <LaunchIntro ready={Boolean(value ?? error)} />
       {value ? (
         <StoreContext value={value}>{children}</StoreContext>
-      ) : error ? (
+      ) : failure ? (
         <div
           role="alert"
           className="mx-auto flex min-h-dvh max-w-sm flex-col items-center justify-center gap-4 p-6 text-center"
@@ -230,13 +247,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           <span aria-hidden="true" className="mb-2 size-20">
             <LogoImages />
           </span>
-          <p>{error.message}</p>
+          <div className="grid gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-balance">
+              {failure.title}
+            </h1>
+            <p className="text-balance break-words text-muted-foreground">
+              {failure.hint}
+            </p>
+          </div>
           {retry}
           {/* Chi è entrato con l'indirizzo sbagliato resterebbe fermo qui. */}
-          {error instanceof ApiError && error.status === 403 ? (
-            <a className="text-sm underline" href="/cdn-cgi/access/logout">
+          {status === 403 ? (
+            <a
+              className="grid min-h-[2.75rem] place-items-center text-sm underline"
+              href="/cdn-cgi/access/logout"
+            >
               Entra con un altro indirizzo
             </a>
+          ) : null}
+          {failure.detail ? (
+            <p className="mt-2 text-xs break-words text-muted-foreground">
+              {failure.detail}
+            </p>
           ) : null}
         </div>
       ) : null}

@@ -1,4 +1,4 @@
-import { lateMessage, timeoutFor } from './timeouts';
+import { lateMessage, OFFLINE_MESSAGE, timeoutFor } from './timeouts';
 
 export class SessionExpired extends Error {
   constructor() {
@@ -75,9 +75,7 @@ export async function api<T = void>(
             }),
       });
     } catch {
-      throw new Error(
-        limit.late() ? lateMessage(method) : 'Connessione assente. Riprova.',
-      );
+      throw new Error(limit.late() ? lateMessage(method) : OFFLINE_MESSAGE);
     }
     if (response.type === 'opaqueredirect' || response.status === 401)
       throw new SessionExpired();
