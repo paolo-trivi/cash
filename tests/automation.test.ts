@@ -1980,6 +1980,21 @@ describe('sincronizzazione', () => {
       expect((await state()).lastReceiptAt).toBeTruthy();
     });
 
+    it('segnala una ricevuta che non sa leggere, non gli altri messaggi', async () => {
+      // Una pubblicità di PayPal non è una ricevuta.
+      await send(mail('assistenza@paypal.it', '<p>Scopri le offerte</p>'));
+      expect((await state()).receiptUnreadAt).toBeNull();
+      // Ha l'aria di una ricevuta, ma il testo è cambiato.
+      await send(
+        mail(
+          'assistenza@paypal.it',
+          '<p>Pagamento inviato a Demo</p><p>Conto corrente ••1234</p><p>Codice transazione: AAAAAAAAAAAA9</p>',
+        ),
+      );
+      expect((await state()).receiptUnreadAt).toMatch(/^\d{4}-\d{2}-\d{2} /);
+      expect(await all()).toEqual([]);
+    });
+
     it('rifiuta indirizzi e mittenti non verificati', async () => {
       const body = payment('Demo', '5,00', '1 gen 2026', 'AAAAAAAAAAAA3');
       expect(await send(mail('assistenza@paypal.it', body), 'x@y.it')).toBe(

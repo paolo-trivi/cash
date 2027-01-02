@@ -1308,7 +1308,8 @@ export async function automationState(
       ORDER BY b.name, b.id`),
     db.prepare(
       `SELECT key, value FROM settings
-        WHERE key IN ('forwarding_confirmation', 'daily_at')`,
+        WHERE key IN ('forwarding_confirmation', 'daily_at',
+          'receipt_unread_at')`,
     ),
     db.prepare('SELECT max(created_at) AS at FROM paypal_receipts'),
   ])) as unknown as [
@@ -1342,6 +1343,7 @@ export async function automationState(
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,
     forwardingConfirmation: setting('forwarding_confirmation'),
     dailyAt: setting('daily_at'),
+    receiptUnreadAt: setting('receipt_unread_at'),
     lastReceiptAt: receipt.results[0]?.at ?? null,
   };
 }

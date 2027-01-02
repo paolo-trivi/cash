@@ -680,6 +680,15 @@ export function BankConnections() {
                     ? `Ultima ricevuta letta il ${moment(automation.lastReceiptAt)}.`
                     : 'Nessuna ricevuta ancora. In Gmail crea un filtro per le email di PayPal che le inoltri a questo indirizzo:'}
                 </p>
+                {automation.receiptUnreadAt &&
+                automation.receiptUnreadAt >
+                  (automation.lastReceiptAt ?? '') ? (
+                  <p className="text-xs text-destructive">
+                    Una ricevuta arrivata {moment(automation.receiptUnreadAt)}{' '}
+                    non si legge: PayPal può aver cambiato formato. Dai nome e
+                    categoria a mano a quell’addebito.
+                  </p>
+                ) : null}
                 <code className="text-xs break-all select-all">
                   {automation.receiptsAddress}
                 </code>

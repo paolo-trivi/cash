@@ -1,5 +1,5 @@
 import PostalMime from 'postal-mime';
-import { parsePaypalReceipt } from '../src/domain/paypal';
+import { looksLikeReceipt, parsePaypalReceipt } from '../src/domain/paypal';
 import { matchReceipts, romeDate } from './automation';
 import type { Env } from './env';
 import { updateRecurring } from './recurring';
@@ -88,6 +88,15 @@ export async function receive(
         receipt.notes,
         // L'inoltro lascia scritto a chi era arrivata.
         JSON.stringify((email.to ?? []).flatMap((item) => item.address ?? [])),
+      ),
+    );
+  // Sembra una ricevuta ma non si legge: si segna solo quando, mai il testo.
+  else if (looksLikeReceipt(body))
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO settings (key, value)
+          VALUES ('receipt_unread_at', datetime('now'))
+          ON CONFLICT DO UPDATE SET value = excluded.value`,
       ),
     );
   await env.DB.batch(statements);

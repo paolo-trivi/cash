@@ -661,6 +661,8 @@ export interface Automation {
   lastReceiptAt: string | null;
   /** L'ultima volta che il lavoro del mattino è arrivato in fondo. */
   dailyAt: string | null;
+  /** L'ultima ricevuta PayPal arrivata che Cash non ha saputo leggere. */
+  receiptUnreadAt: string | null;
 }
 
 /** Tutto tranne i movimenti, che si leggono per periodo. */
