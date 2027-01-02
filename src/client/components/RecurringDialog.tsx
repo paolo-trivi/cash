@@ -45,7 +45,7 @@ export function RecurringDialog({
   paid?: string;
   onClose: () => void;
 }) {
-  const { act, reload } = useStore();
+  const { act } = useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accounts = useAccountOptions(start?.accountId);
   const [direction, setDirection] = useState<'income' | 'expense'>(
@@ -112,7 +112,14 @@ export function RecurringDialog({
             exceptional: false,
             event: null,
           });
-        await reload();
+        await act(
+          async () => {},
+          item ? 'Scadenza aggiornata' : 'Scadenza aggiunta',
+          // Nata da un pagamento ha cambiato anche quello: non basta eliminarla.
+          item || paid
+            ? undefined
+            : { action: () => remove(newId), done: 'Scadenza eliminata' },
+        );
       }}
       onClose={onClose}
       footer={

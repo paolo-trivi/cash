@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { localDate } from '@domain/dates';
-import type { ChildUse, TransferCreate, TransferResult } from '@domain/model';
+import type {
+  ChildUse,
+  Transaction,
+  TransferCreate,
+  TransferResult,
+} from '@domain/model';
 import { plainEuro } from '@domain/money';
 import { api } from '@/lib/api';
 import { amountProblem, descriptionProblem } from '@/lib/fields';
@@ -24,7 +29,7 @@ export function TransferDialog({
   start?: { from?: string; to?: string; amount: number; description: string };
   onClose: () => void;
 }) {
-  const { reload } = useStore();
+  const { act, reload } = useStore();
   // Uno per finestra: riprovare dopo una risposta persa non lo raddoppia.
   const [transferId] = useState(() => crypto.randomUUID());
   const accounts = useAccountOptions();
@@ -129,7 +134,23 @@ export function TransferDialog({
           setLinked(result.linked);
           return false;
         }
-        await reload();
+        await act(async () => {}, 'Trasferimento aggiunto', {
+          action: async () => {
+            const rows = await api<Transaction[]>(
+              'GET',
+              `/transactions?from=${date}&to=${date}`,
+            );
+            const ids = rows
+              .filter((item) => item.transferId === transferId)
+              .map((item) => item.id);
+            if (ids.length)
+              await api('POST', '/transactions/bulk', {
+                action: 'delete',
+                ids,
+              });
+          },
+          done: 'Trasferimento eliminato',
+        });
       }}
       onClose={onClose}
     >

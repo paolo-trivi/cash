@@ -413,6 +413,9 @@ export function TransactionDialog({
           });
       },
       transaction ? 'Movimento aggiornato' : 'Movimento aggiunto',
+      transaction
+        ? undefined
+        : { action: () => remove(newId), done: 'Movimento eliminato' },
     );
   };
 
