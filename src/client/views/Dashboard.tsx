@@ -69,6 +69,7 @@ import {
   comparedTo,
   DUE_SHOWN,
   LATEST_SHOWN,
+  monthLeft,
   netLabel,
   topCategories,
   yearLabel,
@@ -124,6 +125,45 @@ function SeeAll({ label = 'Vedi tutti', to }: { label?: string; to: string }) {
         {label}
       </Button>
     </CardAction>
+  );
+}
+
+/** Dal saldo a ciò che si può ancora spendere, come in un conto a mente. */
+function LeftRow({ toPay, left }: { toPay: number; left: number }) {
+  return (
+    <a
+      href="/scadenze"
+      className="flex min-h-[2.75rem] items-center gap-2 border-t py-2 pr-3.5 pl-4 tabular-nums outline-none hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-primary/10"
+      onClick={(event) => {
+        event.preventDefault();
+        navigate('/scadenze');
+      }}
+    >
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
+          {toPay ? (
+            <>
+              <span>Da pagare entro fine mese</span>
+              <span className="ml-auto">
+                <Amount cents={toPay} />
+              </span>
+            </>
+          ) : (
+            'Niente da pagare entro fine mese'
+          )}
+        </span>
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-medium">
+          {left < 0 ? 'Ti mancano' : 'Ti restano'}
+          <span className="ml-auto text-base font-semibold tracking-tight">
+            <Amount cents={Math.abs(left)} />
+          </span>
+        </span>
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </a>
   );
 }
 
@@ -395,6 +435,8 @@ export function Dashboard() {
   const year = range.to.slice(0, 4);
   const yearly = totals(inRange(counted, periodRange(year)), categories);
   const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
+  const { available } = balances(own);
+  const left = monthLeft(available, ours(recurring), period, today);
   const due = ours(recurring).filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
@@ -429,7 +471,8 @@ export function Dashboard() {
           hero
           title="Saldo di oggi"
           icon={Wallet}
-          value={<Amount cents={balances(own).available} living />}
+          value={<Amount cents={available} living />}
+          foot={left ? <LeftRow {...left} /> : null}
           action={
             <a
               href="/patrimonio"

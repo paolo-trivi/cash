@@ -9,6 +9,7 @@ import {
   budgetsToWatch,
   childQuestions,
   comparedTo,
+  monthLeft,
   netLabel,
   toDo,
   topCategories,
@@ -274,6 +275,52 @@ describe('differenza fra entrate e uscite', () => {
   it('dice a quale anno si riferisce il totale', () => {
     expect(yearLabel('2027', '2027-01-02')).toBe('Da inizio anno');
     expect(yearLabel('2026', '2027-01-02')).toBe('In tutto il 2026');
+  });
+});
+
+describe('Ti restano', () => {
+  const today = '2027-01-10';
+  const bill = (nextDate: string, amount = -100_00, active = true) => ({
+    nextDate,
+    amount,
+    active,
+  });
+  const left = (items: ReturnType<typeof bill>[], period = '2027-01') =>
+    monthLeft(1_000_00, items, period, today);
+
+  it('toglie dal saldo le uscite che scadono entro la fine del mese', () => {
+    expect(
+      left([bill(today), bill('2027-01-31', -50_00), bill('2027-02-01')]),
+    ).toEqual({ toPay: 150_00, left: 850_00 });
+  });
+  it('conta anche quelle in ritardo, non ancora registrate', () => {
+    expect(left([bill('2026-12-22')])).toEqual({
+      toPay: 100_00,
+      left: 900_00,
+    });
+  });
+  it('non conta le sospese e non somma le entrate attese', () => {
+    expect(
+      left([
+        bill('2027-01-20'),
+        bill('2027-01-20', -70_00, false),
+        bill('2027-01-27', 2_000_00),
+      ]),
+    ).toEqual({ toPay: 100_00, left: 900_00 });
+  });
+  it('senza più nulla da pagare resta tutto il saldo', () => {
+    expect(left([bill('2027-02-20')])).toEqual({ toPay: 0, left: 1_000_00 });
+  });
+  it('può mancare qualcosa', () => {
+    expect(left([bill('2027-01-20', -1_200_00)])?.left).toBe(-200_00);
+  });
+  it('senza scadenze da pagare, o fuori dal mese in corso, non c’è', () => {
+    expect(left([])).toBeUndefined();
+    expect(
+      left([bill('2027-01-27', 2_000_00), bill('2027-01-20', -1, false)]),
+    ).toBeUndefined();
+    for (const period of ['2026-12', '2027-02', '2027'])
+      expect(left([bill('2027-01-20')], period)).toBeUndefined();
   });
 });
 

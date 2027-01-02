@@ -14,7 +14,10 @@ export function StatGroup({
 }) {
   return (
     <Card role="group" aria-label={label} className="min-w-0 gap-0 py-0">
-      <div className="grid min-w-0 grid-cols-2 lg:grid-cols-4">{children}</div>
+      {/* Sul computer il numero principale ha un po' più di posto. */}
+      <div className="grid min-w-0 grid-cols-2 lg:grid-cols-4 lg:has-data-hero:grid-cols-[1.25fr_1fr_1fr_1fr]">
+        {children}
+      </div>
     </Card>
   );
 }
@@ -28,6 +31,7 @@ export function StatCard({
   row,
   action,
   trend,
+  foot,
   children,
 }: {
   title: string;
@@ -42,11 +46,14 @@ export function StatCard({
   action?: ReactNode;
   /** Linea di tendenza sotto il numero. */
   trend?: number[];
+  /** In fondo, largo quanto il riquadro: ciò che segue dal numero. */
+  foot?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     // L'ombra disegna le linee a sinistra e in alto; il riquadro la taglia sui bordi.
     <div
+      data-hero={hero || undefined}
       className={cn(
         'flex min-w-0 flex-col gap-1 p-4 shadow-[-1px_-1px_0_var(--border)] md:gap-1.5',
         (wide || row) && 'max-lg:col-span-2',
@@ -95,6 +102,7 @@ export function StatCard({
         </div>
       ) : null}
       {trend ? <Sparkline values={trend} className="mt-auto pt-1" /> : null}
+      {foot ? <div className="-mx-4 mt-auto -mb-4 pt-2">{foot}</div> : null}
     </div>
   );
 }

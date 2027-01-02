@@ -1,7 +1,8 @@
 import { undecidedUses } from '@domain/children';
-import type { Account, Transaction } from '@domain/model';
+import type { Account, Recurring, Transaction } from '@domain/model';
 import { scopeOf, type Scope } from '@domain/owners';
 import { isWholeMonths, type Period, periodRange } from '@domain/periods';
+import { dueTotals } from '@domain/schedule';
 import type { BudgetProgress, Slice } from '@domain/summary';
 import type { BankAlert } from './bank-alerts';
 import { monthIt, monthShort, periodIt } from './format';
@@ -122,6 +123,26 @@ export const netLabel = (net: number, isMonth: boolean): string =>
 /** A che cosa si riferisce il totale dell'anno, sotto quello del mese. */
 export const yearLabel = (year: string, today: string): string =>
   year === today.slice(0, 4) ? 'Da inizio anno' : `In tutto il ${year}`;
+
+/**
+ * «Ti restano»: il saldo di oggi meno le uscite attive che scadono entro la
+ * fine del mese, comprese quelle in ritardo. Le entrate attese non si sommano.
+ * Solo nel mese in corso, e solo se ci sono scadenze da pagare da seguire:
+ * altrimenti ripeterebbe il saldo.
+ */
+export function monthLeft(
+  available: number,
+  recurring: Pick<Recurring, 'active' | 'amount' | 'nextDate'>[],
+  period: Period,
+  today: string,
+): { toPay: number; left: number } | undefined {
+  if (period !== today.slice(0, 7)) return undefined;
+  const bills = recurring.filter((item) => item.active && item.amount < 0);
+  if (!bills.length) return undefined;
+  const { to } = periodRange(period);
+  const { toPay } = dueTotals(bills.filter((item) => item.nextDate <= to));
+  return { toPay, left: available - toPay };
+}
 
 /** Un giorno dopo «rispetto»: «all’8», «al 15». */
 const atDay = (day: number): string =>
