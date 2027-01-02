@@ -19,6 +19,7 @@ import {
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AmountsToggle } from '@/components/Amount';
 import { BrandLogo } from '@/components/Brand';
+import { FirstVisit } from '@/components/FirstVisit';
 import { HistoryRunner } from '@/components/HistoryRunner';
 import { ViewChip } from '@/components/PersonView';
 import { HeaderSlot } from '@/components/shared';
@@ -259,6 +260,7 @@ export function App() {
         </HeaderSlot>
       </SidebarInset>
       <TabBar path={path} onAdd={() => setAdding(true)} />
+      {path === '/' ? <FirstVisit /> : null}
       {adding ? <TransactionDialog onClose={() => setAdding(false)} /> : null}
     </SidebarProvider>
   );
