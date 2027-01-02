@@ -35,7 +35,7 @@ L'email in `.dev.vars` diventa la prima persona del database locale. Se poi la c
 | `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato                                 |
 | `npm run deploy`            | Compila e pubblica                                                           |
 
-Prima di aprire una pull request verso `main` esegui `npm run check`. GitHub fa gli stessi controlli, apre l'app in un browser e prova le migrazioni; dopo l'unione, [pubblica da solo](pubblicazione.md).
+Prima di aprire una pull request verso `main` esegui `npm run check`. GitHub fa gli stessi controlli, apre l'app in un browser e prova le migrazioni; dopo l'unione, la versione nuova [va online da sola](pubblicazione.md).
 
 ## Come è fatto
 
