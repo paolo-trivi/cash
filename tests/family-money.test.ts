@@ -14,7 +14,7 @@ import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import { matchReceipts, romeDate } from '../worker/automation';
 import type { Env } from '../worker/env';
-import { meanwhile, ORIGIN, testEnv } from './helpers';
+import { breaking, meanwhile, ORIGIN, testEnv } from './helpers';
 
 /**
  * Il denaro che gira in famiglia non deve mai contare due volte né sparire,
@@ -767,6 +767,23 @@ describe('soldi che girano in famiglia', () => {
   });
 
   describe('letture ripetute', () => {
+    it('una prima lettura interrotta non lascia il saldo sbagliato per sempre', async () => {
+      const a = await account('Conto', { openingBalance: 999_00 });
+      await link(a);
+      rows = { [a]: [tx('1', 2, -20_00, 'Bar Centro')] };
+      balance = { [a]: 300_00 };
+      // Il saldo di partenza si ricava dalla banca solo alla prima lettura.
+      const restore = breaking(env, 'SET opening_balance = b.balance');
+      try {
+        await sync();
+      } finally {
+        restore();
+      }
+      await sync();
+      const { accounts } = await boot();
+      expect(accounts[0]!.balance).toBe(300_00);
+      expect(await all()).toHaveLength(1);
+    });
     it('la banca cambia i codici: nessun doppione', async () => {
       const a = await account('Conto');
       await link(a);

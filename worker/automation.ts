@@ -579,8 +579,9 @@ async function syncAccount(
               .bind(arrived, today, bankAccountId),
           ]
         : []),
+    // Insieme ai movimenti: se si perdesse, nessuna lettura lo rifarebbe.
+    ...(target.syncedTo ? [] : [openingFromBank(db, target.bankAccountId)]),
   ]);
-  if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
   await recordFields(db, target.bankAccountId, 'transactions', list);
   return results
@@ -594,11 +595,8 @@ async function syncAccount(
  * si mostra invece di coprirla: può indicare un movimento doppio o mancante.
  * Una carta dà il credito disponibile, che non è un saldo.
  */
-async function openingFromBank(
-  db: D1Database,
-  bankAccountId: string,
-): Promise<void> {
-  await db
+const openingFromBank = (db: D1Database, bankAccountId: string) =>
+  db
     .prepare(
       `UPDATE accounts SET opening_balance = b.balance - (
             SELECT ifnull(sum(amount), 0) FROM transactions
@@ -608,9 +606,7 @@ async function openingFromBank(
           AND b.balance IS NOT NULL
           AND accounts.kind IN ('bank', 'savings')`,
     )
-    .bind(bankAccountId)
-    .run();
-}
+    .bind(bankAccountId);
 
 /** Allunga il periodo coperto, se la lettura non ha lasciato giorni scoperti. */
 async function recordCoverage(

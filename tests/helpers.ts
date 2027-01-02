@@ -83,3 +83,29 @@ export function meanwhile(env: Env, action: () => Promise<unknown>) {
     env.DB = real;
   };
 }
+
+/**
+ * Un guasto a metà lavoro: la prima istruzione che contiene `text` non si
+ * riesce a preparare. Restituisce come tornare al database vero.
+ */
+export function breaking(env: Env, text: string) {
+  const real = env.DB;
+  let done = false;
+  env.DB = new Proxy(real, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key);
+      if (typeof value !== 'function') return value;
+      if (key !== 'prepare') return value.bind(target) as unknown;
+      return (sql: string) => {
+        if (!done && sql.includes(text)) {
+          done = true;
+          throw new Error('guasto');
+        }
+        return target.prepare(sql);
+      };
+    },
+  });
+  return () => {
+    env.DB = real;
+  };
+}
