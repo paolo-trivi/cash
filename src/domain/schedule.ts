@@ -3,6 +3,19 @@ import { isLate } from './recurring';
 
 type Listed = Pick<Recurring, 'active' | 'matchText' | 'nextDate'>;
 
+/** Quanto c'è da pagare e quanto deve arrivare, separati e senza segno. */
+export function dueTotals(items: Pick<Recurring, 'amount'>[]): {
+  toPay: number;
+  toReceive: number;
+} {
+  let toPay = 0;
+  let toReceive = 0;
+  for (const { amount } of items)
+    if (amount < 0) toPay -= amount;
+    else toReceive += amount;
+  return { toPay, toReceive };
+}
+
 export interface DueGroup<T> {
   /** «late», «paused» o il mese, «2027-01». */
   key: string;

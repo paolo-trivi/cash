@@ -13,7 +13,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import type { Recurring, Suggestion } from '@domain/model';
 import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
-import { dueGroups } from '@domain/schedule';
+import { dueGroups, dueTotals } from '@domain/schedule';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { RecurringDialog } from '@/components/RecurringDialog';
@@ -175,6 +175,26 @@ function Stats({ items }: { items: Stat[] }) {
         ))}
       </dl>
     </Card>
+  );
+}
+
+/** «Da pagare 74,00 €», «In arrivo 2.350,00 €»: solo la parte che c'è. */
+function DueTotals({ items }: { items: Recurring[] }) {
+  const { toPay, toReceive } = dueTotals(items);
+  const part = (label: string, cents: number) =>
+    cents ? (
+      <span className="whitespace-nowrap">
+        {label}{' '}
+        <span className="font-medium text-foreground tabular-nums">
+          <Amount cents={cents} />
+        </span>
+      </span>
+    ) : null;
+  return (
+    <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+      {part('Da pagare', toPay)}
+      {part('In arrivo', toReceive)}
+    </p>
   );
 }
 
@@ -410,16 +430,7 @@ export function RecurringView() {
                             ? 'Sospese'
                             : monthIt(key)}
                       </h2>
-                      {key === 'paused' ? null : (
-                        <span className="text-sm text-muted-foreground tabular-nums">
-                          <Amount
-                            cents={items.reduce(
-                              (sum, item) => sum + item.amount,
-                              0,
-                            )}
-                          />
-                        </span>
-                      )}
+                      {key === 'paused' ? null : <DueTotals items={items} />}
                     </div>
                     <ul className="divide-y">
                       {items.map((item) => (

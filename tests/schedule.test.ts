@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dueGroups } from '../src/domain/schedule';
+import { dueGroups, dueTotals } from '../src/domain/schedule';
 
 const today = '2027-01-02';
 const due = (nextDate: string, extra: object = {}) => ({
@@ -7,6 +7,23 @@ const due = (nextDate: string, extra: object = {}) => ({
   active: true,
   matchText: null,
   ...extra,
+});
+
+describe('totale di un mese', () => {
+  it('separa quanto c’è da pagare da quanto deve arrivare', () => {
+    expect(
+      dueTotals([{ amount: -890_00 }, { amount: 2350_00 }, { amount: -45_50 }]),
+    ).toEqual({ toPay: 935_50, toReceive: 2350_00 });
+  });
+
+  it('senza entrate o senza uscite l’altra parte è zero', () => {
+    expect(dueTotals([{ amount: -74_00 }])).toEqual({
+      toPay: 74_00,
+      toReceive: 0,
+    });
+    expect(dueTotals([{ amount: 100 }])).toEqual({ toPay: 0, toReceive: 100 });
+    expect(dueTotals([])).toEqual({ toPay: 0, toReceive: 0 });
+  });
 });
 
 describe('gruppi per data', () => {
