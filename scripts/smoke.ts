@@ -1153,6 +1153,9 @@ async function usable(origin: string) {
       renameKeepsBalance,
       importTwice,
       hiddenAmounts,
+      // Panoramica (G2): prima degli altri, che lasciano cose da fare.
+      firstScreen,
+      toDoPanel,
       ...MOVEMENT_FLOWS,
       ...ACCOUNT_FLOWS,
       // G7
@@ -1166,8 +1169,6 @@ async function usable(origin: string) {
       // Gruppo G6.
       analysisStart,
       spokenCharts,
-      firstScreen,
-      toDoPanel,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
