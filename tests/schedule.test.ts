@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { dueGroups, dueTotals } from '../src/domain/schedule';
+import {
+  dueGroups,
+  dueTotals,
+  REGISTER_DAYS,
+  registerNow,
+} from '../src/domain/schedule';
+import { shiftDays } from '../src/domain/dates';
 
 const today = '2027-01-02';
 const due = (nextDate: string, extra: object = {}) => ({
@@ -23,6 +29,30 @@ describe('totale di un mese', () => {
     });
     expect(dueTotals([{ amount: 100 }])).toEqual({ toPay: 0, toReceive: 100 });
     expect(dueTotals([])).toEqual({ toPay: 0, toReceive: 0 });
+  });
+});
+
+describe('«Registra» in evidenza', () => {
+  it('solo se la scadenza è in ritardo o vicina', () => {
+    expect(registerNow(due('2026-12-20'), today)).toBe(true);
+    expect(registerNow(due(today), today)).toBe(true);
+    expect(registerNow(due(shiftDays(today, REGISTER_DAYS)), today)).toBe(true);
+    expect(registerNow(due(shiftDays(today, REGISTER_DAYS + 1)), today)).toBe(
+      false,
+    );
+    expect(registerNow(due('2027-04-30'), today)).toBe(false);
+  });
+
+  it('non per quelle che Cash riconosce da solo, finché non tardano', () => {
+    const matched = { matchText: 'palestra demo' };
+    expect(registerNow(due('2027-01-03', matched), today)).toBe(false);
+    expect(registerNow(due('2026-12-20', matched), today)).toBe(true);
+  });
+
+  it('mai per quelle sospese', () => {
+    expect(registerNow(due('2026-12-20', { active: false }), today)).toBe(
+      false,
+    );
   });
 });
 

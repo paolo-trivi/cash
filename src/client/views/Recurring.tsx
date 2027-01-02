@@ -13,7 +13,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import type { Recurring, Suggestion } from '@domain/model';
 import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
-import { dueGroups, dueTotals } from '@domain/schedule';
+import { dueGroups, dueTotals, registerNow } from '@domain/schedule';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { RecurringDialog } from '@/components/RecurringDialog';
@@ -211,6 +211,7 @@ function RecurringRow({
 }) {
   const { accounts, categories } = useStore();
   const late = isLate(item, today);
+  const now = registerNow(item, today);
   const change =
     item.previousAmount !== null &&
     item.changedDate !== null &&
@@ -226,7 +227,7 @@ function RecurringRow({
       : '',
   ];
   return (
-    <li className="flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">
+    <li className="relative flex flex-wrap items-center gap-x-3 px-4 hover:bg-muted/40 active:bg-muted/60">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -260,7 +261,13 @@ function RecurringRow({
             </span>
           ) : null}
         </span>
-        <span className="shrink-0 text-right">
+        {/* Sul telefono «Registra» sta qui sotto, a portata di pollice. */}
+        <span
+          className={cn(
+            'shrink-0 text-right',
+            now && 'max-md:min-h-22 max-md:min-w-26',
+          )}
+        >
           <span className="block font-medium whitespace-nowrap tabular-nums">
             {item.variable ? 'circa ' : ''}
             <Amount cents={item.amount} plus />
@@ -279,14 +286,16 @@ function RecurringRow({
           </span>
         </span>
       </button>
-      {item.active && (late || !item.matchText) ? (
+      {item.active && (now || !item.matchText) ? (
         <span
           className={cn(
-            'max-md:w-full max-md:pb-3',
-            showCategory && 'max-md:pl-12',
+            now
+              ? 'max-md:absolute max-md:right-4 max-md:bottom-3'
+              : 'max-md:-mt-2 max-md:w-full max-md:pb-1',
+            !now && showCategory && 'max-md:pl-12',
           )}
         >
-          <RecurringActions item={item} />
+          <RecurringActions item={item} early={!now} />
         </span>
       ) : null}
     </li>

@@ -9,8 +9,17 @@ import { useStore } from '@/lib/store';
 import { FormDialog, TextField } from './shared';
 import { requireCents } from './TransactionDialog';
 
-/** Registra la scadenza fra i movimenti, o la segna come già registrata. */
-export function RecurringActions({ item }: { item: Recurring }) {
+/**
+ * Registra la scadenza fra i movimenti, o la segna come già registrata.
+ * `early`: manca ancora tempo, e il pulsante resta in secondo piano.
+ */
+export function RecurringActions({
+  item,
+  early,
+}: {
+  item: Recurring;
+  early?: boolean;
+}) {
   const { act, reload } = useStore();
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState('');
@@ -19,15 +28,22 @@ export function RecurringActions({ item }: { item: Recurring }) {
     <>
       <Button
         size="sm"
-        variant="outline"
+        variant={early ? 'ghost' : 'outline'}
+        // Senza bordo: il testo si allinea a quello della riga.
+        className={early ? 'text-muted-foreground max-md:-ml-3' : undefined}
+        aria-label={
+          early
+            ? `Registra in anticipo ${item.description}`
+            : `Registra ${item.description}`
+        }
         onClick={() => {
           setDate(item.nextDate);
           setAmount(plainEuro(Math.abs(item.amount)));
           setOpen(true);
         }}
       >
-        <Check aria-hidden="true" />
-        Registra
+        {early ? null : <Check aria-hidden="true" />}
+        {early ? 'Registra in anticipo' : 'Registra'}
       </Button>
       {open ? (
         <FormDialog

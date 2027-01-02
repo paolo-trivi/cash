@@ -1,3 +1,4 @@
+import { shiftDays } from './dates';
 import type { Recurring } from './model';
 import { isLate } from './recurring';
 
@@ -15,6 +16,17 @@ export function dueTotals(items: Pick<Recurring, 'amount'>[]): {
     else toReceive += amount;
   return { toPay, toReceive };
 }
+
+/** Da quanti giorni prima «Registra» è in evidenza. */
+export const REGISTER_DAYS = 7;
+/**
+ * «Registra» serve quando la scadenza è in ritardo, o quando manca poco e Cash
+ * non può riconoscerla da solo nei movimenti.
+ */
+export const registerNow = (item: Listed, today: string): boolean =>
+  item.active &&
+  (isLate(item, today) ||
+    (!item.matchText && item.nextDate <= shiftDays(today, REGISTER_DAYS)));
 
 export interface DueGroup<T> {
   /** «late», «paused» o il mese, «2027-01». */
