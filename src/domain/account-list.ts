@@ -67,6 +67,31 @@ export const byHand = (
       connections.some((item) => item.id === row.connectionId),
   );
 
+/**
+ * La riga sulle banche in cima a Conti. `connect` quando non c'è ancora nulla
+ * da guardare: il tocco apre la procedura invece della sezione.
+ */
+export function bankStatus(
+  connected: number,
+  toCheck: number,
+  /** Una registrazione lasciata a metà. */
+  unfinished: boolean,
+): { text: string; warning?: string; connect: boolean } {
+  if (!connected)
+    return {
+      text: unfinished
+        ? 'Collegamento della banca da finire'
+        : 'Nessuna banca collegata',
+      connect: true,
+    };
+  return {
+    text:
+      connected === 1 ? '1 banca collegata' : `${connected} banche collegate`,
+    ...(toCheck ? { warning: `${toCheck} da controllare` } : {}),
+    connect: false,
+  };
+}
+
 /** Il saldo parte solo se è cambiato: quello vecchio lo ricalcola il server. */
 export const changedBalance = (
   cents: number,

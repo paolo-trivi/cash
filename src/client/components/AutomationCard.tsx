@@ -21,6 +21,7 @@ import {
   RefreshCw,
   TriangleAlert,
 } from 'lucide-react';
+import { bankStatus } from '@domain/account-list';
 import { localDate, shiftDays } from '@domain/dates';
 import {
   canReceive,
@@ -30,7 +31,7 @@ import {
   type BankConnection,
 } from '@domain/model';
 import { Amount } from '@/components/Amount';
-import { authorizeBank, BankWizard } from '@/components/BankWizard';
+import { authorizeBank } from '@/components/BankWizard';
 import { ChoiceField, ConfirmDialog, FormDialog } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -254,6 +255,91 @@ function problemOf(connection: BankConnection) {
   return still ? `Non si aggiorna da ${still} giorni.` : undefined;
 }
 
+/** Quante banche hanno un avviso qui sotto, fra i loro dati o nei saldi. */
+function useBanksToCheck() {
+  const { accounts, automation } = useStore();
+  return automation.connections.filter(
+    (connection) =>
+      problemOf(connection) ||
+      automation.bankAccounts.some((row) => {
+        if (row.connectionId !== connection.id || !row.accountId) return false;
+        const account = sameBalance(accounts, row);
+        return (
+          !row.available ||
+          (account !== undefined && account.balance !== row.balance)
+        );
+      }),
+  ).length;
+}
+
+/**
+ * Una riga in cima a Conti: come stanno le banche. Porta alla sezione in fondo
+ * o, se non ce n'è ancora nessuna, apre la procedura.
+ */
+export function BankStatus({
+  onConnect,
+  className,
+}: {
+  onConnect: () => void;
+  className?: string;
+}) {
+  const { automation } = useStore();
+  const { text, warning, connect } = bankStatus(
+    automation.connections.length,
+    useBanksToCheck(),
+    Boolean(automation.bankAppDraft?.appId),
+  );
+  const Icon = warning ? TriangleAlert : Link2;
+  const show = () => {
+    const title = document.getElementById('banche');
+    title?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'auto'
+        : 'smooth',
+    });
+    title?.focus({ preventScroll: true });
+  };
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex min-h-[2.75rem] items-center gap-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:bg-muted active:bg-muted',
+        className,
+      )}
+      onClick={connect ? onConnect : show}
+    >
+      <Icon
+        aria-hidden="true"
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground',
+          warning && 'text-destructive',
+        )}
+      />
+      <span className="min-w-0 flex-1">
+        {text}
+        {warning ? (
+          <span className="text-destructive"> · {warning}</span>
+        ) : null}
+      </span>
+      {connect ? <span className="font-medium">Collega</span> : null}
+      <ChevronRight
+        aria-hidden="true"
+        className="-mr-1 size-4 shrink-0 text-muted-foreground"
+      />
+    </button>
+  );
+}
+
+/** Le parole del pulsante che apre la procedura, secondo a che punto si è. */
+export function useConnectLabel() {
+  const { automation, me } = useStore();
+  if (automation.bankAppDraft?.appId)
+    return 'Riprendi il collegamento della banca';
+  return automation.connections.some((item) => item.memberId === me.id)
+    ? 'Collega un’altra tua banca'
+    : 'Collega la tua banca';
+}
+
 /** Sulla carta di un conto collegato: da dove arrivano i movimenti e quando. */
 export function SourceNote({ account }: { account: Account }) {
   const { automation, members } = useStore();
@@ -406,8 +492,17 @@ function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
   );
 }
 
+/** Da spento un pulsante pieno pare ancora attivo, solo più chiaro: qui no. */
+const OFF =
+  'disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100';
+
 /** Le banche collegate: di chi sono, che cosa leggono e dove finisce in Cash. */
-export function BankConnections() {
+export function BankConnections({
+  onConnect,
+}: {
+  /** Apre la procedura; `replaceKey` per registrare una chiave nuova. */
+  onConnect: (options: { replaceKey?: boolean }) => void;
+}) {
   const { accounts, automation, me, members, reload, act } = useStore();
   const nameOf = useConnectionName();
   const location = useLocation();
@@ -415,7 +510,7 @@ export function BankConnections() {
   const [removing, setRemoving] = useState<BankConnection>();
   const [recovering, setRecovering] = useState<BankConnection>();
   const [picking, setPicking] = useState<BankAccount>();
-  const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
+  const connectLabel = useConnectLabel();
   /** Conti di cui la banca può dare altro, ma solo dopo un nuovo consenso. */
   const missing = (connection: BankConnection) =>
     connection.memberId === me.id &&
@@ -497,32 +592,47 @@ export function BankConnections() {
   const connections = [...automation.connections].sort(
     (a, b) => Number(b.memberId === me.id) - Number(a.memberId === me.id),
   );
+  const services =
+    automation.receiptsAddress ||
+    (automation.canStoreKeys && automation.bankApp);
+  // Le stesse azioni sono già nel riquadro «Nessun conto».
+  if (!accounts.length && !connections.length && !services) return null;
   return (
     <section aria-labelledby="banche" className="grid gap-3 md:gap-5">
-      <div className="flex items-end gap-3 pt-2">
-        <div className="min-w-0 flex-1">
-          <h2 id="banche" className="text-lg font-semibold">
+      <div className="pt-2">
+        <div className="flex min-h-[2.75rem] items-center gap-3">
+          <h2
+            id="banche"
+            tabIndex={-1}
+            className="min-w-0 flex-1 scroll-mt-[calc(var(--top-bar)+1rem)] text-lg font-semibold outline-none"
+          >
             Banche collegate
           </h2>
-          <p className="text-sm text-muted-foreground">
-            {automation.connections.length
-              ? 'Si aggiornano da sole quattro volte al giorno. Cash può solo leggere.'
-              : 'Collega la banca e i movimenti arrivano da soli. Cash può solo leggere.'}
-          </p>
+          {mine || quoted ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void sync()}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={cn(busy && 'animate-spin')}
+              />
+              Aggiorna ora
+            </Button>
+          ) : null}
         </div>
-        {mine || quoted ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void sync()}
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={cn(busy && 'animate-spin')}
-            />
-            Aggiorna ora
-          </Button>
+        <p className="text-sm text-muted-foreground">
+          {connections.length
+            ? 'Si aggiornano da sole quattro volte al giorno. Cash può solo leggere, tramite Enable Banking.'
+            : 'Collega la banca e i movimenti arrivano da soli. Cash può solo leggere.'}
+        </p>
+        {mine && !automation.bankApp ? (
+          <p className="pt-1 text-sm">
+            Per rinnovare completa prima la registrazione: tocca «{connectLabel}
+            ».
+          </p>
         ) : null}
       </div>
       <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 md:gap-5">
@@ -534,7 +644,7 @@ export function BankConnections() {
           )?.name;
           return (
             <Card key={connection.id} className="gap-0 py-0">
-              <div className="flex items-start gap-3 p-4">
+              <div className="flex items-start gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-semibold">{connection.bank}</h3>
                   <p className="text-muted-foreground">
@@ -581,12 +691,13 @@ export function BankConnections() {
                   ))}
               </ul>
               {missing(connection) ? (
-                <div className="flex items-center gap-3 border-t px-4 py-3">
+                <div className="flex items-center gap-3 border-t px-4 py-2">
                   <p className="min-w-0 flex-1 text-xs text-muted-foreground">
                     La banca può dare anche i movimenti più vecchi.
                   </p>
                   <Button
                     size="sm"
+                    className={OFF}
                     disabled={busy || !automation.bankApp}
                     onClick={() => setRecovering(connection)}
                   >
@@ -595,16 +706,19 @@ export function BankConnections() {
                   </Button>
                 </div>
               ) : null}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-4 py-3">
-                <p className="flex-1 text-xs text-muted-foreground max-md:basis-full">
-                  Tramite Enable Banking, fino al{' '}
-                  {dateIt(connection.validUntil.slice(0, 10))}
+              <div className="flex items-center gap-2 border-t px-4 py-2">
+                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                  Autorizzata fino al{' '}
+                  <span className="whitespace-nowrap">
+                    {dateIt(connection.validUntil.slice(0, 10))}
+                  </span>
                 </p>
                 {own ? (
                   <>
                     <Button
                       variant={problem ? 'default' : 'outline'}
                       size="sm"
+                      className={OFF}
                       disabled={busy || !automation.bankApp}
                       onClick={() =>
                         void run(() =>
@@ -641,17 +755,12 @@ export function BankConnections() {
         variant="outline"
         className="justify-self-start max-md:w-full"
         disabled={busy}
-        onClick={() => setWizard({})}
+        onClick={() => onConnect({})}
       >
         <Plus aria-hidden="true" />
-        {automation.bankAppDraft?.appId
-          ? 'Riprendi il collegamento della banca'
-          : mine
-            ? 'Collega un’altra tua banca'
-            : 'Collega la tua banca'}
+        {connectLabel}
       </Button>
-      {automation.receiptsAddress ||
-      (automation.canStoreKeys && automation.bankApp) ? (
+      {services ? (
         <Card>
           <CardContent className="grid gap-4 divide-y [&>*:not(:last-child)]:pb-4">
             {automation.receiptsAddress ? (
@@ -676,7 +785,7 @@ export function BankConnections() {
                 </code>
                 {automation.forwardingConfirmation ? (
                   <a
-                    className="text-sm underline"
+                    className="flex min-h-[2.75rem] items-center text-sm underline"
                     href={automation.forwardingConfirmation}
                     target="_blank"
                     rel="noreferrer"
@@ -696,14 +805,14 @@ export function BankConnections() {
                   <p className="text-xs text-muted-foreground">
                     {automation.bankApp === 'own'
                       ? 'Salvata e cifrata.'
-                      : 'È nei segreti del Worker.'}
+                      : 'La conserva chi ha installato Cash, nelle impostazioni di Cloudflare.'}
                   </p>
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={busy}
-                  onClick={() => setWizard({ replaceKey: true })}
+                  onClick={() => onConnect({ replaceKey: true })}
                 >
                   <KeyRound aria-hidden="true" />
                   Cambia
@@ -767,9 +876,6 @@ export function BankConnections() {
           }
           onClose={() => setRecovering(undefined)}
         />
-      ) : null}
-      {wizard ? (
-        <BankWizard {...wizard} onClose={() => setWizard(undefined)} />
       ) : null}
     </section>
   );

@@ -39,7 +39,13 @@ import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
-import { BankConnections, SourceNote } from '@/components/AutomationCard';
+import {
+  BankConnections,
+  BankStatus,
+  SourceNote,
+  useConnectLabel,
+} from '@/components/AutomationCard';
+import { BankWizard } from '@/components/BankWizard';
 import { SpendableNote } from '@/components/PendingPayments';
 import {
   ChoiceField,
@@ -587,6 +593,9 @@ export function Accounts() {
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
   const [ordering, setOrdering] = useState(false);
+  const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
+  const connectLabel = useConnectLabel();
+  const connect = () => setWizard({});
   return (
     <>
       <PageHeader
@@ -596,6 +605,11 @@ export function Accounts() {
             label: 'Nuovo conto',
             icon: Plus,
             onClick: () => setDialog({}),
+          },
+          {
+            label: 'Collega una banca',
+            icon: Landmark,
+            onClick: connect,
           },
           {
             label: 'Trasferimento',
@@ -628,17 +642,24 @@ export function Accounts() {
                   </>
                 )}
               </StatCard>
+              <BankStatus
+                onConnect={connect}
+                className="col-span-2 border-t px-4"
+              />
             </StatGroup>
           </div>
-          <p className="text-sm text-muted-foreground max-md:hidden">
-            Disponibile <Amount cents={available} />
-            {net === available ? null : (
-              <>
-                {' '}
-                · Patrimonio con investimenti e debiti <Amount cents={net} />
-              </>
-            )}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 max-md:hidden">
+            <p className="text-sm text-muted-foreground">
+              Disponibile <Amount cents={available} />
+              {net === available ? null : (
+                <>
+                  {' '}
+                  · Patrimonio con investimenti e debiti <Amount cents={net} />
+                </>
+              )}
+            </p>
+            <BankStatus onConnect={connect} className="-mx-2 rounded-lg px-2" />
+          </div>
           {groups.map((group) => {
             const id = `di-${group.ownerId ?? 'famiglia'}`;
             return (
@@ -694,10 +715,24 @@ export function Accounts() {
         <EmptyState
           icon={WalletCards}
           title="Nessun conto"
-          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca qui sotto. Tutti i membri vedono tutti i conti."
-        />
+          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca: i movimenti arrivano da soli. Tutta la famiglia vede tutti i conti."
+        >
+          <div className="grid w-full gap-2.5 sm:w-auto sm:grid-cols-2">
+            <Button onClick={() => setDialog({})}>
+              <Plus aria-hidden="true" />
+              Crea un conto
+            </Button>
+            <Button variant="outline" onClick={connect}>
+              <Landmark aria-hidden="true" />
+              {connectLabel}
+            </Button>
+          </div>
+        </EmptyState>
       )}
-      <BankConnections />
+      <BankConnections onConnect={setWizard} />
+      {wizard ? (
+        <BankWizard {...wizard} onClose={() => setWizard(undefined)} />
+      ) : null}
       {dialog ? (
         <AccountDialog {...dialog} onClose={() => setDialog(undefined)} />
       ) : null}

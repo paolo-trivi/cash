@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bankStatus,
   byHand,
   changedBalance,
   groupAccounts,
@@ -80,6 +81,31 @@ describe('conti aggiornati a mano', () => {
 
   it('comprendono quelli di una banca scollegata', () => {
     expect(byHand({ id: 'comune', kind: 'bank' }, automation([]))).toBe(true);
+  });
+});
+
+describe('riga sulle banche', () => {
+  it('conta le banche e quelle da controllare', () => {
+    expect(bankStatus(3, 1, false)).toEqual({
+      text: '3 banche collegate',
+      warning: '1 da controllare',
+      connect: false,
+    });
+    expect(bankStatus(1, 0, false)).toEqual({
+      text: '1 banca collegata',
+      connect: false,
+    });
+  });
+
+  it('senza banche apre la procedura, anche se lasciata a metà', () => {
+    expect(bankStatus(0, 0, false)).toEqual({
+      text: 'Nessuna banca collegata',
+      connect: true,
+    });
+    expect(bankStatus(0, 0, true)).toEqual({
+      text: 'Collegamento della banca da finire',
+      connect: true,
+    });
   });
 });
 
