@@ -263,8 +263,10 @@
   }
   html {
     /* Barra delle sezioni e intestazione del telefono, con i margini di iOS. */
-    --tab-bar: calc(3.75rem + env(safe-area-inset-bottom));
-    --top-bar: calc(3.25rem + env(safe-area-inset-top));
+    /* Con il testo ingrandito crescono poco, come quelle di iOS: lo spazio
+       serve alla pagina. */
+    --tab-bar: calc(min(3.75rem, 76px) + env(safe-area-inset-bottom));
+    --top-bar: calc(min(3.25rem, 64px) + env(safe-area-inset-top));
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
@@ -423,6 +425,19 @@
 
 /* Solo la navigazione: i componenti condivisi restano invariati. */
 @layer utilities {
+  /* Con il testo ingrandito i pulsanti dell'intestazione del telefono crescono
+     poco, altrimenti al titolo non resta posto. */
+  @media (max-width: 767px) {
+    .cash-header [data-slot='button'] {
+      width: min(2.75rem, 48px);
+      height: min(2.75rem, 48px);
+    }
+    .cash-header [data-slot='button'] svg {
+      max-width: 32px;
+      max-height: 32px;
+    }
+  }
+
   .cash-sidebar [data-slot='sidebar-menu-button'] {
     transition:
       background-color 150ms ease,
