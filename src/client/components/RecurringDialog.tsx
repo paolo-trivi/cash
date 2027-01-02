@@ -144,14 +144,7 @@ export function RecurringDialog({
       {accounts.length ? null : (
         <p role="alert">Prima crea un conto nella sezione Conti.</p>
       )}
-      <TextField
-        label="Descrizione"
-        value={description}
-        onChange={setDescription}
-        maxLength={500}
-        placeholder="Affitto, assicurazione, palestra…"
-        required
-      />
+      {/* Prima gli stessi campi del nuovo movimento, nello stesso ordine. */}
       <div className="grid gap-4 sm:grid-cols-2">
         <DirectionField value={direction} onChange={setDirection} />
         <TextField
@@ -163,6 +156,16 @@ export function RecurringDialog({
           required
           className={BIG_AMOUNT}
         />
+        <div className="sm:col-span-2">
+          <TextField
+            label="Descrizione"
+            value={description}
+            onChange={setDescription}
+            maxLength={500}
+            placeholder="Affitto, assicurazione, palestra…"
+            required
+          />
+        </div>
         <ChoiceField
           label="Frequenza"
           options={Object.entries(FREQUENCY_LABELS).map(([value, label]) => ({
