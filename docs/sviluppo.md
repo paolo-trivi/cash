@@ -29,6 +29,7 @@ L'email in `.dev.vars` diventa la prima persona del database locale. Se poi la c
 | `npm run check`             | Controlla formato, lint e tipi, poi compila ed esegue test |
 | `npm test`                  | Esegue solo i test, dopo una compilazione                  |
 | `npm run smoke`             | Apre in Chrome l'app compilata e visita ogni sezione       |
+| `npm run backup:check`      | Controlla che una copia del database si ricarichi          |
 | `npm run format`            | Sistema il formato dei file                                |
 | `npm run db:migrate:local`  | Applica le migrazioni al database locale                   |
 | `npm run db:migrate:remote` | Applica le migrazioni al database pubblicato               |
