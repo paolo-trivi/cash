@@ -34,3 +34,7 @@ export const plainEuro = (cents: number): string =>
   `${cents < 0 ? '-' : ''}${Math.floor(Math.abs(cents) / 100)},${String(
     Math.abs(cents) % 100,
   ).padStart(2, '0')}`;
+
+/** «1.234,56»: la stessa cifra come si legge, per i campi di testo. */
+export const fieldEuro = (cents: number): string =>
+  plainEuro(cents).replace(/\B(?=(\d{3})+,)/g, '.');

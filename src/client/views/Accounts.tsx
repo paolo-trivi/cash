@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { cn } from 'cn';
 import {
+  Archive,
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   ArrowUpDown,
   Banknote,
+  ChevronDown,
   ChevronRight,
   CreditCard,
   House,
@@ -17,6 +19,12 @@ import {
   TrendingUp,
   WalletCards,
 } from 'lucide-react';
+import {
+  byHand,
+  changedBalance,
+  groupAccounts,
+  ownerName,
+} from '@domain/account-list';
 import { mergeRanges, rangeGaps } from '@domain/dates';
 import {
   ACCOUNT_KINDS,
@@ -25,13 +33,19 @@ import {
   type AccountInput,
   type AccountUpdate,
 } from '@domain/model';
-import { parseEuro, plainEuro } from '@domain/money';
+import { fieldEuro, parseEuro } from '@domain/money';
 import { FAMILY, inScope } from '@domain/owners';
 import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
 import revolutLogo from '@/assets/banks/revolut.svg';
 import { Amount } from '@/components/Amount';
-import { BankConnections, SourceNote } from '@/components/AutomationCard';
+import {
+  BankConnections,
+  BankStatus,
+  SourceNote,
+  useConnectLabel,
+} from '@/components/AutomationCard';
+import { BankWizard } from '@/components/BankWizard';
 import { SpendableNote } from '@/components/PendingPayments';
 import {
   ChoiceField,
@@ -63,7 +77,7 @@ const KIND_ICONS = {
 const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
   investment:
     'Scrivi il valore di mercato: ogni volta che lo cambi, resta nello storico. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
-  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
+  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43.000,00.',
 };
 /** I colori delle carte originali per le banche note, toni caldi per il resto. */
 const BANK_BRANDS: Partial<
@@ -111,11 +125,11 @@ export function AccountDialog({
     account?.ownerId ?? start?.ownerId ?? '',
   );
   const [balance, setBalance] = useState(
-    account ? plainEuro(account.balance) : '0,00',
+    account ? fieldEuro(account.balance) : '0,00',
   );
   const [isin, setIsin] = useState(account?.isin ?? '');
   const [nominal, setNominal] = useState(
-    account?.nominal ? plainEuro(account.nominal) : '',
+    account?.nominal ? fieldEuro(account.nominal) : '',
   );
   const [archived, setArchived] = useState(account?.archived ?? false);
   const [inChildName, setInChildName] = useState(account?.inChildName ?? null);
@@ -168,11 +182,11 @@ export function AccountDialog({
       onSubmit={async () => {
         const cents = parseEuro(balance);
         if (cents === undefined)
-          throw new Error('Scrivi il saldo, per esempio 1250,00 oppure -30.');
+          throw new Error('Scrivi il saldo, per esempio 1.250,00 oppure -30.');
         const quoted = kind === 'investment' && isin.trim() !== '';
         const face = quoted ? parseEuro(nominal) : null;
         if (face === undefined || (face !== null && face <= 0))
-          throw new Error('Scrivi il valore nominale, per esempio 10000,00.');
+          throw new Error('Scrivi il valore nominale, per esempio 10.000,00.');
         const fields = {
           name,
           kind,
@@ -189,7 +203,7 @@ export function AccountDialog({
             ...fields,
             // Si scrive il saldo di oggi, e solo se è cambiato: quello di
             // partenza lo ricava il server dai movimenti che ha in quel momento.
-            ...(cents === account.balance ? {} : { balance: cents }),
+            ...changedBalance(cents, account.balance),
           } satisfies AccountUpdate);
         else
           await api('POST', '/accounts', {
@@ -312,11 +326,13 @@ export function AccountDialog({
         {child ? ' È di un figlio: resta fuori dai totali della famiglia.' : ''}
       </p>
       {account ? (
-        <CheckField
-          label="Archiviato: non si propone per i nuovi movimenti"
-          checked={archived}
-          onChange={setArchived}
-        />
+        <div className="[&_label]:min-h-[2.75rem] [&_label]:items-center">
+          <CheckField
+            label="Archiviato: non si propone per i nuovi movimenti"
+            checked={archived}
+            onChange={setArchived}
+          />
+        </div>
       ) : null}
     </FormDialog>
   );
@@ -391,7 +407,7 @@ function Coverage({ accountId }: { accountId: string }) {
   if (!ranges.length) return null;
   const gaps = rangeGaps(ranges);
   return (
-    <p className="text-xs opacity-75">
+    <p className="text-xs">
       Movimenti dal {dateIt(ranges[0]!.from)} al {dateIt(ranges.at(-1)!.to)}.
       {gaps.length
         ? ` Mancano: ${gaps
@@ -425,14 +441,17 @@ function AccountCard({
   owner?: string;
   onEdit: () => void;
 }) {
+  const { automation } = useStore();
   const Icon = KIND_ICONS[account.kind];
   const brand = account.bank ? BANK_BRANDS[account.bank] : undefined;
   return (
     <div
       className={cn(
-        'relative isolate flex min-h-36 min-w-0 md:min-h-40 flex-col justify-between gap-3 overflow-hidden rounded-2xl bg-linear-to-br p-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
+        // Sul telefono è alta quanto ciò che contiene.
+        'relative isolate flex min-w-0 md:min-h-40 flex-col justify-between overflow-hidden rounded-2xl bg-linear-to-br gap-1 px-4 py-2.5 md:gap-3 md:py-4 text-[#f4f0e4] shadow-sm has-[[data-open-account]:focus-visible]:outline-2 has-[[data-open-account]:focus-visible]:outline-offset-2 has-[[data-open-account]:focus-visible]:outline-ring',
         brand?.card ?? KIND_CARDS[account.kind],
-        account.archived && 'opacity-60',
+        // Grigia, ma con le scritte ben leggibili.
+        account.archived && 'grayscale',
       )}
     >
       <span
@@ -443,14 +462,18 @@ function AccountCard({
         {account.kind === 'bank' || account.kind === 'card' ? (
           <CardChip />
         ) : (
-          <Icon aria-hidden="true" className="size-6 shrink-0 opacity-80" />
+          <Icon aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
         )}
         <div className="min-w-0 flex-1">
-          <h3 className="truncate leading-6 font-semibold">{account.name}</h3>
-          <p className="truncate text-xs opacity-75">
+          <h3 className="line-clamp-2 leading-6 font-semibold wrap-anywhere">
+            {account.name}
+          </h3>
+          <p className="truncate text-xs">
             {ACCOUNT_KIND_LABELS[account.kind]}
             {owner ? ` · ${owner}` : ''}
-            {account.archived ? ' · Archiviato' : ''}
+            {byHand(account, automation) && !account.archived
+              ? ' · a mano'
+              : ''}
           </p>
         </div>
         {brand ? (
@@ -464,14 +487,14 @@ function AccountCard({
           variant="ghost"
           size="icon"
           aria-label={`Modifica ${account.name}`}
-          className="relative z-10 -mt-2 -mr-2 text-current hover:bg-white/10 hover:text-current"
+          className="relative z-10 -mt-1 -mr-3 text-current hover:bg-white/10 hover:text-current"
           onClick={onEdit}
         >
           <Pencil aria-hidden="true" />
         </Button>
       </div>
       <div className="grid gap-1">
-        <div className="flex flex-wrap items-end justify-between gap-x-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
           <p className="text-2xl leading-tight font-semibold tracking-tight tabular-nums">
             <Amount cents={account.balance} living />
           </p>
@@ -479,7 +502,7 @@ function AccountCard({
             type="button"
             data-open-account=""
             aria-label={`${account.name}: ${account.kind === 'investment' ? 'andamento' : movements(account.count)}`}
-            className="flex items-center text-sm opacity-75 outline-none after:absolute after:inset-0 after:cursor-pointer"
+            className="-my-1.5 flex min-h-[2.75rem] items-center text-sm outline-none after:absolute after:inset-0 after:cursor-pointer"
             onClick={() =>
               navigate(
                 account.kind === 'investment'
@@ -498,7 +521,7 @@ function AccountCard({
         <Coverage accountId={account.id} />
         <SourceNote account={account} />
         {account.quotedAt ? (
-          <p className="text-xs opacity-75">
+          <p className="text-xs">
             Quotazione letta il {dateIt(account.quotedAt.slice(0, 10))}.
           </p>
         ) : null}
@@ -507,26 +530,72 @@ function AccountCard({
   );
 }
 
+const CARD_GRID =
+  'grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-5 lg:grid-cols-3';
+
+/** I conti archiviati, chiusi in fondo: si aprono con un tocco. */
+function ArchivedAccounts({
+  accounts,
+  onEdit,
+}: {
+  accounts: Account[];
+  onEdit: (account: Account) => void;
+}) {
+  const { members } = useStore();
+  const [open, setOpen] = useState(false);
+  const left = balances(accounts).net;
+  return (
+    <section aria-label="Conti archiviati">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex min-h-[2.75rem] w-full items-center gap-2 rounded-lg text-left text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setOpen(!open)}
+      >
+        <Archive aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          Archiviati ({accounts.length})
+          {left ? (
+            <>
+              {' '}
+              · <Amount cents={left} />
+            </>
+          ) : null}
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            'size-5 shrink-0 transition-transform motion-reduce:transition-none',
+            open && 'rotate-180',
+          )}
+        />
+      </button>
+      {open ? (
+        <div className={cn(CARD_GRID, 'pt-2')}>
+          {accounts.map((account) => (
+            <AccountCard
+              key={account.id}
+              account={account}
+              owner={ownerName(members, account.ownerId)}
+              onEdit={() => onEdit(account)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function Accounts() {
-  const { accounts, me, members } = useStore();
-  const childIds = members.filter((item) => item.child).map((item) => item.id);
-  const groups = [
-    me.id,
-    null,
-    ...members.filter((item) => !item.child).map((item) => item.id),
-    ...childIds,
-  ]
-    .filter((id, index, list) => list.indexOf(id) === index)
-    .map((id) => ({
-      id: id ?? 'famiglia',
-      name: members.find((item) => item.id === id)?.name ?? 'Tutta la famiglia',
-      accounts: accounts.filter((item) => item.ownerId === id),
-    }))
-    .filter((group) => group.accounts.length);
+  const { accounts, automation, me, members } = useStore();
+  const { groups, archived } = groupAccounts(accounts, members, me.id);
   const { available, net } = balances(inScope(accounts, FAMILY));
   const [dialog, setDialog] = useState<{ account?: Account }>();
   const [transferring, setTransferring] = useState(false);
   const [ordering, setOrdering] = useState(false);
+  const [wizard, setWizard] = useState<{ replaceKey?: boolean }>();
+  const connectLabel = useConnectLabel();
+  const connect = () => setWizard({});
   return (
     <>
       <PageHeader
@@ -536,6 +605,11 @@ export function Accounts() {
             label: 'Nuovo conto',
             icon: Plus,
             onClick: () => setDialog({}),
+          },
+          {
+            label: 'Collega una banca',
+            icon: Landmark,
+            onClick: connect,
           },
           {
             label: 'Trasferimento',
@@ -568,54 +642,97 @@ export function Accounts() {
                   </>
                 )}
               </StatCard>
+              <BankStatus
+                onConnect={connect}
+                className="col-span-2 border-t px-4"
+              />
             </StatGroup>
           </div>
-          <p className="text-sm text-muted-foreground max-md:hidden">
-            Disponibile <Amount cents={available} />
-            {net === available ? null : (
-              <>
-                {' '}
-                · Patrimonio con investimenti e debiti <Amount cents={net} />
-              </>
-            )}
-          </p>
-          {groups.map((group) => (
-            <section key={group.id} aria-labelledby={`di-${group.id}`}>
-              {groups.length > 1 ? (
-                <h2
-                  id={`di-${group.id}`}
-                  className="pt-2 pb-2 text-lg font-semibold md:pb-3"
-                >
-                  {group.name}
-                  {childIds.includes(group.id) ? (
-                    <span className="block text-sm font-normal text-muted-foreground">
-                      <Amount cents={balances(group.accounts).net} />, non
-                      compresi nei vostri totali
-                    </span>
-                  ) : null}
-                </h2>
-              ) : null}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-3">
-                {group.accounts.map((account) => (
-                  <AccountCard
-                    key={account.id}
-                    account={account}
-                    {...(groups.length > 1 ? {} : { owner: group.name })}
-                    onEdit={() => setDialog({ account })}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 max-md:hidden">
+            <p className="text-sm text-muted-foreground">
+              Disponibile <Amount cents={available} />
+              {net === available ? null : (
+                <>
+                  {' '}
+                  · Patrimonio con investimenti e debiti <Amount cents={net} />
+                </>
+              )}
+            </p>
+            <BankStatus onConnect={connect} className="-mx-2 rounded-lg px-2" />
+          </div>
+          {groups.map((group) => {
+            const id = `di-${group.ownerId ?? 'famiglia'}`;
+            return (
+              <section
+                key={id}
+                {...(groups.length > 1
+                  ? { 'aria-labelledby': id }
+                  : { 'aria-label': 'Conti' })}
+              >
+                {groups.length > 1 ? (
+                  <h2
+                    id={id}
+                    className="pb-2 text-lg font-semibold md:pt-2 md:pb-3"
+                  >
+                    {group.name}
+                    {group.child ? (
+                      <span className="block text-sm font-normal text-muted-foreground">
+                        <Amount cents={balances(group.owned).net} />, non
+                        compresi nei vostri totali
+                      </span>
+                    ) : null}
+                  </h2>
+                ) : null}
+                <div className={CARD_GRID}>
+                  {group.accounts.map((account) => (
+                    <AccountCard
+                      key={account.id}
+                      account={account}
+                      {...(groups.length > 1 ? {} : { owner: group.name })}
+                      onEdit={() => setDialog({ account })}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+          {groups.some((group) =>
+            group.accounts.some((account) => byHand(account, automation)),
+          ) ? (
+            <p className="text-sm text-muted-foreground">
+              «A mano»: conto non collegato a una banca. Si aggiorna con gli
+              estratti conto o scrivendo i movimenti.
+            </p>
+          ) : null}
+          {archived.length ? (
+            <ArchivedAccounts
+              accounts={archived}
+              onEdit={(account) => setDialog({ account })}
+            />
+          ) : null}
         </>
       ) : (
         <EmptyState
           icon={WalletCards}
           title="Nessun conto"
-          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca qui sotto. Tutti i membri vedono tutti i conti."
-        />
+          description="Crea un conto per ogni posto in cui tieni denaro: conto corrente, carta, contanti. Oppure collega la banca: i movimenti arrivano da soli. Tutta la famiglia vede tutti i conti."
+        >
+          <div className="grid w-full gap-2.5 sm:w-auto sm:grid-cols-2">
+            <Button onClick={() => setDialog({})}>
+              <Plus aria-hidden="true" />
+              Crea un conto
+            </Button>
+            <Button variant="outline" onClick={connect}>
+              <Landmark aria-hidden="true" />
+              {connectLabel}
+            </Button>
+          </div>
+        </EmptyState>
       )}
-      <BankConnections />
+      <BankConnections onConnect={setWizard} />
+      {wizard ? (
+        <BankWizard {...wizard} onClose={() => setWizard(undefined)} />
+      ) : null}
       {dialog ? (
         <AccountDialog {...dialog} onClose={() => setDialog(undefined)} />
       ) : null}
