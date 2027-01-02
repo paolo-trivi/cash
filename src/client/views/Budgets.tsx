@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gauge, Plus } from 'lucide-react';
+import { Gauge, Plus, Users } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import type { BudgetInput } from '@domain/model';
 import { parseEuro, plainEuro } from '@domain/money';
@@ -71,7 +71,7 @@ function BudgetDialog({
 }
 
 export function Budgets() {
-  const { budgets, categories, counted, month } = useStore();
+  const { budgets, categories, counted, month, scope } = useStore();
   const [dialog, setDialog] = useState<{
     current?: { categoryId: string; budget: number };
   }>();
@@ -97,6 +97,13 @@ export function Budgets() {
       >
         <MonthPicker />
       </PageHeader>
+      {scope ? (
+        // Nelle altre sezioni si vedono i conti scelti, qui no: va detto.
+        <p className="-my-1 flex items-center gap-2 text-sm text-muted-foreground">
+          <Users aria-hidden="true" className="size-4 shrink-0" />
+          Budget di tutta la famiglia
+        </p>
+      ) : null}
       {progress.length ? (
         <Card className="gap-0 pb-1">
           <CardContent className="grid gap-2 border-b pb-4">

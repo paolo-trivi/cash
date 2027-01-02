@@ -11,7 +11,7 @@ import {
 import { RotateCw } from 'lucide-react';
 import { type DateRange, localDate } from '@domain/dates';
 import type { Bootstrap, Transaction } from '@domain/model';
-import { FAMILY, inScope, scopes, type Scope } from '@domain/owners';
+import { FAMILY, inScope, type Scope } from '@domain/owners';
 import {
   type Period,
   periodMonth,
@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { api, ApiError, newVersion, SessionExpired } from './api';
 import { startupError } from './startup';
+import { currentScope, readView, saveView } from './view';
 
 interface Store extends Bootstrap {
   /** Il periodo della Panoramica: un mese, un anno o due date. */
@@ -33,7 +34,7 @@ interface Store extends Bootstrap {
   /** Il mese «YYYY-MM» e l'anno delle sezioni che ne mostrano uno solo. */
   month: string;
   year: number;
-  /** Di chi sono i conti in Panoramica e Analisi. */
+  /** La vista: di chi sono i conti da guardare, in tutta l'app. */
   scope: Scope;
   setScope: (scope: Scope) => void;
   /** I movimenti letti: almeno l'anno, il periodo e quello prima. */
@@ -95,7 +96,8 @@ function reloadPage() {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState(() => localDate().slice(0, 7));
   // Finché non si sceglie, vale la vista preferita del proprio profilo.
-  const [chosenScope, setScope] = useState<Scope>();
+  const [view, setView] = useState(() => readView(localDate()));
+  useEffect(() => saveView(view), [view]);
   const [state, setState] = useState<Awaited<ReturnType<typeof load>>>();
   const [error, setError] = useState<Error>();
   // Anni interi, per non rileggere a ogni mese. Il periodo prima serve ai
@@ -145,7 +147,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (day !== loaded.current.day) {
         // Un giorno nuovo comincia dalla vista preferita, come all'apertura.
         loaded.current.day = day;
-        setScope(undefined);
+        setView(undefined);
       }
       const before = loaded.current.month;
       if (today !== before) {
@@ -216,20 +218,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const family = new Set(
       inScope(state.data.accounts, FAMILY).map((item) => item.id),
     );
-    const scope = chosenScope ?? state.data.me.home;
+    const { me, accounts, members } = state.data;
     return {
       ...state.data,
       period: current,
       setPeriod,
       month,
       year,
-      // Se non ha più conti, si torna a tutta la famiglia.
-      scope: scopes(state.data.accounts, state.data.members).some(
-        (item) => item.value === scope,
-      )
-        ? scope
-        : FAMILY,
-      setScope,
+      scope: currentScope(view, me, accounts, members),
+      setScope: (scope) =>
+        setView({ scope, memberId: me.id, day: localDate() }),
       loaded,
       loadedRange: { from: state.from, to: state.to },
       transactions,
@@ -241,7 +239,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reload,
       act,
     };
-  }, [state, current, ready, month, year, chosenScope, reload, act]);
+  }, [state, current, ready, month, year, view, reload, act]);
 
   const expired = error instanceof SessionExpired;
   const [retrying, setRetrying] = useState(false);

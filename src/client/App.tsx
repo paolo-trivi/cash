@@ -20,6 +20,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AmountsToggle } from '@/components/Amount';
 import { BrandLogo } from '@/components/Brand';
 import { HistoryRunner } from '@/components/HistoryRunner';
+import { ViewChip } from '@/components/PersonView';
 import { HeaderSlot } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { navigate, useLocation } from '@/lib/router';
 import { useStore } from '@/lib/store';
 import { Accounts } from '@/views/Accounts';
@@ -68,6 +70,9 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   '/notifiche': ['Promemoria', Bell, Reminders],
   '/altro': ['Altro', Ellipsis, More],
 };
+
+/** Le sezioni che mostrano solo i conti scelti, e lo dicono in cima. */
+const FILTERED = ['/', '/scadenze', '/analisi', '/patrimonio'];
 
 /** In fondo alla barra laterale. */
 const FOOTER = ['/notifiche', '/famiglia'];
@@ -180,10 +185,12 @@ function TabBar({ path, onAdd }: { path: string; onAdd: () => void }) {
 export function App() {
   const location = useLocation();
   const path = location.split('?')[0]!;
-  const { loading } = useStore();
+  const { loading, scope } = useStore();
+  const isMobile = useIsMobile();
   const [adding, setAdding] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [title, , View] = VIEWS[path] ?? ['Cash'];
+  const viewChip = scope && FILTERED.includes(path) ? <ViewChip /> : null;
   return (
     <SidebarProvider>
       <Navigation path={path} />
@@ -212,6 +219,8 @@ export function App() {
           <h1 className="min-w-0 truncate text-[min(1.5rem,7vw)] font-bold tracking-tight md:hidden">
             {title}
           </h1>
+          {/* Sul computer qui c'è posto, e resta in vista scorrendo. */}
+          {isMobile ? null : viewChip}
           {loading ? <Spinner /> : null}
           <div className="ml-auto flex shrink-0 items-center gap-2 max-md:-mr-2.5 max-md:gap-0">
             <AmountsToggle />
@@ -230,6 +239,9 @@ export function App() {
             aria-busy={loading}
             className="section-enter mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 pt-2 max-md:pb-[calc(var(--tab-bar)+1.5rem)] md:gap-5 md:p-6"
           >
+            {isMobile && viewChip ? (
+              <div className="-mt-1 -mb-2">{viewChip}</div>
+            ) : null}
             {View ? (
               // Dentro la chiave: cambiando sezione si riparte, e il menu resta vivo.
               <ErrorBoundary>

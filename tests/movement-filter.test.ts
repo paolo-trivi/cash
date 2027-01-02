@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { periodRange } from '../src/domain/periods';
 import {
+  activeAccounts,
   activePeriod,
   changeBase,
+  chooseAccounts,
   covers,
   dayTitle,
   filterFromUrl,
@@ -14,6 +16,7 @@ import {
   rangeToRead,
   START_FILTER,
   startPeriod,
+  withoutAccounts,
   withoutPeriod,
   withPeriod,
   withQuery,
@@ -68,6 +71,49 @@ describe('indirizzi che aprono i movimenti', () => {
   it('senza un periodo valido parte dagli ultimi 12 mesi', () => {
     for (const search of ['', '?conto=c1', '?periodo=ieri', `?periodo=${YEAR}`])
       expect(filterFromUrl(search, TODAY).period).toBeNull();
+  });
+});
+
+describe('conti di partenza dei movimenti', () => {
+  const GIULIA = 'di:p1';
+  const open = (search: string, scope: string) =>
+    activeAccounts(filterFromUrl(search, TODAY), scope);
+
+  it('sono quelli della vista scelta nel resto dell’app', () => {
+    expect(open('', '')).toBe('');
+    expect(open('?periodo=2026', GIULIA)).toBe(GIULIA);
+    // Cambiata altrove, la segue senza dover azzerare i filtri.
+    expect(activeAccounts(START_FILTER, 'di:f1')).toBe('di:f1');
+  });
+
+  it('un conto o una persona nell’indirizzo vincono sulla vista', () => {
+    expect(open('?conto=c1', GIULIA)).toBe('c1');
+    expect(open('?conto=di:f1', GIULIA)).toBe('di:f1');
+    // «Ha pagato nel 2027» conta su tutti i conti della famiglia.
+    expect(open('?persona=p2', GIULIA)).toBe('');
+    expect(open('?tipo=da-confermare&conto=', GIULIA)).toBe('');
+  });
+
+  it('scegliere una persona cambia la vista; un conto solo no', () => {
+    const people = [GIULIA, 'di:'];
+    expect(chooseAccounts(START_FILTER, 'di:', people)).toEqual({
+      filter: START_FILTER,
+      scope: 'di:',
+    });
+    expect(chooseAccounts(START_FILTER, '', people).scope).toBe('');
+    const one = chooseAccounts(START_FILTER, 'c1', people);
+    expect(one).toEqual({ filter: { ...START_FILTER, accountId: 'c1' } });
+  });
+
+  it('tolto il conto si torna alla vista, tolta la vista alla famiglia', () => {
+    const at = (accountId: string | null) => ({ ...START_FILTER, accountId });
+    expect(withoutAccounts(at('c1'), GIULIA)).toEqual({ filter: at(null) });
+    expect(withoutAccounts(at(''), GIULIA)).toEqual({ filter: at(null) });
+    for (const same of [null, GIULIA])
+      expect(withoutAccounts(at(same), GIULIA)).toEqual({
+        filter: at(null),
+        scope: '',
+      });
   });
 });
 
