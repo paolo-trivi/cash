@@ -32,6 +32,8 @@ describe('soldi che girano in famiglia', () => {
   const LOGIN = 'accesso';
   let rows: Record<string, unknown[]>;
   let balance: Record<string, number>;
+  /** I conti per cui la banca risponde con un errore. */
+  let broken: Record<string, number>;
 
   const tx = (
     ref: string | null,
@@ -165,6 +167,11 @@ describe('soldi che girano in famiglia', () => {
     env.EB_APP_ID = 'app-demo';
     vi.stubGlobal('fetch', async (input: string | URL) => {
       const [, , uid, what] = new URL(String(input)).pathname.split('/');
+      if (broken[uid!])
+        return Response.json(
+          { error: 'ASPSP_ERROR' },
+          { status: broken[uid!] },
+        );
       return Response.json(
         what === 'balances'
           ? {
@@ -194,6 +201,7 @@ describe('soldi che girano in famiglia', () => {
   beforeEach(async () => {
     rows = {};
     balance = {};
+    broken = {};
     await env.DB.batch(
       [
         'paypal_receipts',
@@ -800,6 +808,31 @@ describe('soldi che girano in famiglia', () => {
   });
 
   describe('letture ripetute', () => {
+    it('un conto che la banca non dà non ferma gli altri dello stesso accesso', async () => {
+      const a = await account('Conto');
+      const b = await account('Risparmi', { kind: 'savings' });
+      await link(a);
+      await link(b);
+      rows = {
+        [a]: [tx('1', 1, -5_00, 'Bar Centro')],
+        [b]: [tx('2', 1, 40_00, 'Interessi')],
+      };
+      // L'ordine dei conti non è garantito: si prova in tutti e due i versi.
+      for (const [bad, good] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        broken = { [bad]: 500 };
+        const { errors } = await sync();
+        expect(errors).toHaveLength(1);
+        expect((await all()).some((item) => item.accountId === good)).toBe(
+          true,
+        );
+      }
+      broken = {};
+      expect((await sync()).errors).toEqual([]);
+      expect(await all()).toHaveLength(2);
+    });
     it('le righe che non si possono importare si contano, non spariscono', async () => {
       const a = await account('Conto');
       await link(a);

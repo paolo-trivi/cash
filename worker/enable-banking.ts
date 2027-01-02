@@ -8,6 +8,8 @@ export class BankError extends Error {
   constructor(
     message: string,
     readonly code = '',
+    /** Chiave o autorizzazione non valide: inutile provare gli altri conti. */
+    readonly stops = false,
   ) {
     super(message);
   }
@@ -192,7 +194,13 @@ export async function enableBanking(
           : '';
     // Solo stato e codice: il corpo può contenere dati del conto.
     console.error('Enable Banking', method, response.status, code);
-    throw new BankError(friendly(response.status, code), code);
+    throw new BankError(
+      friendly(response.status, code),
+      code,
+      response.status === 401 ||
+        response.status === 403 ||
+        /SESSION|CONSENT/.test(code),
+    );
   }
 
   /** Saldi e movimenti: gli unici dati che la banca limita ogni giorno. */

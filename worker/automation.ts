@@ -719,37 +719,63 @@ export async function syncBanks(
         .prepare(
           `SELECT b.id AS bankAccountId, b.uid, b.account_id AS accountId,
               b.synced_to AS syncedTo,
-              a.kind IN ('bank', 'savings') AS compares
+              a.kind IN ('bank', 'savings') AS compares, a.name
             FROM bank_login_accounts b JOIN accounts a ON a.id = b.account_id
             WHERE b.login_id = ? AND b.uid IS NOT NULL`,
         )
         .bind(login.id)
-        .all<Omit<Target, 'createdBy'>>();
+        .all<Omit<Target, 'createdBy'> & { name: string }>();
       if (accounts.length) {
         const bank = await enableBanking(
           await keysFor(env, login.memberId, Boolean(login.ownApp)),
           present?.presence,
         );
-        for (const account of accounts)
-          added += await syncAccount(
-            db,
-            bank,
-            { ...account, createdBy: login.memberId },
-            today,
-            reading,
+        // Un conto alla volta: se uno non si legge, gli altri arrivano lo stesso.
+        const failed: { name: string; cause: unknown }[] = [];
+        for (const { name, ...account } of accounts)
+          try {
+            added += await syncAccount(
+              db,
+              bank,
+              { ...account, createdBy: login.memberId },
+              today,
+              reading,
+            );
+            if (present)
+              await recordAccount(db, account.bankAccountId, () =>
+                bank.details(account.uid),
+              );
+          } catch (cause) {
+            // Con la chiave o l'autorizzazione non valide falliscono tutti.
+            if (cause instanceof BankError && cause.stops) throw cause;
+            if (!(cause instanceof BankError)) console.error(cause);
+            failed.push({ name, cause });
+          }
+        if (failed.length) {
+          const texts = failed.map((item) => message(item.cause));
+          const same = new Set(texts).size === 1;
+          error =
+            failed.length === accounts.length && same
+              ? texts[0]!
+              : failed
+                  .map((item, index) => `«${item.name}»: ${texts[index]}`)
+                  .join(' ');
+          // Il limite è per conto: tace solo se è l'unico problema.
+          limited = failed.every(
+            ({ cause }) =>
+              cause instanceof BankError && cause.code === RATE_LIMIT,
           );
-        if (present)
-          for (const { bankAccountId, uid } of accounts)
-            await recordAccount(db, bankAccountId, () => bank.details(uid));
+        }
       }
     } catch (cause) {
       if (!(cause instanceof BankError)) console.error(cause);
       error = message(cause);
       limited = cause instanceof BankError && cause.code === RATE_LIMIT;
+    }
+    if (error)
       errors.push(
         `${login.bank}${login.logins > 1 ? ` (${login.name})` : ''}: ${error}`,
       );
-    }
     await db
       .prepare(
         // Un limite raggiunto si risolve da solo alla lettura seguente: non è un
