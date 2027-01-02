@@ -4,7 +4,7 @@ import type { Bootstrap, Transaction } from '../src/domain/model';
 import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
-import { ORIGIN, testEnv } from './helpers';
+import { meanwhile, ORIGIN, testEnv } from './helpers';
 
 let env: Env;
 let dispose: () => Promise<void>;
@@ -594,6 +594,34 @@ describe('mutui e investimenti', () => {
     });
     expect(reply.status).toBe(204);
     expect((await all()).map((item) => item.excluded)).toEqual([true]);
+  });
+});
+
+describe('ricalcoli dopo un salvataggio', () => {
+  it('se uno non riesce, il salvataggio resta riuscito', async () => {
+    const accountId = await account('Conto');
+    // Il primo lavoro in blocco dopo il salvataggio è il ricalcolo delle scadenze.
+    const restore = meanwhile(env, () => Promise.reject(new Error('guasto')));
+    try {
+      const reply = await call('POST', '/recurring', {
+        description: 'Affitto demo',
+        amount: -600_00,
+        accountId,
+        categoryId: null,
+        paidBy: null,
+        frequency: 'monthly',
+        nextDate: '2999-01-31',
+        active: true,
+        notes: '',
+        matchText: null,
+        variable: false,
+        lastDate: null,
+      });
+      expect(reply.status).toBe(201);
+    } finally {
+      restore();
+    }
+    expect((await bootstrap()).recurring).toHaveLength(1);
   });
 });
 

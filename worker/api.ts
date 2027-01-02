@@ -712,6 +712,21 @@ const debitAccount = ({
  * Il valore scritto a mano in un investimento entra nello storico. Quello di un
  * titolo quotato no: lo decide la Borsa alla prossima lettura.
  */
+/**
+ * Ricalcoli che seguono un salvataggio già riuscito. Se uno non riesce si
+ * registra e basta: lo rifà il prossimo salvataggio o il lavoro del mattino.
+ * Rispondere «errore» farebbe ripetere alla persona una cosa già salvata.
+ */
+async function afterChange(
+  ...steps: (() => Promise<unknown>)[]
+): Promise<void> {
+  for (const step of steps)
+    try {
+      await step();
+    } catch (cause) {
+      console.error('Ricalcolo non riuscito', cause);
+    }
+}
 /** `null`: non indicato. */
 const flag = (value: boolean | null | undefined) =>
   value == null ? null : Number(value);
@@ -754,7 +769,7 @@ api.post('/accounts', async (c) => {
     )
     .run();
   await saveValue(c.env.DB, id);
-  await settleFamily(c.env.DB);
+  await afterChange(() => settleFamily(c.env.DB));
   return c.json({ id }, 201);
 });
 api.put('/accounts/order', async (c) => {
@@ -798,7 +813,7 @@ api.put('/accounts/:id', async (c) => {
   );
   await saveValue(c.env.DB, c.req.param('id'));
   // Una carta appena abbinata al suo conto sistema anche gli addebiti passati.
-  await settleFamily(c.env.DB);
+  await afterChange(() => settleFamily(c.env.DB));
   return c.body(null, 204);
 });
 api.delete('/accounts/:id', async (c) => {
@@ -1265,7 +1280,7 @@ api.post('/transactions/bulk', async (c) => {
       )
       .bind(Number(value.exceptional), value.event, ids, value.notes ?? '')
       .run();
-    await updateRecurring(db, romeDate());
+    await afterChange(() => updateRecurring(db, romeDate()));
   } else if (value.action === 'childUse') {
     await db
       .prepare(
@@ -1556,7 +1571,7 @@ api.post('/recurring', async (c) => {
       value.remindDays,
     )
     .run();
-  await updateRecurring(c.env.DB, romeDate());
+  await afterChange(() => updateRecurring(c.env.DB, romeDate()));
   return c.json({ id }, 201);
 });
 api.put('/recurring/:id', async (c) => {
@@ -1587,7 +1602,7 @@ api.put('/recurring/:id', async (c) => {
       c.req.param('id'),
     ),
   );
-  await updateRecurring(c.env.DB, romeDate());
+  await afterChange(() => updateRecurring(c.env.DB, romeDate()));
   return c.body(null, 204);
 });
 api.put('/recurring/:id/reminder', async (c) => {
@@ -1608,7 +1623,7 @@ api.delete('/recurring/:id', async (c) => {
 api.post('/suggestions/:merchant/accept', async (c) => {
   if (!(await acceptSuggestion(c.env.DB, c.req.param('merchant')))) missing();
   // Collega subito i pagamenti che hanno fatto nascere la proposta.
-  await updateRecurring(c.env.DB, romeDate());
+  await afterChange(() => updateRecurring(c.env.DB, romeDate()));
   return c.body(null, 204);
 });
 api.delete('/suggestions/:merchant', async (c) => {
@@ -1939,9 +1954,11 @@ api.post('/imports', async (c) => {
   const added = results
     .slice(before.length, before.length + inserts.length)
     .reduce((sum, result) => sum + result.meta.changes, 0);
-  await mergeMisplaced(db);
-  await settleFamily(db);
-  await updateRecurring(db, romeDate());
+  await afterChange(
+    () => mergeMisplaced(db),
+    () => settleFamily(db),
+    () => updateRecurring(db, romeDate()),
+  );
   return c.json({
     added,
     present: keyed.length - added,
