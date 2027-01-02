@@ -1,17 +1,15 @@
-import {
-  Fragment,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { Fragment, useDeferredValue, useMemo, useState } from 'react';
 import { cn } from 'cn';
 import {
   ArrowLeftRight,
+  CalendarDays,
+  ChevronDown,
   Download,
   Link2,
   ListChecks,
+  Plus,
   ReceiptText,
+  RotateCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -22,10 +20,9 @@ import { localDate } from '@domain/dates';
 import { exportCsv } from '@domain/csv';
 import type { BulkInput, Transaction } from '@domain/model';
 import { inScope, scopes, SHARED } from '@domain/owners';
-import { parsePeriod } from '@domain/periods';
+import { periodRange } from '@domain/periods';
 import {
   countedTransactions,
-  EMPTY_FILTER,
   exceptionalTransactions,
   filterTransactions,
   totals,
@@ -43,7 +40,6 @@ import {
   PageHeader,
   useCategoryOptions,
   useMemberOptions,
-  YearPicker,
 } from '@/components/shared';
 import { PendingPayments } from '@/components/PendingPayments';
 import { TransactionDialog } from '@/components/TransactionDialog';
@@ -59,32 +55,41 @@ import {
 } from '@/components/ui/input-group';
 import { SelectField } from '@/components/ui/selection-field';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { api } from '@/lib/api';
-import { dayIt, monthIt, movements, periodIt } from '@/lib/format';
+import { useTransactionsIn } from '@/hooks/use-transactions-in';
+import { api, SessionExpired } from '@/lib/api';
+import { movements, periodIt } from '@/lib/format';
+import {
+  activePeriod,
+  changeBase,
+  dayTitle,
+  filterFromUrl,
+  hintRows,
+  isPeriodChosen,
+  monthChoices,
+  type MovementFilter,
+  periodChoices,
+  periodLabel,
+  rangeToRead,
+  START_FILTER,
+  startPeriod,
+  withoutPeriod,
+  withPeriod,
+  withQuery,
+} from '@/lib/movement-filter';
+import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
 const PAGE = 100;
 type Dialog =
   | { kind: 'edit'; transaction: Transaction }
-  | { kind: 'transfer' | 'import' | 'delete' | 'exceptional' };
+  | { kind: 'new' | 'transfer' | 'import' | 'delete' | 'exceptional' };
 
-function initialFilter(): TransactionFilter {
-  const query = new URLSearchParams(location.search);
-  const period = query.get('periodo') ?? query.get('mese') ?? '';
-  return {
-    ...EMPTY_FILTER,
-    period: parsePeriod(period) ? period : '',
-    categoryId: query.get('categoria') ?? '',
-    accountId: query.get('conto') ?? '',
-    memberId: query.get('persona') ?? '',
-    direction:
-      query.get('tipo') === 'eccezionali'
-        ? 'exceptional'
-        : query.get('tipo') === 'da-confermare'
-          ? 'hint'
-          : '',
-  };
-}
+const NO_FILTERS = {
+  accountId: '',
+  categoryId: '',
+  memberId: '',
+  direction: '',
+} as const;
 
 function download(name: string, content: string) {
   const url = URL.createObjectURL(
@@ -98,9 +103,11 @@ function download(name: string, content: string) {
 }
 
 export function Transactions() {
-  const store = useStore();
-  const { accounts, act, categories, loaded, members, setPeriod, year } = store;
-  const [filter, setFilter] = useState(initialFilter);
+  const { accounts, act, categories, members, years } = useStore();
+  const today = localDate();
+  const [filter, setFilter] = useState(() =>
+    filterFromUrl(location.search, today),
+  );
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<Dialog>();
@@ -112,19 +119,36 @@ export function Transactions() {
   const paidByOptions = useMemberOptions('Nessuno');
   const categoryOptions = useCategoryOptions();
 
-  // Un indirizzo aperto da capo può chiedere un periodo non ancora letto.
-  const [asked] = useState(filter.period);
-  useEffect(() => {
-    if (asked) setPeriod(asked);
-  }, [asked, setPeriod]);
-
-  const deferred = useDeferredValue(filter);
-  const transactions = deferred.period ? loaded : store.transactions;
+  const searching = Boolean(filter.query.trim());
+  const period = activePeriod(filter, today);
+  const label = periodLabel(period, today);
+  const read = useTransactionsIn(rangeToRead(period, years));
+  // Finché il periodo nuovo non è stato letto resta a schermo l'elenco di
+  // prima, con i suoi numeri veri: mai «0 €» o «nessun movimento» provvisori.
+  const [shown, setShown] = useState<{
+    transactions: Transaction[];
+    period: string;
+    filter: MovementFilter;
+  }>();
+  if (
+    read.ready &&
+    (shown?.transactions !== read.rows ||
+      shown.period !== period ||
+      shown.filter !== filter)
+  )
+    setShown({ transactions: read.rows, period, filter });
+  const deferred = useDeferredValue(shown);
   const rows = useMemo(
-    () => filterTransactions(transactions, categories, accounts, deferred),
-    [transactions, categories, accounts, deferred],
+    () =>
+      deferred
+        ? filterTransactions(deferred.transactions, categories, accounts, {
+            ...deferred.filter,
+            period: deferred.period,
+          })
+        : [],
+    [categories, accounts, deferred],
   );
-  const onlyExceptional = deferred.direction === 'exceptional';
+  const onlyExceptional = deferred?.filter.direction === 'exceptional';
   const { sum, apart } = useMemo(() => {
     const exceptional = exceptionalTransactions(rows, categories);
     return onlyExceptional
@@ -134,24 +158,27 @@ export function Transactions() {
           apart: totals(exceptional, categories).net,
         };
   }, [rows, categories, onlyExceptional]);
-  const set = (change: Partial<TransactionFilter>) => {
-    setFilter((current) => ({ ...current, ...change }));
+  const change = (next: MovementFilter) => {
+    setFilter(next);
     setLimit(PAGE);
     setSelected(new Set());
   };
-  const active = Object.values(filter).some(Boolean);
+  const set = (part: Partial<Omit<TransactionFilter, 'period' | 'query'>>) =>
+    change({ ...filter, ...part });
+  const pickPeriod = (value: string) =>
+    change(withPeriod(filter, value, today));
 
   // I pagamenti in sospeso sono di questi giorni e non hanno una categoria.
-  const thisMonth = localDate().slice(0, 7);
+  const range = period ? periodRange(period) : undefined;
   const showPending =
-    year === Number(thisMonth.slice(0, 4)) &&
-    (!filter.period || filter.period === thisMonth) &&
-    !filter.query &&
+    (!range || (range.from <= today && today <= range.to)) &&
+    !searching &&
     !filter.direction &&
     !filter.categoryId &&
     !filter.memberId;
   // Solo ciò che si vede può essere selezionato e modificato insieme.
   const visible = rows.slice(0, limit);
+  const asked = hintRows(visible);
   const chosen = visible.filter((item) => selected.has(item.id));
   const ids = chosen.map((item) => item.id);
   const stopSelecting = () => {
@@ -194,24 +221,27 @@ export function Transactions() {
             ? 'Cerca nei movimenti'
             : 'Cerca per descrizione, note, categoria o importo'
         }
+        className="[&::-webkit-search-cancel-button]:hidden"
         value={filter.query}
-        onChange={(event) => set({ query: event.target.value })}
+        onChange={(event) => change(withQuery(filter, event.target.value))}
       />
+      {filter.query ? (
+        <InputGroupAddon align="inline-end">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cancella la ricerca"
+            onClick={() => change(withQuery(filter, ''))}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </InputGroupAddon>
+      ) : null}
     </InputGroup>
   );
-  const months = Array.from({ length: 12 }, (_, index) => {
-    const value = `${year}-${String(index + 1).padStart(2, '0')}`;
-    return { value, label: monthIt(value) };
-  });
+  const base = periodChoices(period, years, today);
+  const month = monthChoices(period, today);
   const choices = {
-    period: [
-      { value: '', label: 'Tutto l’anno' },
-      // Il periodo arrivato dalla Panoramica può non essere un mese.
-      ...(filter.period && !months.some((item) => item.value === filter.period)
-        ? [{ value: filter.period, label: periodIt(filter.period) }]
-        : []),
-      ...months,
-    ],
     direction: [
       { value: '', label: 'Tutti i tipi' },
       { value: 'expense', label: 'Uscite' },
@@ -240,11 +270,13 @@ export function Transactions() {
     ],
     memberId: memberOptions,
   };
+  // Al computer ogni scelta è larga quanto ciò che dice.
+  const width = isMobile ? 'w-full' : 'max-w-80';
   const select = (key: keyof typeof choices, label: string) => ({
     label,
     control: (
       <SelectField
-        className="w-full"
+        className={width}
         aria-label={label}
         options={choices[key]}
         value={filter[key]}
@@ -254,33 +286,40 @@ export function Transactions() {
   });
   const fields = [
     {
-      label: 'Anno',
+      label: 'Periodo',
       control: (
-        <YearPicker
-          onPick={(value) =>
-            set({
-              // Lo stesso mese nell'anno scelto; un altro periodo non vale più.
-              period:
-                filter.period.length === 7
-                  ? `${value}${filter.period.slice(4)}`
-                  : '',
-            })
-          }
+        <SelectField
+          className={width}
+          aria-label="Periodo"
+          {...base}
+          onValueChange={(value) => pickPeriod(changeBase(period, value))}
         />
       ),
     },
-    select('period', 'Periodo'),
+    {
+      label: 'Mese',
+      control: (
+        <SelectField
+          className={width}
+          aria-label="Mese"
+          {...month}
+          onValueChange={pickPeriod}
+        />
+      ),
+    },
     select('direction', 'Tipo'),
     select('accountId', 'Conto'),
     {
       label: 'Categoria',
       control: (
-        <CategorySelect
-          aria-label="Categoria"
-          options={choices.categoryId}
-          value={filter.categoryId}
-          onValueChange={(categoryId) => set({ categoryId })}
-        />
+        <div className={width}>
+          <CategorySelect
+            aria-label="Categoria"
+            options={choices.categoryId}
+            value={filter.categoryId}
+            onValueChange={(categoryId) => set({ categoryId })}
+          />
+        </div>
       ),
     },
     select('memberId', 'Pagato da'),
@@ -292,6 +331,24 @@ export function Transactions() {
       return value ? [[key, label ?? value] as const] : [];
     },
   );
+  const periodChosen = isPeriodChosen(filter);
+  const activeFilters = chips.length + (periodChosen ? 1 : 0);
+  const active = Boolean(activeFilters || filter.query);
+  // Di quali movimenti sono i totali, con le date: l'etichetta non le dice.
+  const count = movements(rows.length);
+  const summary = !read.ready
+    ? read.error
+      ? 'Qui sotto c’è ancora l’elenco di prima.'
+      : searching && !period
+        ? 'Cerco in tutti i periodi…'
+        : 'Leggo i movimenti…'
+    : period
+      ? `${count} · ${periodIt(period)}`
+      : searching
+        ? `Cerco in tutti i periodi · ${count}`
+        : `${count} · tutti i periodi`;
+  // Un archivio ancora vuoto non ha nulla da cercare, filtrare o sommare.
+  const empty = !years.length && !rows.length;
   const showBoxes = !isMobile || selecting;
 
   const days = new Map<string, Transaction[]>();
@@ -326,114 +383,154 @@ export function Transactions() {
             label: 'Esporta CSV',
             icon: Download,
             // A metà lettura il file avrebbe solo una parte dei movimenti.
-            disabled: !rows.length || store.loading,
+            disabled: !rows.length || !read.ready,
             onClick: () =>
               download(
-                `cash-${filter.period || year}.csv`,
+                `cash-${period || 'tutti'}.csv`,
                 exportCsv(rows, { accounts, categories, members }),
               ),
           },
         ]}
       />
-      {isMobile ? (
-        <>
+      {empty ? null : isMobile ? (
+        <div className="-mb-2 grid gap-1">
           <div className="flex gap-2">
             {search}
             <Button
               variant="outline"
               className="px-3"
               aria-label={
-                chips.length ? `Filtri, ${chips.length} attivi` : 'Filtri'
+                activeFilters ? `Filtri, ${activeFilters} attivi` : 'Filtri'
               }
               onClick={() => setFiltering(true)}
             >
               <SlidersHorizontal aria-hidden="true" />
-              {chips.length ? (
+              {activeFilters ? (
                 <span className="grid size-5 place-items-center rounded-full bg-primary text-xs text-foreground dark:text-primary-foreground">
-                  {chips.length}
+                  {activeFilters}
                 </span>
               ) : null}
             </Button>
           </div>
-          {chips.length ? (
-            <ul
-              aria-label="Filtri attivi"
-              className="no-scrollbar -mx-4 -my-1 flex gap-2 overflow-x-auto px-4"
-            >
-              {chips.map(([key, label]) => (
-                <li key={key} className="shrink-0">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    className="rounded-full"
-                    aria-label={`Togli il filtro ${label}`}
-                    onClick={() => set({ [key]: '' })}
-                  >
-                    {label}
-                    <X aria-hidden="true" />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </>
-      ) : (
-        <div className="grid grid-cols-4 gap-2 lg:grid-cols-7">
-          <div className="col-span-4 lg:col-span-7">{search}</div>
-          {fields.map(({ label, control }) => (
-            <Fragment key={label}>{control}</Fragment>
-          ))}
-          <Button
-            variant="ghost"
-            disabled={!active}
-            onClick={() => set(EMPTY_FILTER)}
+          <ul
+            aria-label="Periodo e filtri attivi"
+            className="flex flex-wrap gap-x-2"
           >
-            <X aria-hidden="true" />
-            Azzera filtri
-          </Button>
+            <li className="max-w-full">
+              {periodChosen ? (
+                <FilterChip
+                  label={label}
+                  period
+                  action="remove"
+                  aria-label={`Togli il periodo ${label}`}
+                  onClick={() => change(withoutPeriod(filter))}
+                />
+              ) : (
+                <FilterChip
+                  label={label}
+                  period
+                  action="open"
+                  aria-label={`Periodo: ${label}. Cambia`}
+                  onClick={() => setFiltering(true)}
+                />
+              )}
+            </li>
+            {chips.map(([key, label]) => (
+              <li key={key} className="max-w-full">
+                <FilterChip
+                  label={label}
+                  action="remove"
+                  aria-label={`Togli il filtro ${label}`}
+                  onClick={() => set({ [key]: '' })}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          {search}
+          <div className="flex flex-wrap gap-2">
+            {fields.map(({ label, control }) => (
+              <Fragment key={label}>{control}</Fragment>
+            ))}
+            <Button
+              variant="ghost"
+              disabled={!active}
+              onClick={() => change(START_FILTER)}
+            >
+              <X aria-hidden="true" />
+              Azzera filtri
+            </Button>
+          </div>
         </div>
       )}
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground max-md:hidden">
-        <span>{movements(rows.length)}</span>
-        <span>
-          Entrate <Amount cents={sum.income} />
-        </span>
-        <span>
-          Uscite <Amount cents={sum.expense} />
-        </span>
-        <span>
-          Differenza <Amount cents={sum.net} />
-        </span>
-        {apart ? (
-          <span>
-            Eccezionali, a parte <Amount cents={apart} plus />
-          </span>
-        ) : null}
-      </p>
-      <dl className="grid grid-cols-3 gap-2 md:hidden">
-        {(
-          [
-            ['Entrate', sum.income],
-            ['Uscite', sum.expense],
-            ['Differenza', sum.net],
-          ] as const
-        ).map(([label, cents]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="text-[0.9375rem] font-semibold tracking-tight tabular-nums">
-              <Amount cents={cents} />
-            </dd>
-          </div>
-        ))}
-        {apart ? (
-          <div className="col-span-3 flex gap-1.5 text-xs text-muted-foreground">
-            <dt>Eccezionali, a parte:</dt>
-            <dd className="tabular-nums">
-              <Amount cents={apart} plus />
-            </dd>
-          </div>
-        ) : null}
-      </dl>
+      {read.error ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+        >
+          <p className="min-w-0 flex-1">{read.error.message}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              read.error instanceof SessionExpired
+                ? location.reload()
+                : read.retry()
+            }
+          >
+            <RotateCw aria-hidden="true" />
+            {read.error instanceof SessionExpired
+              ? 'Entra di nuovo'
+              : 'Riprova'}
+          </Button>
+        </div>
+      ) : null}
+      {empty ? null : (
+        <div className="grid gap-2 md:flex md:flex-wrap md:gap-x-4 md:text-sm md:text-muted-foreground">
+          <p role="status" className="text-sm text-muted-foreground">
+            {summary}
+          </p>
+          <dl
+            className={cn(
+              // Tre colonne; con importi lunghissimi una scende sotto.
+              'flex flex-wrap gap-2 md:gap-x-4',
+              // Tre zeri sopra «nessun movimento» non dicono altro.
+              !rows.length && 'hidden md:hidden',
+              !read.ready && 'opacity-50',
+            )}
+          >
+            {(
+              [
+                ['Entrate', sum.income],
+                ['Uscite', sum.expense],
+                ['Differenza', sum.net],
+              ] as const
+            ).map(([label, cents]) => (
+              <div
+                key={label}
+                className="max-md:min-w-[calc((100%-1.25rem)/3)] md:flex md:gap-1"
+              >
+                <dt className="text-xs text-muted-foreground md:text-sm">
+                  {label}
+                </dt>
+                <dd className="tabular-nums max-md:text-[0.9375rem] max-md:font-semibold max-md:tracking-tight">
+                  <Amount cents={cents} />
+                </dd>
+              </div>
+            ))}
+            {apart ? (
+              <div className="flex gap-1.5 text-xs text-muted-foreground max-md:basis-full md:text-sm">
+                <dt>Eccezionali, a parte:</dt>
+                <dd className="tabular-nums">
+                  <Amount cents={apart} plus />
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        </div>
+      )}
       {chosen.length || (isMobile && selecting) ? (
         <div
           role="toolbar"
@@ -568,7 +665,8 @@ export function Transactions() {
         // `clip` taglia gli angoli senza fermare le date che restano in alto.
         <Card
           className={cn(
-            'gap-0 overflow-clip py-0',
+            'gap-0 overflow-clip py-0 transition-opacity motion-reduce:transition-none',
+            !read.ready && 'opacity-50',
             showBoxes && isMobile && 'mb-28',
           )}
         >
@@ -591,7 +689,9 @@ export function Transactions() {
           {[...days].map(([day, items]) => (
             <section key={day}>
               <h2 className="flex justify-between gap-3 border-b bg-muted px-4 py-1.5 text-xs font-medium text-muted-foreground max-md:sticky max-md:top-(--top-bar) max-md:z-10">
-                <span className="first-letter:uppercase">{dayIt(day)}</span>
+                <span className="first-letter:uppercase">
+                  {dayTitle(day, today)}
+                </span>
                 {/* Con un solo movimento il totale ripeterebbe l'importo. */}
                 {items.length > 1 ? (
                   <span className="tabular-nums">
@@ -628,9 +728,9 @@ export function Transactions() {
                     }
                     footer={
                       // Mentre si scelgono più movimenti, niente altre domande.
-                      item.hintId && !selected.size && !selecting ? (
-                        <div className="flex basis-full flex-wrap items-center gap-2 pb-2.5 text-xs text-muted-foreground md:pl-11">
-                          <span className="min-w-0 flex-1">
+                      asked.has(item.id) && !selected.size && !selecting ? (
+                        <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-2.5 pl-12 text-xs text-muted-foreground md:pl-18">
+                          <span className="min-w-0 wrap-anywhere max-md:basis-full">
                             Sembra un giroconto con «
                             {accounts.find(
                               (account) => account.id === item.hintAccountId,
@@ -638,7 +738,7 @@ export function Transactions() {
                             ».
                           </span>
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={deciding}
                             onClick={() =>
@@ -652,7 +752,7 @@ export function Transactions() {
                             Unisci
                           </Button>
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="ghost"
                             disabled={deciding}
                             onClick={() =>
@@ -691,16 +791,21 @@ export function Transactions() {
           ) : null}
         </Card>
       ) : (
-        <EmptyState
-          icon={ReceiptText}
-          title={store.loading ? 'Leggo i movimenti…' : 'Nessun movimento'}
-          description={
-            store.loading
-              ? 'Un momento: il periodo scelto non era ancora stato letto.'
-              : active
-                ? 'Nessun movimento corrisponde ai filtri scelti.'
-                : `Non ci sono movimenti nel ${year}.`
+        <NothingHere
+          reading={read.ready && deferred ? undefined : summary}
+          failed={Boolean(read.error)}
+          query={deferred?.filter.query.trim() ?? ''}
+          period={deferred?.period ?? period}
+          filtered={chips.length > 0}
+          onPeriod={() =>
+            change(
+              searching ? withoutPeriod(filter) : withPeriod(filter, '', today),
+            )
           }
+          onFilters={() => set(NO_FILTERS)}
+          onQuery={() => change(withQuery(filter, ''))}
+          onAdd={() => setDialog({ kind: 'new' })}
+          onImport={() => setDialog({ kind: 'import' })}
         />
       )}
       {filtering ? (
@@ -712,12 +817,12 @@ export function Transactions() {
               <Button
                 variant="outline"
                 disabled={!active}
-                onClick={() => set(EMPTY_FILTER)}
+                onClick={() => change(START_FILTER)}
               >
                 Azzera
               </Button>
               <Button className="flex-1" onClick={() => setFiltering(false)}>
-                Mostra {movements(rows.length)}
+                {read.ready ? `Mostra ${count}` : 'Leggo i movimenti…'}
               </Button>
             </div>
           }
@@ -726,7 +831,13 @@ export function Transactions() {
             {fields.map(({ label, control }) => (
               <div
                 key={label}
-                className="grid min-w-0 gap-2 nth-[n+3]:col-span-2"
+                className={cn(
+                  'grid min-w-0 gap-2 nth-[n+3]:col-span-2',
+                  // Due date per esteso non stanno in mezza riga.
+                  base.value.length > 7 &&
+                    base.value !== startPeriod(today) &&
+                    'col-span-2',
+                )}
               >
                 <span aria-hidden="true" className="text-sm font-medium">
                   {label}
@@ -742,6 +853,9 @@ export function Transactions() {
           transaction={dialog.transaction}
           onClose={() => setDialog(undefined)}
         />
+      ) : null}
+      {dialog?.kind === 'new' ? (
+        <TransactionDialog onClose={() => setDialog(undefined)} />
       ) : null}
       {dialog?.kind === 'transfer' ? (
         <TransferDialog onClose={() => setDialog(undefined)} />
@@ -770,5 +884,148 @@ export function Transactions() {
         />
       ) : null}
     </>
+  );
+}
+
+/** Il periodo o un filtro: si legge a colpo d'occhio e si toglie con un tocco. */
+function FilterChip({
+  label,
+  period,
+  action,
+  ...button
+}: {
+  label: string;
+  period?: boolean;
+  /** `remove` lo toglie; `open` apre le altre scelte. */
+  action: 'remove' | 'open';
+  'aria-label': string;
+  onClick: () => void;
+}) {
+  const Icon = action === 'remove' ? X : ChevronDown;
+  return (
+    // Il pulsante è alto 44 punti anche se l'etichetta ne mostra meno.
+    <button
+      type="button"
+      className="group flex min-h-[2.75rem] max-w-full min-w-[2.75rem] items-center text-left outline-none active:opacity-70"
+      {...button}
+    >
+      <span
+        className={cn(
+          'flex min-h-8 max-w-full items-center gap-1.5 rounded-2xl border px-3 py-1 text-sm font-medium group-focus-visible:ring-3 group-focus-visible:ring-ring/50',
+          action === 'remove'
+            ? 'border-transparent bg-secondary text-secondary-foreground'
+            : 'bg-background',
+        )}
+      >
+        {period ? (
+          <CalendarDays
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        ) : null}
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+      </span>
+    </button>
+  );
+}
+
+/** Nessuna riga: si dice dove si è guardato e cosa si può fare. */
+function NothingHere({
+  reading,
+  failed,
+  query,
+  period,
+  filtered,
+  onPeriod,
+  onFilters,
+  onQuery,
+  onAdd,
+  onImport,
+}: {
+  /** Cosa si sta leggendo, finché non si sa se c'è qualcosa. */
+  reading: string | undefined;
+  failed: boolean;
+  query: string;
+  period: string;
+  /** Vero se c'è un filtro oltre al periodo e alla ricerca. */
+  filtered: boolean;
+  onPeriod: () => void;
+  onFilters: () => void;
+  onQuery: () => void;
+  onAdd: () => void;
+  onImport: () => void;
+}) {
+  const { accounts, years } = useStore();
+  // L'errore è già scritto sopra, con il suo pulsante.
+  if (failed) return null;
+  if (reading)
+    return (
+      <EmptyState
+        icon={ReceiptText}
+        title={reading}
+        description="Un momento: questi movimenti non erano ancora stati letti."
+      />
+    );
+  if (!accounts.length)
+    return (
+      <EmptyState
+        icon={ReceiptText}
+        title="Ancora nessun movimento"
+        description="Qui vedrai entrate e uscite. Per cominciare serve un conto: poi potrai aggiungere movimenti a mano o importare un estratto conto."
+      >
+        <Button onClick={() => navigate('/conti')}>Crea un conto</Button>
+      </EmptyState>
+    );
+  if (!years.length)
+    return (
+      <EmptyState
+        icon={ReceiptText}
+        title="Ancora nessun movimento"
+        description="Qui vedrai entrate e uscite. Aggiungi il primo a mano, oppure importa l’estratto conto della banca."
+      >
+        <Button onClick={onAdd}>
+          <Plus aria-hidden="true" />
+          Aggiungi un movimento
+        </Button>
+        <Button variant="outline" onClick={onImport}>
+          <Upload aria-hidden="true" />
+          Importa un estratto conto
+        </Button>
+      </EmptyState>
+    );
+  const where = period
+    ? `Periodo: ${periodLabel(period, localDate())}.`
+    : query
+      ? 'Ho cercato in tutti i periodi.'
+      : 'Ho guardato in tutti i periodi.';
+  const why = filtered
+    ? ' Ci sono anche altri filtri attivi.'
+    : // Il denaro dei figli è fuori dall'elenco di partenza, e qui va detto.
+      !period && accounts.some((item) => item.child)
+      ? ' I conti dei figli sono a parte: si scelgono nei filtri.'
+      : '';
+  return (
+    <EmptyState
+      icon={query ? Search : ReceiptText}
+      title={query ? `Nessun risultato per «${query}»` : 'Nessun movimento'}
+      description={where + why}
+    >
+      {period ? (
+        <Button onClick={onPeriod}>
+          {query ? 'Cerca in tutti i periodi' : 'Guarda tutti i periodi'}
+        </Button>
+      ) : null}
+      {filtered ? (
+        <Button variant={period ? 'outline' : 'default'} onClick={onFilters}>
+          Togli i filtri
+        </Button>
+      ) : null}
+      {query && !period && !filtered ? (
+        <Button variant="outline" onClick={onQuery}>
+          Cancella la ricerca
+        </Button>
+      ) : null}
+    </EmptyState>
   );
 }

@@ -281,6 +281,104 @@ const hiddenAmounts: Flow = async (page, origin) => {
   await page.getByRole('button', { name: 'Mostra importi' }).first().click();
 };
 
+// --- Movimenti: inizio ---------------------------------------------------
+
+/** Un movimento di due anni fa si trova scrivendone il nome, senza filtri. */
+const findOldMovement: Flow = async (page, origin) => {
+  const [account] = await accounts(page);
+  check(account, 'Ricerca: manca il conto di prova.');
+  const old = new Date();
+  old.setUTCDate(1);
+  old.setUTCMonth(old.getUTCMonth() - 26);
+  await send(page, 'POST', 'transactions', {
+    ...movement(account.id, old.toISOString().slice(0, 10), {
+      description: 'Divano di due anni fa',
+      amount: -500_00,
+    }),
+  });
+  await page.goto(`${origin}/movimenti`);
+  // Si parte dagli ultimi dodici mesi, e c'è scritto.
+  await page
+    .getByRole('button', { name: /^Periodo: Ultimi 12 mesi/ })
+    .waitFor();
+  await page.getByText('Spesa di prova').first().waitFor();
+  const row = page.getByRole('button', { name: /Divano di due anni fa/ });
+  check(!(await row.count()), 'Ricerca: il movimento vecchio si vede già.');
+  const search = page.getByLabel('Cerca nei movimenti');
+  await search.fill('divano');
+  await row.waitFor({ timeout: 15_000 }).catch(() => {
+    throw new Error('Ricerca: il movimento di due anni fa non si trova.');
+  });
+  await page.getByText('Cerco in tutti i periodi · 1 movimento').waitFor();
+  // Un filtro in più può nasconderlo: la pagina propone di toglierlo.
+  await page.goto(`${origin}/movimenti?tipo=eccezionali`);
+  await search.fill('divano');
+  await page.getByRole('button', { name: 'Togli i filtri' }).click();
+  await row.waitFor();
+  // Un periodo nell'indirizzo vale come prima, e si toglie con un tocco.
+  const month = old.toISOString().slice(0, 7);
+  await page.goto(`${origin}/movimenti?periodo=${month}`);
+  await row.waitFor();
+  await page.getByRole('button', { name: /^Togli il periodo/ }).click();
+  await row.waitFor({ state: 'detached' });
+};
+
+/** Di un giroconto si chiede una volta sola, con pulsanti alti almeno 44 punti. */
+const askTransferOnce: Flow = async (page, origin) => {
+  const day = new Date().toISOString().slice(0, 10);
+  const pair = await accounts(page).then(([account]) =>
+    [-90_00, 90_00].map((amount, index) => ({
+      ...movement(account!.id, day, { description: `Bonifico ${index}` }),
+      id: `bonifico-${index}`,
+      hintId: `bonifico-${1 - index}`,
+      hintAccountId: account!.id,
+      amount,
+    })),
+  );
+  // La proposta nasce dalla banca: qui si finge solo la risposta.
+  await page.route('**/api/transactions?*', (route) =>
+    route.fulfill({ json: pair }),
+  );
+  await page.goto(`${origin}/movimenti`);
+  await page.getByText('Bonifico 1').waitFor();
+  for (const name of ['Unisci', 'Non lo è']) {
+    const button = page.getByRole('button', { name, exact: true });
+    const count = await button.count();
+    check(count === 1, `Giroconto: «${name}» compare ${count} volte.`);
+    const height = (await button.boundingBox())?.height ?? 0;
+    check(height >= 44, `Giroconto: «${name}» è alto ${height} punti.`);
+  }
+  await page.unroute('**/api/transactions?*');
+};
+
+/** Senza movimenti la pagina dice cosa fare e lo fa fare. */
+const emptyMovements: Flow = async (page, origin) => {
+  await page.route('**/api/transactions?*', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...((await response.json()) as object), years: [] },
+    });
+  });
+  for (const [button, dialog] of [
+    ['Aggiungi un movimento', 'Nuovo movimento'],
+    ['Importa un estratto conto', 'Importa movimenti'],
+  ] as const) {
+    await page.goto(`${origin}/movimenti`);
+    await page.getByRole('button', { name: button }).click();
+    await page.getByRole('dialog', { name: dialog }).waitFor();
+  }
+  await page.unroute('**/api/transactions?*');
+  await page.unroute('**/api/bootstrap');
+};
+
+const MOVEMENT_FLOWS = [findOldMovement, askTransferOnce, emptyMovements];
+
+// --- Movimenti: fine -----------------------------------------------------
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -366,6 +464,7 @@ async function usable(origin: string) {
       renameKeepsBalance,
       importTwice,
       hiddenAmounts,
+      ...MOVEMENT_FLOWS,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
@@ -400,7 +499,7 @@ try {
     ),
   );
   console.log(
-    'Cash si avvia, è chiuso agli estranei, tutte le sezioni si aprono e i quattro flussi critici tengono.',
+    'Cash si avvia, è chiuso agli estranei, tutte le sezioni si aprono e i flussi critici tengono.',
   );
 } finally {
   for (const { pid } of servers)
