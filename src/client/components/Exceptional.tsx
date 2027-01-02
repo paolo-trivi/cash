@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { ChevronRight, Repeat, Sparkles } from 'lucide-react';
+import { Check, ChevronRight, Repeat, Sparkles } from 'lucide-react';
 import { localDate, nextOccurrence } from '@domain/dates';
 import type { Transaction } from '@domain/model';
 import { exceptionalTransactions } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { EventField } from '@/components/EventField';
+import { Answer, QuestionRow, useQueue } from '@/components/Question';
 import { RecurringDialog } from '@/components/RecurringDialog';
 import { FormDialog, NotesField } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
-import { TransactionRow } from '@/components/TransactionRow';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -35,7 +35,7 @@ export function ExceptionalDialog({
   const [notes, setNotes] = useState('');
   return (
     <FormDialog
-      title={ids.length === 1 ? 'Una volta sola' : 'Segna come eccezionali'}
+      title={ids.length === 1 ? 'Capita di rado' : 'Segna come eccezionali'}
       description="Resta nel saldo, ma non conta in entrate, uscite, medie e budget."
       submitLabel="Conferma"
       onSubmit={async () => {
@@ -62,16 +62,17 @@ export function ExceptionalDialog({
   );
 }
 
-/** Una alla volta: «si ripeterà?» per le spese grandi fuori dalle scadenze. */
+/** Una alla volta: «tornerà?» per le spese grandi fuori dalle scadenze. */
 export function UnusualCard({ items }: { items: Transaction[] }) {
   const { act } = useStore();
+  const queue = useQueue(items);
   // La finestra ricorda la spesa su cui è stata aperta: se l'elenco cambia
   // mentre è aperta, non si salva su un'altra.
   const [open, setOpen] = useState<{
     dialog: 'once' | 'again' | 'edit';
     item: Transaction;
   }>();
-  const item = open?.item ?? items[0];
+  const item = open?.item ?? queue.item;
   if (!item) return null;
   const dialog = open?.dialog;
   const setDialog = (next: 'once' | 'again' | 'edit') =>
@@ -85,30 +86,30 @@ export function UnusualCard({ items }: { items: Transaction[] }) {
     <Card className="min-w-0 gap-2">
       <CardHeader>
         <CardTitle>Questa spesa tornerà?</CardTitle>
-        <CardDescription>
-          Se è stata una volta sola, Cash la toglie dai conteggi.
-          {items.length > 1 ? ` Da decidere: ${items.length}.` : ''}
+        <CardDescription className="col-span-full">
+          È una spesa grande: dillo a Cash, così i conti del mese restano
+          giusti.
         </CardDescription>
+        {queue.skip}
       </CardHeader>
-      <ul>
-        <TransactionRow
-          transaction={item}
-          showDate
-          onOpen={() => setDialog('edit')}
+      <QuestionRow transaction={item} onOpen={() => setDialog('edit')} />
+      <CardContent className="grid grid-cols-1 gap-2">
+        <Answer
+          icon={Sparkles}
+          title="Capita di rado"
+          effect="Resta nel saldo, ma non pesa su uscite, medie e budget."
+          onClick={() => setDialog('once')}
         />
-      </ul>
-      <CardContent className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" onClick={() => setDialog('once')}>
-          <Sparkles aria-hidden="true" />
-          Una volta sola
-        </Button>
-        <Button variant="secondary" onClick={() => setDialog('again')}>
-          <Repeat aria-hidden="true" />
-          Tornerà
-        </Button>
-        <Button
-          variant="ghost"
-          className="col-span-2 text-muted-foreground"
+        <Answer
+          icon={Repeat}
+          title="Si ripete"
+          effect="Diventa una scadenza: Cash aspetta già la prossima."
+          onClick={() => setDialog('again')}
+        />
+        <Answer
+          icon={Check}
+          title="È normale"
+          effect="Conta come le altre spese. Non cambia nulla."
           onClick={() =>
             void act(
               () =>
@@ -121,9 +122,7 @@ export function UnusualCard({ items }: { items: Transaction[] }) {
               'Resta nei conteggi',
             )
           }
-        >
-          È una spesa normale
-        </Button>
+        />
       </CardContent>
       {dialog === 'once' ? (
         <ExceptionalDialog ids={[item.id]} onClose={close} />

@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { HandCoins, Heart, Undo2 } from 'lucide-react';
-import { childDebts, undecidedUses } from '@domain/children';
+import { HandCoins, Heart, Undo2, Wallet } from 'lucide-react';
+import { childDebts } from '@domain/children';
 import type { ChildUse, Transaction } from '@domain/model';
 import { scopeOf } from '@domain/owners';
 import { Amount } from '@/components/Amount';
+import { Answer, QuestionRow, useQueue } from '@/components/Question';
 import { ChoiceField } from '@/components/shared';
 import { TransactionDialog } from '@/components/TransactionDialog';
-import { TransactionRow } from '@/components/TransactionRow';
 import { TransferDialog } from '@/components/TransferDialog';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { api } from '@/lib/api';
+import { childQuestions } from '@/lib/overview';
 import { useStore } from '@/lib/store';
 
 /** Il figlio a cui è intestato il conto e quanto gli si deve restituire. */
@@ -112,18 +113,8 @@ export function ChildUseCard() {
   const { accounts, childMoves, scope, act } = useStore();
   // La finestra ricorda il movimento su cui è stata aperta.
   const [editing, setEditing] = useState<Transaction>();
-  const items = undecidedUses(childMoves, accounts).filter(
-    (item) =>
-      !scope ||
-      [item.accountId, item.transferAccountId].some((id) =>
-        accounts.some(
-          (account) =>
-            account.id === id &&
-            (account.id === scope || scopeOf(account.ownerId) === scope),
-        ),
-      ),
-  );
-  const item = editing ?? items[0];
+  const queue = useQueue(childQuestions(childMoves, accounts, scope));
+  const item = editing ?? queue.item;
   const child = useChildOf(item?.accountId ?? '');
   if (!item || !child) return null;
   const incoming = item.amount > 0;
@@ -145,61 +136,50 @@ export function ChildUseCard() {
             ? `Restituite il prestito a ${child.name}?`
             : `Soldi presi da ${child.name}: come?`}
         </CardTitle>
-        <CardDescription>
+        <CardDescription className="col-span-full">
           {incoming
             ? 'Così Cash sa quanto resta da restituire.'
             : 'Se sono in prestito, Cash ricorda quanto restituire.'}
-          {items.length > 1 ? ` Da decidere: ${items.length}.` : ''}
         </CardDescription>
+        {queue.skip}
       </CardHeader>
-      <ul>
-        <TransactionRow
-          transaction={item}
-          showDate
-          onOpen={() => setEditing(item)}
-        />
-      </ul>
-      <CardContent className="grid grid-cols-2 gap-2">
+      <QuestionRow transaction={item} onOpen={() => setEditing(item)} />
+      <CardContent className="grid grid-cols-1 gap-2">
         {incoming ? (
           <>
-            <Button
-              variant="secondary"
+            <Answer
+              icon={Undo2}
+              title="Sì, restituiti"
+              effect="Scendono i soldi ancora da restituire."
               onClick={choose('repaid', 'Segnati come restituiti')}
-            >
-              <Undo2 aria-hidden="true" />
-              Sì, restituiti
-            </Button>
-            <Button
-              variant="secondary"
+            />
+            <Answer
+              icon={Heart}
+              title="Nuovi risparmi"
+              effect={`Sono in più per ${child.name}: il prestito resta com’è.`}
               onClick={choose('own', 'Segnati come risparmi')}
-            >
-              <Heart aria-hidden="true" />
-              Nuovi risparmi
-            </Button>
+            />
           </>
         ) : (
           <>
-            <Button
-              variant="secondary"
+            <Answer
+              icon={HandCoins}
+              title="In prestito"
+              effect="Cash ricorda quanto resta da restituire."
               onClick={choose('loan', 'Segnati in prestito')}
-            >
-              <HandCoins aria-hidden="true" />
-              In prestito
-            </Button>
-            <Button
-              variant="secondary"
+            />
+            <Answer
+              icon={Heart}
+              title={`Per ${child.name}`}
+              effect={`Spesi per ${child.name}: non c’è nulla da restituire.`}
               onClick={choose('own', `Segnati per ${child.name}`)}
-            >
-              <Heart aria-hidden="true" />
-              <span className="truncate">Per {child.name}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              className="col-span-2 text-muted-foreground"
+            />
+            <Answer
+              icon={Wallet}
+              title="Ripresi"
+              effect="Tornano ai grandi: non si restituiscono."
               onClick={choose('taken', 'Segnati come ripresi')}
-            >
-              Ripresi, non si restituiscono
-            </Button>
+            />
           </>
         )}
       </CardContent>
@@ -238,12 +218,9 @@ export function ChildLoanCard() {
       </CardHeader>
       <ul>
         {debt.moves.toReversed().map((item) => (
-          <TransactionRow
-            key={item.id}
-            transaction={item}
-            showDate
-            onOpen={() => setEditing(item)}
-          />
+          <li key={item.id}>
+            <QuestionRow transaction={item} onOpen={() => setEditing(item)} />
+          </li>
         ))}
       </ul>
       <CardContent>
