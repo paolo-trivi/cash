@@ -19,7 +19,7 @@ import { useStore } from '@/lib/store';
 
 /** Le sezioni che sul telefono non stanno nella barra in basso. */
 export function More() {
-  const { accounts, budgets, categories, counted, me, members, month, year } =
+  const { accounts, budgets, categories, counted, me, members, month } =
     useStore();
   const over = budgetProgress(budgets, counted, categories, month).filter(
     (item) => item.spent > item.budget,
@@ -42,7 +42,7 @@ export function More() {
       TrendingUp,
       'Totale nel tempo e investimenti',
     ],
-    ['/analisi', 'Analisi', ChartColumn, `Andamento e categorie del ${year}`],
+    ['/analisi', 'Analisi', ChartColumn, 'Dove vanno i soldi, mese per mese'],
     [
       '/budget',
       'Budget',

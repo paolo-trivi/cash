@@ -3,6 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { localDate } from '@domain/dates';
 import {
   parsePeriod,
+  type Period,
   periodBetween,
   periodRange,
   quickPeriods,
@@ -13,8 +14,16 @@ import { Button } from '@/components/ui/button';
 import { periodIt } from '@/lib/format';
 import { useStore } from '@/lib/store';
 
-function PeriodDialog({ onClose }: { onClose: () => void }) {
-  const { period, setPeriod } = useStore();
+interface Choice {
+  period: Period;
+  setPeriod: (period: Period) => void;
+}
+
+function PeriodDialog({
+  period,
+  setPeriod,
+  onClose,
+}: Choice & { onClose: () => void }) {
   const [{ from, to }, setRange] = useState(() => periodRange(period));
   return (
     <FormDialog
@@ -67,9 +76,20 @@ function PeriodDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Le frecce passano al periodo vicino; un tocco sul nome apre le altre scelte. */
-export function PeriodPicker() {
-  const { period, setPeriod } = useStore();
+/**
+ * Le frecce passano al periodo vicino; un tocco sul nome apre le altre scelte.
+ * Senza `choice` sceglie il periodo della Panoramica.
+ */
+export function PeriodPicker({
+  choice,
+  name = periodIt,
+}: {
+  choice?: Choice;
+  /** Come si chiama il periodo sul pulsante. */
+  name?: (period: Period) => string;
+}) {
+  const store = useStore();
+  const { period, setPeriod } = choice ?? store;
   const [choosing, setChoosing] = useState(false);
   return (
     <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:rounded-xl max-md:bg-muted/60">
@@ -88,7 +108,7 @@ export function PeriodPicker() {
         onClick={() => setChoosing(true)}
       >
         <span className="sr-only">Periodo: </span>
-        <span aria-live="polite">{periodIt(period)}</span>
+        <span aria-live="polite">{name(period)}</span>
         <CalendarDays aria-hidden="true" className="text-muted-foreground" />
       </Button>
       <Button
@@ -99,7 +119,13 @@ export function PeriodPicker() {
       >
         <ChevronRight aria-hidden="true" />
       </Button>
-      {choosing ? <PeriodDialog onClose={() => setChoosing(false)} /> : null}
+      {choosing ? (
+        <PeriodDialog
+          period={period}
+          setPeriod={setPeriod}
+          onClose={() => setChoosing(false)}
+        />
+      ) : null}
     </div>
   );
 }

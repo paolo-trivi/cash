@@ -8,10 +8,16 @@ import {
   type SankeyLinkProps,
   type SankeyNodeProps,
 } from 'recharts';
-import { Amount, useEuroText } from '@/components/Amount';
+import { Amount, useAmountsHidden, useEuroText } from '@/components/Amount';
+import { SideScroll } from '@/components/SideScroll';
 import type { expenseFlow } from '@domain/summary';
 
 type Flow = ReturnType<typeof expenseFlow>;
+
+/** Oltre, un nome arriverebbe sopra quello della colonna prima. */
+const MAX_NAME = 34;
+const shorten = (name: string) =>
+  name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 1).trimEnd()}…` : name;
 
 function FlowNode({
   x,
@@ -40,7 +46,7 @@ function FlowNode({
         fill="var(--foreground)"
         fontSize={12}
       >
-        {`${payload.name} · ${euro(amount)}`}
+        {`${shorten(payload.name)} · ${euro(amount)}`}
       </Text>
     </Layer>
   );
@@ -63,15 +69,31 @@ function FlowLink(link: SankeyLinkProps) {
 /** Dal totale alle categorie alle sottocategorie, con spessori proporzionali. */
 export function MoneyFlowChart({ flow, label }: { flow: Flow; label: string }) {
   const euro = useEuroText();
+  const hidden = useAmountsHidden();
+  // I nodi collegati al totale sono le categorie, dalla più alta.
+  const top = flow.links
+    .filter((link) => link.source === 0)
+    .slice(0, 3)
+    .map((link) => flow.nodes[link.target]!);
+  const words = hidden
+    ? 'Gli importi sono nascosti.'
+    : `In tutto ${euro(flow.nodes[0]!.amount)}. Le voci più alte: ${top
+        .map((node) => `${node.name} ${euro(node.amount)}`)
+        .join(', ')}.`;
   const leaves = flow.nodes.filter(
     (_, index) => !flow.links.some((link) => link.source === index),
   ).length;
   return (
     <>
-      <div role="img" aria-label={label} className="overflow-x-auto">
-        <div style={{ height: Math.max(280, leaves * 34), minWidth: 860 }}>
+      <SideScroll label="Dove vanno i soldi, scorre di lato">
+        <div
+          role="img"
+          aria-label={`${label}. ${words}`}
+          style={{ height: Math.max(280, leaves * 34), minWidth: 860 }}
+        >
           <ResponsiveContainer initialDimension={{ width: 860, height: 280 }}>
             <Sankey
+              accessibilityLayer={false}
               data={flow}
               // Recharts chiama questa funzione da sé: un hook qui dentro non
               // funzionerebbe, quindi il testo dell'importo arriva da fuori.
@@ -101,7 +123,7 @@ export function MoneyFlowChart({ flow, label }: { flow: Flow; label: string }) {
             </Sankey>
           </ResponsiveContainer>
         </div>
-      </div>
+      </SideScroll>
       {flow.below.length ? (
         <p className="mt-2 text-xs text-muted-foreground">
           Rimborsi più alti delle spese, già tolti dal totale:{' '}
