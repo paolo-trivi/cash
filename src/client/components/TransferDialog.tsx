@@ -3,6 +3,7 @@ import { localDate } from '@domain/dates';
 import type { ChildUse, TransferCreate, TransferResult } from '@domain/model';
 import { plainEuro } from '@domain/money';
 import { api } from '@/lib/api';
+import { amountProblem, descriptionProblem } from '@/lib/fields';
 import { useStore } from '@/lib/store';
 import {
   ChoiceField,
@@ -161,6 +162,7 @@ export function TransferDialog({
           label="Importo (€)"
           value={amount}
           onChange={setAmount}
+          problem={amountProblem(amount)}
           inputMode="decimal"
           placeholder="0,00"
           required
@@ -177,6 +179,7 @@ export function TransferDialog({
         label="Descrizione"
         value={description}
         onChange={setDescription}
+        problem={descriptionProblem(description, 'Risparmi')}
         maxLength={500}
         required
       />

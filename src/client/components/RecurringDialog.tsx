@@ -22,6 +22,7 @@ import {
 } from '@/components/TransactionDialog';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { amountProblem, descriptionProblem } from '@/lib/fields';
 import {
   FREQUENCY_LABELS,
   reminderOptions,
@@ -138,6 +139,7 @@ export function RecurringDialog({
           label="Importo (€)"
           value={amount}
           onChange={setAmount}
+          problem={amountProblem(amount)}
           inputMode="decimal"
           placeholder="0,00"
           required
@@ -148,6 +150,7 @@ export function RecurringDialog({
             label="Descrizione"
             value={description}
             onChange={setDescription}
+            problem={descriptionProblem(description, 'Affitto')}
             maxLength={500}
             placeholder="Affitto, assicurazione, palestra…"
             required

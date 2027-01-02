@@ -1,12 +1,13 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -56,8 +57,34 @@ import { SelectField } from '@/components/ui/selection-field';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useSheetDrag } from '@/hooks/use-sheet-drag';
 import { useUnsaved } from '@/hooks/use-unsaved';
+import { fieldProblem } from '@/lib/fields';
 import { monthIt } from '@/lib/format';
 import { useStore } from '@/lib/store';
+import { revealField } from '@/lib/viewport';
+
+/** Cosa correggere, campo per campo, finché il valore resta quello rifiutato. */
+type Problems = Record<string, { value: string; message: string }>;
+const FieldProblems = createContext<Problems>({});
+
+type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+/** I campi da correggere, dall'alto in basso. */
+const wrongFields = (form: HTMLFormElement) =>
+  [...form.elements].filter(
+    (item): item is FormControl =>
+      (item instanceof HTMLInputElement ||
+        item instanceof HTMLTextAreaElement ||
+        item instanceof HTMLSelectElement) &&
+      !item.validity.valid,
+  );
+const problemOf = (item: FormControl) =>
+  fieldProblem({
+    type: item.type,
+    inputMode: item.inputMode,
+    min: item instanceof HTMLInputElement ? item.min : '',
+    max: item instanceof HTMLInputElement ? item.max : '',
+    message: item.validationMessage,
+    validity: item.validity,
+  });
 
 /** Prima di buttare via ciò che si è scritto. */
 function LeaveDialog({
@@ -124,6 +151,7 @@ export function FormDialog({
   const popup = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [problems, setProblems] = useState<Problems>({});
   const [leaving, setLeaving] = useState(false);
   const { watch, unsaved } = useUnsaved();
   /** Vero se si può chiudere subito; altrimenti, se serve, lo chiede. */
@@ -134,6 +162,32 @@ export function FormDialog({
     return false;
   };
   const drag = useSheetDrag(popup, { mayClose, onClose });
+  /** Il primo campo sbagliato prende il fuoco; gli altri dicono cosa manca. */
+  const check = (form: HTMLFormElement) => {
+    const wrong = wrongFields(form);
+    // Subito a schermo: VoiceOver legge il messaggio insieme al campo.
+    flushSync(() => {
+      setProblems(
+        Object.fromEntries(
+          wrong.map((item) => [
+            item.id,
+            { value: item.value, message: problemOf(item) },
+          ]),
+        ),
+      );
+      // Un campo che non è un `TextField` non ha dove scriverlo.
+      const mute = wrong.find((item) => !('explains' in item.dataset));
+      setError(
+        mute &&
+          [mute.labels?.[0]?.textContent, problemOf(mute)]
+            .filter(Boolean)
+            .join(': '),
+      );
+    });
+    wrong[0]?.focus();
+    revealField(wrong[0]);
+    return !wrong.length;
+  };
   const submit = async () => {
     setPending(true);
     setError(undefined);
@@ -162,10 +216,12 @@ export function FormDialog({
         {/* Titolo e pulsanti restano fermi: scorre solo il contenuto. */}
         <form
           ref={watch}
+          // I messaggi li scrive Cash, sotto i campi.
+          noValidate
           className="flex max-h-[calc(100dvh-max(2rem,env(safe-area-inset-top)+0.5rem)-var(--keyboard,0px))] min-w-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            void submit();
+            if (check(event.currentTarget)) void submit();
           }}
         >
           <DialogHeader
@@ -182,7 +238,7 @@ export function FormDialog({
           </DialogHeader>
           {/* Un punto di margine lascia visibile il contorno dei campi. */}
           <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-4">
-            {children}
+            <FieldProblems value={problems}>{children}</FieldProblems>
           </div>
           {error ? (
             <p
@@ -291,11 +347,14 @@ export function EmptyState({
 export function TextField({
   label,
   description,
+  problem,
   onChange,
   ...input
 }: {
   label: string;
   description?: string;
+  /** Perché questo valore non va: compare sotto il campo quando si salva. */
+  problem?: string;
   value: string;
   onChange: (value: string) => void;
   type?: 'text' | 'date' | 'month' | 'email';
@@ -311,17 +370,38 @@ export function TextField({
   className?: string;
 }) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => field.current?.setCustomValidity(problem ?? ''), [problem]);
+  const found = useContext(FieldProblems)[id];
+  const wrong = found?.value === input.value ? found.message : undefined;
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Input
+        ref={field}
         id={id}
         autoComplete="off"
         data-autofocus={input.autoFocus || undefined}
+        data-explains=""
+        aria-invalid={wrong ? true : undefined}
+        aria-describedby={
+          [wrong && `${id}-problem`, description && `${id}-description`]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
         {...input}
         onChange={(event) => onChange(event.target.value)}
       />
-      {description ? <FieldDescription>{description}</FieldDescription> : null}
+      {wrong ? (
+        <p id={`${id}-problem`} className="text-sm text-destructive">
+          {wrong}
+        </p>
+      ) : null}
+      {description ? (
+        <FieldDescription id={`${id}-description`}>
+          {description}
+        </FieldDescription>
+      ) : null}
     </Field>
   );
 }

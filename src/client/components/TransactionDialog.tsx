@@ -27,6 +27,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import {
+  AMOUNT_PROBLEM,
+  amountProblem,
+  descriptionProblem,
+} from '@/lib/fields';
 import { dateShort } from '@/lib/format';
 import { CategoryIcon, CategoryTag } from '@/lib/icons';
 import { useStore } from '@/lib/store';
@@ -138,8 +143,7 @@ function FrequentCategories({
 
 export const requireCents = (text: string): number => {
   const cents = parseEuro(text);
-  if (!cents || cents < 0)
-    throw new Error('Scrivi un importo maggiore di zero, per esempio 12,50.');
+  if (!cents || cents < 0) throw new Error(AMOUNT_PROBLEM);
   return cents;
 };
 
@@ -504,6 +508,7 @@ export function TransactionDialog({
             label="Importo (€)"
             value={amount}
             onChange={setAmount}
+            problem={synced ? undefined : amountProblem(amount)}
             inputMode="decimal"
             placeholder="0,00"
             required
@@ -516,6 +521,7 @@ export function TransactionDialog({
             label="Descrizione"
             value={description}
             onChange={setDescription}
+            problem={descriptionProblem(description)}
             maxLength={500}
             required
           />
