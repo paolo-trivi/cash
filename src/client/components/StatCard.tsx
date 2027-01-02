@@ -25,6 +25,8 @@ export function StatCard({
   value,
   wide,
   hero,
+  row,
+  action,
   trend,
   children,
 }: {
@@ -34,6 +36,10 @@ export function StatCard({
   /** Sul telefono occupa tutta la riga; `hero` è il numero principale. */
   wide?: boolean;
   hero?: boolean;
+  /** Sul telefono una riga sola: il nome a sinistra, il numero a destra. */
+  row?: boolean;
+  /** Accanto al titolo, per esempio dove si legge di più. */
+  action?: ReactNode;
   /** Linea di tendenza sotto il numero. */
   trend?: number[];
   children?: ReactNode;
@@ -43,7 +49,9 @@ export function StatCard({
     <div
       className={cn(
         'flex min-w-0 flex-col gap-1 p-4 shadow-[-1px_-1px_0_var(--border)] md:gap-1.5',
-        wide && 'max-lg:col-span-2',
+        (wide || row) && 'max-lg:col-span-2',
+        row &&
+          'max-lg:grid max-lg:grid-cols-[1fr_auto] max-lg:items-center max-lg:gap-x-3 max-lg:gap-y-0 max-lg:py-3',
         hero && 'bg-primary/5',
       )}
     >
@@ -53,17 +61,29 @@ export function StatCard({
           aria-hidden="true"
         />
         <span className="min-w-0">{title}</span>
+        {action ? (
+          <span className="ml-auto shrink-0 font-normal">{action}</span>
+        ) : null}
       </div>
       <p
         className={cn(
           'text-xl leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums max-[359px]:text-base sm:text-2xl',
           hero && 'max-lg:text-3xl',
+          row && 'max-lg:row-span-2 max-lg:text-right max-lg:text-xl',
         )}
       >
         {value}
       </p>
       {children ? (
-        <div className="text-xs text-muted-foreground">{children}</div>
+        <div
+          className={cn(
+            'text-xs text-muted-foreground',
+            // Sotto il nome, allineato al testo e non all'icona.
+            row && 'max-lg:col-start-1 max-lg:pl-6',
+          )}
+        >
+          {children}
+        </div>
       ) : null}
       {trend ? <Sparkline values={trend} className="mt-auto pt-1" /> : null}
     </div>

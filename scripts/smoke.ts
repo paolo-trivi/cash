@@ -241,11 +241,12 @@ const hiddenAmounts: Flow = async (page, origin) => {
   const open = async (path: string, text: string) => {
     await page.goto(origin + path);
     await page.getByText(text).filter({ visible: true }).first().waitFor();
+    if (path !== '/analisi') return;
     // Il dettaglio che compare passando sopra le colonne.
-    const bars = page.getByRole('figure', {
-      name: /^Entrate e uscite per mese/,
-    });
-    if (await bars.count()) await bars.first().hover();
+    await page
+      .getByRole('figure', { name: /^Entrate e uscite per mese/ })
+      .first()
+      .hover();
     await page.locator('.recharts-bar-rectangle').first().waitFor();
   };
   const pages: [string, string][] = [
@@ -987,6 +988,75 @@ const spokenCharts: Flow = async (page, origin) => {
 
 // --- Fine gruppo G6 ------------------------------------------------------
 
+// --- Panoramica (gruppo G2) ---
+
+/** Saldo, entrate e uscite si leggono senza scorrere, anche su un telefono piccolo. */
+const firstScreen: Flow = async (page, origin) => {
+  const size = page.viewportSize()!;
+  for (const viewport of [size, { width: 375, height: 667 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(origin);
+    const summary = page.getByRole('group', { name: 'Riepilogo' });
+    await summary.waitFor();
+    const bar = (await page
+      .getByRole('navigation', { name: 'Sezioni' })
+      .boundingBox())!;
+    for (const title of ['Saldo di oggi', 'Entrate', 'Uscite']) {
+      const amount = summary
+        .getByText(title, { exact: true })
+        .locator('xpath=ancestor::div[2]/p');
+      const text = (await amount.textContent()) ?? '';
+      check(/€/.test(text), `Panoramica: «${title}» non ha un importo.`);
+      const box = (await amount.boundingBox())!;
+      check(
+        box.y > 0 && box.y + box.height <= bar.y,
+        `Panoramica: a ${viewport.width}×${viewport.height} «${title}» è a ${Math.round(box.y)} px, fuori dal primo schermo.`,
+      );
+    }
+  }
+  await page.setViewportSize(size);
+};
+
+/** «Da fare» raccoglie le domande in un pannello; senza nulla da fare non c'è. */
+const toDoPanel: Flow = async (page, origin) => {
+  const row = page.getByRole('button', { name: /cos[ae] da controllare/ });
+  const summary = page.getByRole('group', { name: 'Riepilogo' });
+  await page.goto(origin);
+  await summary.waitFor();
+  check(
+    !(await row.count()),
+    'Da fare: la riga c’è anche senza nulla da fare.',
+  );
+  const [account] = await accounts(page);
+  check(account, 'Da fare: manca il conto di prova.');
+  await send(page, 'POST', 'transactions', {
+    ...movement(account.id, new Date().toISOString().slice(0, 10), {
+      description: 'Spesa insolita',
+      amount: -900_00,
+    }),
+  });
+  await page.goto(origin);
+  await row.click();
+  const panel = page.getByRole('dialog', { name: 'Da fare' });
+  await panel.getByText('Questa spesa tornerà?').waitFor();
+  check(
+    /\d{1,2} \p{L}{3} \d{4}/u.test(
+      (await panel
+        .getByRole('button', { name: /Spesa insolita/ })
+        .textContent()) ?? '',
+    ),
+    'Da fare: la domanda non mostra la data intera.',
+  );
+  for (const answer of ['Capita di rado', 'Si ripete', 'È normale'])
+    await panel.getByRole('button', { name: answer }).waitFor();
+  await panel.getByRole('button', { name: 'È normale' }).click();
+  await panel.getByText('Tutto fatto, grazie.').waitFor({ timeout: 15_000 });
+  await panel.getByRole('button', { name: 'Chiudi' }).click();
+  await row.waitFor({ state: 'hidden' });
+};
+
+// --- fine Panoramica (gruppo G2) ---
+
 async function usable(origin: string) {
   const browser = await chromium.launch(
     process.env.CHROMIUM_PATH
@@ -1086,6 +1156,8 @@ async function usable(origin: string) {
       // Gruppo G6.
       analysisStart,
       spokenCharts,
+      firstScreen,
+      toDoPanel,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);

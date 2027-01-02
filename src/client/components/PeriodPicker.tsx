@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { cn } from 'cn';
 import { localDate } from '@domain/dates';
 import {
   parsePeriod,
@@ -91,8 +92,9 @@ export function PeriodPicker({
   const store = useStore();
   const { period, setPeriod } = choice ?? store;
   const [choosing, setChoosing] = useState(false);
+  const label = name(period);
   return (
-    <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:rounded-xl max-md:bg-muted/60">
+    <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:gap-0 max-md:rounded-lg max-md:border max-md:bg-card">
       <Button
         variant="ghost"
         size="icon"
@@ -104,12 +106,25 @@ export function PeriodPicker({
       <Button
         variant="ghost"
         aria-haspopup="dialog"
-        className="min-w-32 max-md:min-w-0 max-md:flex-1 max-md:text-base"
+        className="min-w-32 max-md:min-w-0 max-md:flex-1 max-md:px-0 max-md:text-[0.9375rem]"
         onClick={() => setChoosing(true)}
       >
         <span className="sr-only">Periodo: </span>
-        <span aria-live="polite">{name(period)}</span>
-        <CalendarDays aria-hidden="true" className="text-muted-foreground" />
+        {/* Sul telefono due date lunghe vanno su due righe, una per riga. */}
+        <span
+          aria-live="polite"
+          className={cn(
+            'max-md:min-w-0 max-md:leading-tight max-md:whitespace-normal',
+            label.length > 16 && 'max-md:text-xs',
+          )}
+        >
+          {label.replaceAll(' ', '\u00a0').replace('–\u00a0', '– ')}
+        </span>
+        {/* Sui telefoni stretti il posto è del mese, scritto intero. */}
+        <CalendarDays
+          aria-hidden="true"
+          className="text-muted-foreground max-[389px]:hidden"
+        />
       </Button>
       <Button
         variant="ghost"

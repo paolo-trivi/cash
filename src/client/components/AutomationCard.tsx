@@ -1,15 +1,7 @@
 import { useEffect, useState } from 'react';
 import { cn } from 'cn';
+import { skippedText } from '@domain/bank-health';
 import {
-  dailyLate,
-  HISTORY_DAYS,
-  lostDays,
-  skippedText,
-  STALE_DAYS,
-  staleDays,
-} from '@domain/bank-health';
-import {
-  ArrowLeftRight,
   ChevronRight,
   CornerDownRight,
   CreditCard,
@@ -37,15 +29,18 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import {
+  daysLeft,
+  RENEW_DAYS,
+  sameBalance,
+  stalledFor,
+} from '@/lib/bank-alerts';
 import { dateIt, dateShort, movements } from '@/lib/format';
-import { navigate, useLocation } from '@/lib/router';
+import { useLocation } from '@/lib/router';
 import { useStore } from '@/lib/store';
 
-const RENEW_DAYS = 14;
-const daysLeft = (connection: BankConnection) =>
-  Math.floor((Date.parse(connection.validUntil) - Date.now()) / 86_400_000);
 /** «oggi alle 15:32». D1 scrive l'ora UTC senza fuso. */
-function moment(value: string) {
+export function moment(value: string) {
   const date = new Date(`${value.replace(' ', 'T')}Z`);
   const today = localDate();
   const day = localDate(date);
@@ -63,7 +58,7 @@ function moment(value: string) {
 }
 
 /** Il nome dell'accesso, con la persona se nella stessa banca ce n'è più d'uno. */
-function useConnectionName() {
+export function useConnectionName() {
   const { automation, members } = useStore();
   return ({ bank, memberId }: BankConnection) => {
     const shared =
@@ -71,140 +66,6 @@ function useConnectionName() {
     const owner = members.find((item) => item.id === memberId)?.name;
     return shared && owner ? `${bank} di ${owner}` : bank;
   };
-}
-
-/** Il conto di Cash che dovrebbe avere lo stesso saldo della banca. */
-const sameBalance = (accounts: Account[], row: BankAccount) => {
-  const account = accounts.find((item) => item.id === row.accountId);
-  return account &&
-    row.balance !== null &&
-    (account.kind === 'bank' || account.kind === 'savings')
-    ? account
-    : undefined;
-};
-
-/**
- * Da quanti giorni una banca non si legge, se sono abbastanza da dirlo. Un
- * aggiornamento può mancare senza un errore: la lettura non parte affatto.
- */
-const stalledFor = (connection: BankConnection) => {
-  const days = connection.lastSyncAt
-    ? staleDays(connection.lastSyncAt, localDate())
-    : 0;
-  return days >= STALE_DAYS.at(-1)! ? days : 0;
-};
-
-/** Avvisa quando una banca non si aggiorna più, sta per smettere o non torna. */
-export function AutomationAlert() {
-  const { accounts, automation } = useStore();
-  const nameOf = useConnectionName();
-  const today = localDate();
-  const problems = automation.connections.flatMap((item) => {
-    if (item.lastError) return [`${nameOf(item)}: ${item.lastError}`];
-    const left = daysLeft(item);
-    if (left < RENEW_DAYS)
-      return [
-        left < 0
-          ? `${nameOf(item)}: l’autorizzazione è scaduta.`
-          : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
-      ];
-    const still = stalledFor(item);
-    return still
-      ? [`${nameOf(item)}: non si aggiorna da ${still} giorni.`]
-      : [];
-  });
-  // Chi legge banche e prezzi ogni mattina si è fermato del tutto.
-  const automatic =
-    automation.connections.length > 0 ||
-    accounts.some((item) => item.isin && item.nominal && !item.archived);
-  if (automatic && dailyLate(automation.dailyAt, new Date()))
-    problems.push(
-      `L’aggiornamento del mattino non parte dal ${dateIt(automation.dailyAt!.slice(0, 10))}: banche e prezzi possono essere vecchi.`,
-    );
-  // La banca non ridà i giorni più vecchi: vanno presi da un estratto conto.
-  for (const row of automation.bankAccounts) {
-    const account = accounts.find((item) => item.id === row.accountId);
-    if (account && !account.archived && lostDays(row.syncedTo, today))
-      problems.push(
-        `«${account.name}»: la lettura è ferma dal ${dateIt(row.syncedTo!)} e la banca dà solo gli ultimi ${HISTORY_DAYS} giorni. Importa un estratto conto per i giorni che mancano.`,
-      );
-  }
-  // È la prova che nulla è doppio o manca.
-  for (const row of automation.bankAccounts) {
-    const account = sameBalance(accounts, row);
-    const connection = automation.connections.find(
-      (item) => item.id === row.connectionId,
-    );
-    if (account && !connection?.lastError && account.balance !== row.balance)
-      problems.push(
-        `«${account.name}»: il saldo non coincide con quello della banca.`,
-      );
-  }
-  if (!problems.length) {
-    // Tutto a posto: si dice quando, così un dato vecchio si riconosce.
-    const [oldest] = automation.connections
-      .flatMap((item) => item.lastSyncAt ?? [])
-      .toSorted();
-    return oldest ? (
-      <p className="text-xs text-muted-foreground">
-        Banche lette {moment(oldest)}.
-      </p>
-    ) : null;
-  }
-  const failed = automation.connections.filter(
-    (item) => item.lastError || stalledFor(item),
-  );
-  if (
-    automation.connections.some((item) => item.lastError) &&
-    failed.length < automation.connections.length
-  )
-    problems.push('Le altre banche sono aggiornate.');
-  return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
-    >
-      <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">{problems.join(' ')}</span>
-      <Button variant="outline" size="sm" onClick={() => navigate('/conti')}>
-        Vai ai conti
-      </Button>
-    </div>
-  );
-}
-
-/**
- * I giroconti che Cash non ha unito da solo: non è un guasto, è una domanda.
- * Finché nessuno risponde, i due movimenti contano come un'entrata e un'uscita.
- */
-export function TransferHintsAlert() {
-  const { count, latest } = useStore().transferHints;
-  if (!count || !latest) return null;
-  return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
-    >
-      <ArrowLeftRight aria-hidden="true" className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">
-        {count === 1
-          ? '1 giroconto da confermare'
-          : `${count} giroconti da confermare`}
-        : finché non decidi, contano come entrate e uscite.
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() =>
-          navigate(
-            `/movimenti?tipo=da-confermare&periodo=${latest.slice(0, 4)}`,
-          )
-        }
-      >
-        Controlla
-      </Button>
-    </div>
-  );
 }
 
 /** Se il saldo di Cash è diverso da quello della banca, lo fa combaciare. */
