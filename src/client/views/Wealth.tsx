@@ -32,6 +32,7 @@ import {
   EmptyState,
   FormDialog,
   PageHeader,
+  RoomyStats,
   Segmented,
   TextField,
 } from '@/components/shared';
@@ -114,7 +115,9 @@ function PurchasesDialog({
             if (!amount || amount < 0)
               throw new Error('Scrivi quanto hai pagato, per esempio 980,50.');
             if (nominal === undefined || (nominal !== null && nominal <= 0))
-              throw new Error('Scrivi il nominale, per esempio 1000.');
+              throw new Error(
+                'Scrivi il valore nominale, per esempio 1.000,00.',
+              );
             return { date: row.date || null, nominal, amount };
           });
         await api('PUT', `/accounts/${account.id}/investment`, {
@@ -151,7 +154,7 @@ function PurchasesDialog({
               />
               {quoted ? (
                 <TextField
-                  label="Nominale (€)"
+                  label="Valore nominale (€)"
                   value={row.nominal}
                   onChange={(nominal) => change(index, { nominal })}
                   inputMode="decimal"
@@ -268,15 +271,15 @@ function Row({
   strong?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <dt className={strong ? 'font-medium' : 'text-muted-foreground'}>
         {label}
       </dt>
-      <dd className="text-right font-medium tabular-nums">
-        <Amount cents={cents} plus={plus ?? false} />
-        {hint ? (
-          <span className="ml-2 text-muted-foreground">{hint}</span>
-        ) : null}
+      <dd className="ml-auto flex flex-wrap justify-end gap-x-2 text-right font-medium tabular-nums">
+        <span>
+          <Amount cents={cents} plus={plus ?? false} />
+        </span>
+        {hint ? <span className="text-muted-foreground">{hint}</span> : null}
       </dd>
     </div>
   );
@@ -379,8 +382,8 @@ function Result({
         ) : null}
         {result.missingNominal ? (
           <p>
-            Negli acquisti mancano <Amount cents={result.missingNominal} /> di
-            nominale.
+            Negli acquisti che hai scritto mancano titoli per{' '}
+            <Amount cents={result.missingNominal} /> di valore nominale.
           </p>
         ) : null}
       </div>
@@ -569,46 +572,48 @@ export function WealthView() {
           {error}
         </p>
       ) : null}
-      <StatGroup label="Patrimonio">
-        <StatCard
-          wide
-          hero
-          title="Patrimonio"
-          icon={ChartLine}
-          value={<Amount cents={now.net} living />}
-        >
-          {change('net')}
-        </StatCard>
-        <StatCard
-          wide
-          title="Disponibile"
-          icon={WalletCards}
-          value={<Amount cents={now.available} />}
-        >
-          {change('available')}
-        </StatCard>
-        <StatCard
-          title="Investimenti"
-          icon={TrendingUp}
-          value={<Half cents={now.investments} />}
-        >
-          {change('investments')}
-        </StatCard>
-        <StatCard
-          title="Mutui e prestiti"
-          icon={House}
-          value={<Half cents={now.debts} />}
-        >
-          {change('debts')}
-        </StatCard>
-      </StatGroup>
+      <RoomyStats>
+        <StatGroup label="Patrimonio">
+          <StatCard
+            wide
+            hero
+            title="Patrimonio"
+            icon={ChartLine}
+            value={<Amount cents={now.net} living />}
+          >
+            {change('net')}
+          </StatCard>
+          <StatCard
+            wide
+            title="Saldo di oggi"
+            icon={WalletCards}
+            value={<Amount cents={now.available} />}
+          >
+            {change('available')}
+          </StatCard>
+          <StatCard
+            title="Investimenti"
+            icon={TrendingUp}
+            value={<Half cents={now.investments} />}
+          >
+            {change('investments')}
+          </StatCard>
+          <StatCard
+            title="Mutui e prestiti"
+            icon={House}
+            value={<Half cents={now.debts} />}
+          >
+            {change('debts')}
+          </StatCard>
+        </StatGroup>
+      </RoomyStats>
       <ChildrenCard />
       <ChildLoanCard />
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Patrimonio nel tempo</CardTitle>
           <CardDescription>
-            Conti e investimenti, meno i debiti
+            Il saldo con gli investimenti, meno i debiti
             {history.points.length > 1
               ? `, dal ${dateIt(then.date)} a oggi`
               : ''}
@@ -623,7 +628,7 @@ export function WealthView() {
                 date: item.date,
                 value: item.net,
                 details: [
-                  ['Disponibile', item.available],
+                  ['Saldo', item.available],
                   ['Investimenti', item.investments],
                   ['Debiti', item.debts],
                 ],

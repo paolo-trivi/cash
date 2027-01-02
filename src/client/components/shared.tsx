@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
+  Plus,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -459,6 +460,31 @@ export function ChoiceField({
 }
 
 /** Poche alternative sempre in vista: un tocco invece di un menu. */
+/**
+ * Con le scritte molto ingrandite (i limiti sono in `rem`, quindi le seguono)
+ * i numeri di `StatGroup` stanno uno sotto l'altro, interi e dentro il riquadro.
+ */
+export function RoomyStats({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="@container min-w-0">
+      <div
+        className={cn(
+          '@max-[15rem]:[&_[role=group]>div]:grid-cols-1 @max-[15rem]:[&_[role=group]>div>div]:col-span-1 @max-[15rem]:[&_[role=group]>div>div>p]:text-[10cqw] @max-[15rem]:[&_[role=group]>div>div>p]:whitespace-nowrap',
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function Segmented<T extends string>({
   label,
   hideLabel,
@@ -488,7 +514,7 @@ export function Segmented<T extends string>({
         {options.map((option) => (
           <label
             key={option.value}
-            className="grid cursor-pointer min-w-0 place-items-center rounded-md px-1 text-sm font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.75rem] dark:has-checked:bg-secondary"
+            className="grid cursor-pointer min-w-0 place-items-center rounded-md px-1 text-[min(0.875rem,5vw)] font-medium text-muted-foreground transition-colors select-none has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-ring max-md:h-[2.75rem] dark:has-checked:bg-secondary"
           >
             <input
               type="radio"
@@ -574,8 +600,9 @@ export function MonthPicker() {
       >
         <ChevronLeft aria-hidden="true" />
       </Button>
+      {/* Con il testo ingrandito va a capo, invece di spingere fuori la freccia. */}
       <span
-        className="min-w-32 text-center text-sm font-medium max-md:text-base"
+        className="min-w-0 flex-1 text-center text-sm font-medium max-md:text-base max-md:leading-tight md:min-w-32"
         aria-live="polite"
       >
         {monthIt(month)}
@@ -617,7 +644,8 @@ export const HeaderSlot = createContext<HTMLElement | null>(null);
 
 /**
  * Titolo, filtri e azioni della sezione. Sul telefono il titolo sta
- * nell'intestazione fissa, con le azioni come icona o menu.
+ * nell'intestazione fissa, con «+» se l'unica azione è aggiungere, altrimenti
+ * con il menu «…».
  */
 export function PageHeader({
   title,
@@ -646,22 +674,23 @@ export function PageHeader({
         </div>
       </div>
     );
-  const [only] = actions;
-  const Icon = only && actions.length === 1 ? only.icon : Ellipsis;
+  // Da sola un'icona si capisce solo se è «+»: il resto sta in un menu, con le
+  // parole.
+  const add =
+    actions.length === 1 && actions[0]!.icon === Plus ? actions[0] : undefined;
+  const Icon = add ? Plus : Ellipsis;
   return (
     <>
       {children}
-      {only && slot
+      {actions.length && slot
         ? createPortal(
             <Button
               variant="ghost"
               size="icon"
-              aria-label={actions.length === 1 ? only.label : 'Altre azioni'}
-              aria-haspopup={actions.length === 1 ? undefined : 'dialog'}
-              disabled={actions.length === 1 && only.disabled}
-              onClick={
-                actions.length === 1 ? only.onClick : () => setMenu(true)
-              }
+              aria-label={add ? add.label : 'Altre azioni'}
+              aria-haspopup={add ? undefined : 'dialog'}
+              disabled={add?.disabled}
+              onClick={add ? add.onClick : () => setMenu(true)}
             >
               <Icon aria-hidden="true" className="size-5" />
             </Button>,

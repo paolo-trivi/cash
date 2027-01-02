@@ -179,9 +179,14 @@ function RegisterStep({
   const details = bankAppDetails(window.location.origin, email.trim());
   const submit = async (): Promise<false> => {
     if (mode === 'file') {
-      if (!file) throw new Error('Scegli il file della chiave.');
+      if (!file)
+        throw new Error(
+          'Scegli il file della chiave: il nome finisce con «.pem».',
+        );
       if (file.size > 10_000)
-        throw new Error('Il file è troppo grande per essere una chiave.');
+        throw new Error(
+          'Questo file è troppo grande per essere una chiave: scegli quello che finisce con «.pem».',
+        );
       // Enable Banking dà al file il nome del codice dell'app.
       await api('PUT', '/bank/app', {
         appId: appId.trim() || /^[\da-f-]{36}/i.exec(file.name)?.[0] || '',
@@ -255,7 +260,7 @@ function RegisterStep({
             </FieldLabel>
             <Textarea
               id={commandId}
-              className="max-h-28 font-mono text-xs"
+              className="max-h-28 font-mono md:text-xs"
               value={command}
               onChange={(event) => setCommand(event.target.value)}
               placeholder="curl -X POST -H …"

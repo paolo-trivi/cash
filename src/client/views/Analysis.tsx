@@ -37,7 +37,7 @@ import { ExceptionalCard } from '@/components/Exceptional';
 import { MoneyFlowChart } from '@/components/MoneyFlowChart';
 import { PeriodPicker } from '@/components/PeriodPicker';
 import { ExchangeCard, PersonPicker } from '@/components/PersonView';
-import { EmptyState, PageHeader } from '@/components/shared';
+import { EmptyState, PageHeader, RoomyStats } from '@/components/shared';
 import { SideScroll } from '@/components/SideScroll';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { Button } from '@/components/ui/button';
@@ -130,13 +130,15 @@ function usePeriodTransactions(period: Period) {
 function SliceList({ slices, total }: { slices: Slice[]; total: number }) {
   const { categories } = useStore();
   return (
-    <ul className="grid grid-cols-1 gap-1">
+    <ul className="@container grid grid-cols-1 gap-1">
       {slices.map((slice) => {
         const row = (
           <span className="grid min-h-11 grid-cols-1 gap-1.5 py-1.5">
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 @max-[14rem]:flex-wrap">
               <CategoryTile categories={categories} id={slice.id} />
-              <span className="min-w-0 flex-1 truncate">{slice.name}</span>
+              <span className="min-w-0 flex-1 truncate @max-[14rem]:basis-24">
+                {slice.name}
+              </span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {percent(slice.amount, total)}
               </span>
@@ -314,45 +316,45 @@ export function Analysis() {
   return (
     <>
       {header}
-      <StatGroup label={`Riepilogo ${dates}`}>
-        <StatCard
-          title="Entrate"
-          icon={ArrowDownLeft}
-          value={<Amount cents={sum.income} />}
-        />
-        <StatCard
-          title="Uscite"
-          icon={ArrowUpRight}
-          value={<Amount cents={sum.expense} />}
-        />
-        <StatCard
-          title="Risparmio"
-          icon={Scale}
-          value={<Amount cents={sum.net} />}
-        />
-        <StatCard
-          title="Media al mese"
-          icon={CalendarDays}
-          value={
-            <Amount
-              cents={Math.round(sum.expense / Math.max(1, activeMonths))}
-            />
-          }
-        >
-          Uscite, su {activeMonths === 1 ? '1 mese' : `${activeMonths} mesi`}{' '}
-          con movimenti
-        </StatCard>
-      </StatGroup>
+      <RoomyStats>
+        <StatGroup label={`Riepilogo ${dates}`}>
+          <StatCard
+            title="Entrate"
+            icon={ArrowDownLeft}
+            value={<Amount cents={sum.income} />}
+          />
+          <StatCard
+            title="Uscite"
+            icon={ArrowUpRight}
+            value={<Amount cents={sum.expense} />}
+          />
+          <StatCard
+            title="Risparmio"
+            icon={Scale}
+            value={<Amount cents={sum.net} />}
+          />
+          <StatCard
+            title="Media al mese"
+            icon={CalendarDays}
+            value={
+              <Amount
+                cents={Math.round(sum.expense / Math.max(1, activeMonths))}
+              />
+            }
+          >
+            Uscite, su {activeMonths === 1 ? '1 mese' : `${activeMonths} mesi`}{' '}
+            con movimenti
+          </StatCard>
+        </StatGroup>
+      </RoomyStats>
       {exceptional ? (
         <>
-          {/* Sul telefono la scritta, che si tocca come la casella, è alta 44 px. */}
-          <div className="max-md:[&_label]:min-h-11">
-            <CheckField
-              label="Conta anche le spese e le entrate eccezionali"
-              checked={everything}
-              onChange={setEverything}
-            />
-          </div>
+          <CheckField
+            label="Conta anche le eccezionali"
+            hint="Spese ed entrate fuori dal solito, come un trasloco: di norma restano a parte."
+            checked={everything}
+            onChange={setEverything}
+          />
           {everything ? null : (
             <ExceptionalCard
               transactions={own}

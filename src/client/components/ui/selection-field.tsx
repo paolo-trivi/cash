@@ -60,11 +60,12 @@ export function SelectField({
   readOnly,
   disabled,
   onValueChange,
+  size,
   ...triggerProps
 }: SelectionProps) {
   // Sul telefono si usa il menu del sistema, più comodo e già accessibile.
   if (useIsMobile()) {
-    const { className, size, ...rest } = triggerProps;
+    const { className, ...rest } = triggerProps;
     return (
       <span className={cn('relative inline-flex min-w-0', className)}>
         <select
@@ -75,10 +76,8 @@ export function SelectField({
           value={value === undefined ? undefined : String(value)}
           defaultValue={defaultValue}
           onChange={(event) => onValueChange?.(event.target.value)}
-          className={cn(
-            'h-[2.75rem] w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent pr-9 pl-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30',
-            size === 'sm' && 'text-sm',
-          )}
+          // Mai sotto i 16 px: iPhone ingrandirebbe la pagina.
+          className="h-[2.75rem] w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent pr-9 pl-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
         >
           {options.map((option) => (
             <option
@@ -113,6 +112,7 @@ export function SelectField({
     >
       <SelectTrigger
         {...triggerProps}
+        size={size}
         className={cn('min-w-0', triggerProps.className)}
       >
         <SelectValue />

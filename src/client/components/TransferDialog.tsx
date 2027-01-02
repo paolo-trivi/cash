@@ -64,8 +64,8 @@ export function TransferDialog({
         title="Trasferimento salvato"
         description={
           linked.length > 1
-            ? 'Questi movimenti c’erano già: ora sono i due lati del trasferimento e non contano fra entrate e uscite.'
-            : 'Questo movimento c’era già: ora fa parte del trasferimento e non conta fra entrate e uscite.'
+            ? 'Questi movimenti c’erano già: ora sono l’uscita e l’entrata del trasferimento, e non contano nei totali.'
+            : 'Questo movimento c’era già: ora fa parte del trasferimento e non conta nei totali.'
         }
         submitLabel="Va bene"
         hideCancel
@@ -116,7 +116,7 @@ export function TransferDialog({
   return (
     <FormDialog
       title="Nuovo trasferimento"
-      description="Sposta denaro fra due conti senza contarlo come entrata o uscita."
+      description="Uno spostamento tra i tuoi conti: non conta come entrata né come uscita."
       disabled={accounts.length < 2}
       onSubmit={async () => {
         const result = await api<TransferResult>('POST', '/transfers', {
@@ -155,9 +155,11 @@ export function TransferDialog({
       onClose={onClose}
     >
       {accounts.length < 2 ? (
-        <p role="alert">Servono almeno due conti attivi.</p>
+        <p role="alert">
+          Per un trasferimento servono due conti: creane un altro in Conti.
+        </p>
       ) : null}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <ChoiceField
           label="Dal conto"
           options={accounts}

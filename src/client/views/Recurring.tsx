@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CalendarPlus,
   ChevronRight,
+  Plus,
   Repeat,
   TrendingUp,
   Users,
@@ -407,7 +408,7 @@ export function RecurringView() {
         actions={[
           {
             label: 'Nuova scadenza',
-            icon: CalendarPlus,
+            icon: Plus,
             onClick: () => setDialog({}),
           },
         ]}

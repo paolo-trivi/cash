@@ -15,7 +15,7 @@ import {
 } from '@domain/tax-refunds';
 import { Amount } from '@/components/Amount';
 import { ShareBar } from '@/components/charts';
-import { EmptyState, PageHeader } from '@/components/shared';
+import { EmptyState, PageHeader, RoomyStats } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { TaxReturnDialog } from '@/components/TaxReturnDialog';
 import { Button } from '@/components/ui/button';
@@ -133,35 +133,37 @@ export function TaxRefunds() {
       ) : null}
       {next && last ? (
         <>
-          <StatGroup label="Rimborsi futuri">
-            <StatCard
-              title={`Nel ${next.year}`}
-              icon={CalendarCheck}
-              value={<Amount cents={next.total} />}
-              wide
-              hero
-            >
-              dalle spese già fatte
-            </StatCard>
-            <StatCard
-              title="Ancora da ricevere"
-              icon={PiggyBank}
-              value={
-                <Amount
-                  cents={forecast.reduce((all, item) => all + item.total, 0)}
-                />
-              }
-            >
-              in tutto
-            </StatCard>
-            <StatCard
-              title="Ultimo anno"
-              icon={CalendarRange}
-              value={last.year}
-            >
-              <Amount cents={last.total} /> in quell’anno
-            </StatCard>
-          </StatGroup>
+          <RoomyStats className="lg:[&_[role=group]>div]:grid-cols-3">
+            <StatGroup label="Rimborsi futuri">
+              <StatCard
+                title={`Nel ${next.year}`}
+                icon={CalendarCheck}
+                value={<Amount cents={next.total} />}
+                wide
+                hero
+              >
+                dalle spese già fatte
+              </StatCard>
+              <StatCard
+                title="Ancora da ricevere"
+                icon={PiggyBank}
+                value={
+                  <Amount
+                    cents={forecast.reduce((all, item) => all + item.total, 0)}
+                  />
+                }
+              >
+                in tutto
+              </StatCard>
+              <StatCard
+                title="Ultimo anno"
+                icon={CalendarRange}
+                value={last.year}
+              >
+                <Amount cents={last.total} /> in quell’anno
+              </StatCard>
+            </StatGroup>
+          </RoomyStats>
           <Card className="gap-0 pb-0">
             <CardHeader className="border-b">
               <CardTitle>Anno per anno</CardTitle>
@@ -194,8 +196,11 @@ export function TaxRefunds() {
                   {shown === year ? (
                     <ul className="grid gap-2 px-4 pb-3 text-sm">
                       {sources.map((item, index) => (
-                        <li key={index} className="flex justify-between gap-3">
-                          <span className="min-w-0">
+                        <li
+                          key={index}
+                          className="flex flex-wrap justify-between gap-x-3"
+                        >
+                          <span className="min-w-0 flex-1 basis-32">
                             <span className="block">
                               {item.description}
                               {item.year ? ` ${item.year}` : ''}
@@ -212,7 +217,7 @@ export function TaxRefunds() {
                                 .join(' · ')}
                             </span>
                           </span>
-                          <span className="shrink-0 tabular-nums">
+                          <span className="ml-auto shrink-0 tabular-nums">
                             <Amount cents={item.amount} />
                           </span>
                         </li>
@@ -243,10 +248,10 @@ export function TaxRefunds() {
                 <li key={item.id}>
                   <button
                     type="button"
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none focus-visible:bg-muted hover:bg-muted/40"
+                    className="flex w-full flex-wrap items-center gap-x-3 px-4 py-3 text-left outline-none focus-visible:bg-muted hover:bg-muted/40"
                     onClick={() => setEditing(item)}
                   >
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 basis-32">
                       <span className="sr-only">Modifica </span>
                       <span className="block font-medium">
                         {name(item.memberId)}, {item.year}
@@ -259,7 +264,7 @@ export function TaxRefunds() {
                       </span>
                     </span>
                     {item.refund === null ? null : (
-                      <span className="shrink-0 text-right">
+                      <span className="ml-auto shrink-0 text-right">
                         <span className="block font-medium tabular-nums">
                           <Amount cents={item.refund} />
                         </span>

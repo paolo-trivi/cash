@@ -33,7 +33,9 @@ async function parseFile(file: File): Promise<Parsed> {
       statement: parseWorkbook(await readWorkbook(await file.arrayBuffer())),
     };
   if (!/\.csv$/i.test(fileName))
-    throw new Error('Scegli un file .xlsx o .csv.');
+    throw new Error(
+      'Cash non legge questo tipo di file: scegli quello Excel (.xlsx) o CSV (.csv) scaricato dalla banca.',
+    );
   const text = await file.text();
   return isRevolutCsv(text)
     ? { fileName, kind: 'bank', statement: parseRevolutCsv(text, fileName) }
@@ -61,7 +63,9 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       const count =
         next.kind === 'bank' ? next.statement.rows.length : next.rows.length;
       if (!count)
-        throw new Error('Il file non contiene movimenti da importare.');
+        throw new Error(
+          'Nel file non ci sono movimenti: controlla di aver scelto quello giusto.',
+        );
       if (count > MAX_IMPORT_ROWS)
         throw new Error(
           `Il file ha più di ${MAX_IMPORT_ROWS} movimenti: dividilo in periodi più brevi.`,
@@ -132,7 +136,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   return (
     <FormDialog
       title="Importa movimenti"
-      description="Estratti Excel di Fineco e Intesa Sanpaolo, CSV di Revolut o CSV esportato da Cash. I movimenti già presenti non si ripetono."
+      description="Scegli il file scaricato dalla banca: Excel per Fineco e Intesa Sanpaolo, CSV per Revolut. Va bene anche un file esportato da Cash. I movimenti già presenti non si ripetono."
       submitLabel={
         rows.length ? `Importa ${movements(rows.length)}` : 'Importa'
       }
@@ -167,7 +171,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           onChange={(event) => void choose(event.target.files?.[0])}
         />
         <FieldDescription>
-          Il file si legge nel browser: a Cash arrivano solo i movimenti.
+          Il file resta su questo dispositivo: a Cash arrivano solo i movimenti.
         </FieldDescription>
       </Field>
       {error ? (
@@ -182,7 +186,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               label={
                 statement
                   ? `Conto ${statement.bank}`
-                  : 'Conto per le righe senza conto'
+                  : 'Conto per i movimenti che non ne hanno uno'
               }
               options={[
                 { value: '', label: 'Scegli il conto…' },
@@ -194,8 +198,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           ) : null}
           {unknownAccounts.size ? (
             <p role="alert" className="text-destructive">
-              Conti da creare prima di importare:{' '}
-              {[...unknownAccounts].join(', ')}.
+              In Cash mancano questi conti. Creali prima in Conti, con lo stesso
+              nome: {[...unknownAccounts].join(', ')}.
             </p>
           ) : null}
           <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
@@ -215,12 +219,15 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             ))}
             {unknownCategories.size ? (
               <li>
-                Categorie sconosciute, da assegnare dopo:{' '}
+                Categorie che in Cash non ci sono, da scegliere dopo:{' '}
                 {[...unknownCategories].join(', ')}
               </li>
             ) : null}
             {unknownMembers.size ? (
-              <li>Persone sconosciute: {[...unknownMembers].join(', ')}</li>
+              <li>
+                Persone che in Cash non ci sono:{' '}
+                {[...unknownMembers].join(', ')}
+              </li>
             ) : null}
           </ul>
           <ul

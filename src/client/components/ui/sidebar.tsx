@@ -207,7 +207,9 @@ function Sidebar({
             : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon)',
         )}
       />
-      <div
+      {/* Anche il logo e il saluto stanno dentro: così nulla resta fuori zona. */}
+      <nav
+        aria-label="Sezioni"
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
@@ -227,7 +229,7 @@ function Sidebar({
         >
           {children}
         </div>
-      </div>
+      </nav>
     </div>
   );
 }

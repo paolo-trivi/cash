@@ -457,7 +457,7 @@ const editAccount: Flow = async (page, origin) => {
 
   await page.getByRole('button', { name: `Modifica ${name}` }).click();
   await balance.fill('5.000,10');
-  await dialog.getByText('Archiviato: non si propone').click();
+  await dialog.getByText('Archiviato', { exact: true }).click();
   await save();
   check(
     (await current()) === 5_000_10,
@@ -563,32 +563,117 @@ const bigText: Flow = async (page, origin) => {
   await page.setViewportSize(size);
 };
 
-/** Le zone da toccare di queste pagine sono alte e larghe almeno 44 px. */
+/**
+ * Le zone che il dito prende davvero, con meno di 44 px di lato: dal centro di
+ * ogni comando si cammina finché risponde ancora lui. Così contano anche la
+ * riga di un interruttore e i bordi invisibili attorno a una casella.
+ * In più i campi con il testo sotto i 16 px: iPhone ingrandirebbe la pagina.
+ */
+const smallAreas = async (page: Page) => {
+  // Dopo l'apertura: il logo, e il suo scivolare al suo posto, coprono tutto.
+  for (let i = 0; i < 50; i++) {
+    const open = await page.evaluate<boolean>(`(() => {
+      const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      return !!top && top !== document.documentElement && !top.closest('.cash-intro');
+    })()`);
+    if (open) break;
+    await sleep(100);
+  }
+  // Pannelli e avvisi si misurano da fermi.
+  await sleep(400);
+  // Come testo: questo file si compila senza i tipi del browser.
+  return page.evaluate<string>(`(() => {
+    const root =
+      [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].at(-1) ??
+      document.body;
+    const name = (item) =>
+      item.ariaLabel || item.labels?.[0]?.textContent || item.textContent.trim() || item.tagName;
+    const found = [];
+    for (const item of root.querySelectorAll(
+      'a[href], button, select, input, textarea, summary, label:has(input), [role="switch"], [role="checkbox"]',
+    )) {
+      const style = getComputedStyle(item);
+      let box = item.getBoundingClientRect();
+      if (box.width < 2 || box.height < 2 || style.visibility === 'hidden' ||
+          style.opacity === '0' || item.closest('[aria-hidden="true"], [inert]')) continue;
+      if (item.matches('input:not([type="checkbox"], [type="radio"]), select, textarea') &&
+          parseFloat(style.fontSize) < 16)
+        found.push('testo piccolo in ' + name(item));
+      if (box.width >= 43.5 && box.height >= 43.5) continue;
+      item.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      box = item.getBoundingClientRect();
+      const mine = (hit) => hit && (item.contains(hit) ||
+        [...(item.labels ?? [])].some((label) => label.contains(hit)));
+      const walk = (x, y) => {
+        let steps = 0;
+        while (steps < 60 && mine(document.elementFromPoint(
+          box.x + box.width / 2 + x * (steps + 1),
+          box.y + box.height / 2 + y * (steps + 1),
+        ))) steps++;
+        return steps;
+      };
+      const width = walk(-1, 0) + walk(1, 0) + 1;
+      const height = walk(0, -1) + walk(0, 1) + 1;
+      if (width < 43.5 || height < 43.5)
+        found.push(name(item) + ' (' + width + ' × ' + height + ')');
+    }
+    return [...new Set(found)].join(', ');
+  })()`);
+};
+
+/** In ogni sezione e nei pannelli principali si tocca bene, con il dito. */
 const touchAreas: Flow = async (page, origin) => {
   // Con le notifiche bloccate le scelte dei promemoria non compaiono.
   await page.context().grantPermissions(['notifications'], { origin });
   for (const [path, text] of [
-    ['/altro', 'Il tuo profilo'],
+    ['/', 'Saldo di oggi'],
+    ['/movimenti', 'Movimenti'],
+    ['/analisi', 'Entrate e uscite'],
     ['/budget', 'Nessun budget'],
-    ['/categorie', 'Regole automatiche'],
-    ['/notifiche', 'Quanto prima'],
+    ['/scadenze', 'Scadenze'],
     ['/rimborsi', 'Quanto deve ancora tornare?'],
+    ['/conti', 'Banche collegate'],
+    ['/patrimonio', 'Patrimonio nel tempo'],
+    ['/categorie', 'Regole automatiche'],
+    ['/famiglia', 'Famiglia'],
+    ['/notifiche', 'Quanto prima'],
+    ['/altro', 'Il tuo profilo'],
   ]) {
     await page.goto(origin + path);
-    await page.getByText(text!, { exact: true }).first().waitFor();
-    const small = await page.evaluate<string>(`
-      [...document.querySelectorAll(
-        'main a, main button, main select, main label:has(input), header button',
-      )]
-        .filter((item) => {
-          const { width, height } = item.getBoundingClientRect();
-          // L'interruttore è piccolo, ma si tocca la riga intera.
-          return width && !item.closest('label:has([role="switch"]) *') &&
-            (width < 43.5 || height < 43.5);
-        })
-        .map((item) => item.ariaLabel || item.textContent)
-        .join(', ')`);
+    await page
+      .getByText(text!, { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor();
+    const small = await smallAreas(page);
     check(!small, `${path}: meno di 44 px per ${small}.`);
+  }
+  for (const [path, title, ...steps] of [
+    ['/', 'Nuovo movimento', 'Nuovo movimento'],
+    ['/', 'Importa movimenti', 'Altre azioni', 'Importa un estratto conto'],
+    ['/scadenze', 'Nuova scadenza', 'Nuova scadenza'],
+    ['/conti', 'Nuovo conto', 'Altre azioni', 'Nuovo conto'],
+    ['/conti', 'Prepara Cash', 'Altre azioni', 'Collega una banca'],
+    ['/categorie', 'Nuova categoria', 'Nuova categoria'],
+    ['/categorie', 'Nuova regola', 'Nuova regola'],
+    ['/budget', 'Nuovo budget', 'Nuovo budget'],
+  ]) {
+    await page.goto(origin + path);
+    for (const step of steps)
+      await page
+        .getByRole('button', { name: step, exact: true })
+        .filter({ visible: true })
+        .first()
+        .click();
+    const panel = page.getByRole('dialog', { name: title! });
+    await panel.waitFor();
+    // Aperte le spunte, compaiono altri campi.
+    const unusual = panel.getByRole('checkbox', {
+      name: 'Spesa fuori dal solito',
+    });
+    if (await unusual.count()) await unusual.click();
+    const small = await smallAreas(page);
+    check(!small, `«${title}»: meno di 44 px per ${small}.`);
   }
   // Toccare la scritta accende e spegne, una volta sola.
   await page.goto(`${origin}/notifiche`);
@@ -989,6 +1074,84 @@ const spokenCharts: Flow = async (page, origin) => {
 // --- Fine gruppo G6 ------------------------------------------------------
 
 // --- Panoramica (gruppo G2) ---
+
+// Gruppo N3: rifiniture.
+
+/** Con VoiceOver si salta da un riquadro all'altro: i titoli sono intestazioni. */
+const realHeadings: Flow = async (page, origin) => {
+  for (const [path, title, blocks] of [
+    ['/', 'Panoramica', ['Prossime scadenze', 'Dove vanno i soldi']],
+    ['/analisi', 'Analisi', ['Entrate e uscite', 'Chi ha pagato']],
+  ] as const) {
+    await page.goto(origin + path);
+    for (const name of blocks)
+      await page
+        .getByRole('heading', { level: 2, name, exact: true })
+        .waitFor()
+        .catch(() => {
+          throw new Error(`${path}: «${name}» non è un'intestazione.`);
+        });
+    const pages = await page.getByRole('heading', { level: 1 }).allInnerTexts();
+    check(
+      pages.join() === title,
+      `${path}: un solo titolo di pagina, non «${pages.join(', ')}».`,
+    );
+  }
+};
+
+/** Le spunte hanno un nome corto e una spiegazione, che si legge e si tocca. */
+const plainWords: Flow = async (page, origin) => {
+  await page.goto(`${origin}/scadenze`);
+  // Sul telefono «+» aggiunge: la scritta c'è solo per chi ascolta.
+  await page.getByRole('button', { name: 'Nuova scadenza' }).first().click();
+  const end = page.getByLabel('Finisce il (facoltativo)', { exact: true });
+  await end.waitFor();
+  await page.getByText('Lascia vuoto se non ha una fine.').waitFor();
+  check(
+    (await end.getAttribute('type')) === 'date',
+    'Scadenza: «Finisce il» non è una data.',
+  );
+
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Nuovo movimento' }).first().click();
+  const skip = page.getByRole('checkbox', {
+    name: 'Non contare nei totali',
+    exact: true,
+  });
+  await page.getByText('Resta nel saldo e nell’elenco').click();
+  check(
+    await skip.isChecked(),
+    'Nuovo movimento: toccando la spiegazione la spunta non cambia.',
+  );
+  const description = await skip.getAttribute('aria-describedby');
+  check(
+    description &&
+      (await page.locator(`[id="${description}"]`).innerText()).includes(
+        'non conta in nessun totale',
+      ),
+    'Nuovo movimento: la spiegazione non è collegata alla spunta.',
+  );
+};
+
+/** Con il testo al doppio il mese non spinge fuori la freccia dopo. */
+const bigMonth: Flow = async (page, origin) => {
+  await page.goto(`${origin}/budget`);
+  const next = page.getByRole('button', { name: 'Mese successivo' });
+  await next.waitFor();
+  await page.addStyleTag({
+    content: 'html { font-size: 200% !important }',
+  });
+  const box = await next.boundingBox();
+  const width = page.viewportSize()!.width;
+  check(
+    box && box.x + box.width <= width,
+    'Budget, testo al doppio: la freccia del mese dopo è fuori dallo schermo.',
+  );
+};
+
+const FINISHING_FLOWS = [realHeadings, plainWords, bigMonth];
+
+// Fine del gruppo N3.
 
 /** Senza conti la Panoramica accoglie e propone le due strade per partire. */
 const welcome: Flow = async (page, origin) => {
@@ -1491,6 +1654,7 @@ async function usable(origin: string) {
       // Gruppo G6.
       analysisStart,
       spokenCharts,
+      ...FINISHING_FLOWS,
       ...VIEW_FLOWS,
       // N1: in fondo, perché lascia scadenze di un altro anno.
       newNumbers,

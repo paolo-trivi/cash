@@ -35,7 +35,7 @@ export function ReminderPreview({
         <span className="block text-sm font-medium text-white/85 first-letter:uppercase">
           {dayIt(date)}
         </span>
-        <span className="block text-6xl leading-tight font-semibold tracking-tight tabular-nums">
+        <span className="block text-[min(3.75rem,22vw)] leading-tight font-semibold tracking-tight tabular-nums">
           {hour}:00
         </span>
       </p>
@@ -44,7 +44,7 @@ export function ReminderPreview({
           <img src={logo} alt="" className="size-full" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex justify-between gap-2">
+          <span className="flex flex-wrap justify-between gap-x-2">
             <span className="font-semibold">{title}</span>
             <span className="shrink-0 text-xs text-black/60">adesso</span>
           </span>
