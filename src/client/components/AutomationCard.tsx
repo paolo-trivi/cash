@@ -1,6 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import {
+  dailyLate,
+  HISTORY_DAYS,
+  lostDays,
+  skippedText,
+  STALE_DAYS,
+  staleDays,
+} from '@domain/bank-health';
+import {
+  ArrowLeftRight,
   ChevronRight,
   CornerDownRight,
   CreditCard,
@@ -18,7 +27,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import {
   canReceive,
   type Account,
-  type AccountInput,
+  type AccountUpdate,
   type BankAccount,
   type BankConnection,
 } from '@domain/model';
@@ -75,21 +84,52 @@ const sameBalance = (accounts: Account[], row: BankAccount) => {
     : undefined;
 };
 
+/**
+ * Da quanti giorni una banca non si legge, se sono abbastanza da dirlo. Un
+ * aggiornamento può mancare senza un errore: la lettura non parte affatto.
+ */
+const stalledFor = (connection: BankConnection) => {
+  const days = connection.lastSyncAt
+    ? staleDays(connection.lastSyncAt, localDate())
+    : 0;
+  return days >= STALE_DAYS.at(-1)! ? days : 0;
+};
+
 /** Avvisa quando una banca non si aggiorna più, sta per smettere o non torna. */
 export function AutomationAlert() {
   const { accounts, automation } = useStore();
   const nameOf = useConnectionName();
+  const today = localDate();
   const problems = automation.connections.flatMap((item) => {
     if (item.lastError) return [`${nameOf(item)}: ${item.lastError}`];
     const left = daysLeft(item);
-    return left < RENEW_DAYS
-      ? [
-          left < 0
-            ? `${nameOf(item)}: l’autorizzazione è scaduta.`
-            : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
-        ]
+    if (left < RENEW_DAYS)
+      return [
+        left < 0
+          ? `${nameOf(item)}: l’autorizzazione è scaduta.`
+          : `${nameOf(item)}: l’autorizzazione scade il ${dateIt(item.validUntil.slice(0, 10))}.`,
+      ];
+    const still = stalledFor(item);
+    return still
+      ? [`${nameOf(item)}: non si aggiorna da ${still} giorni.`]
       : [];
   });
+  // Chi legge banche e prezzi ogni mattina si è fermato del tutto.
+  const automatic =
+    automation.connections.length > 0 ||
+    accounts.some((item) => item.isin && item.nominal && !item.archived);
+  if (automatic && dailyLate(automation.dailyAt, new Date()))
+    problems.push(
+      `L’aggiornamento del mattino non parte dal ${dateIt(automation.dailyAt!.slice(0, 10))}: banche e prezzi possono essere vecchi.`,
+    );
+  // La banca non ridà i giorni più vecchi: vanno presi da un estratto conto.
+  for (const row of automation.bankAccounts) {
+    const account = accounts.find((item) => item.id === row.accountId);
+    if (account && !account.archived && lostDays(row.syncedTo, today))
+      problems.push(
+        `«${account.name}»: la lettura è ferma dal ${dateIt(row.syncedTo!)} e la banca dà solo gli ultimi ${HISTORY_DAYS} giorni. Importa un estratto conto per i giorni che mancano.`,
+      );
+  }
   // È la prova che nulla è doppio o manca.
   for (const row of automation.bankAccounts) {
     const account = sameBalance(accounts, row);
@@ -101,9 +141,24 @@ export function AutomationAlert() {
         `«${account.name}»: il saldo non coincide con quello della banca.`,
       );
   }
-  if (!problems.length) return null;
-  const failed = automation.connections.filter((item) => item.lastError);
-  if (failed.length && failed.length < automation.connections.length)
+  if (!problems.length) {
+    // Tutto a posto: si dice quando, così un dato vecchio si riconosce.
+    const [oldest] = automation.connections
+      .flatMap((item) => item.lastSyncAt ?? [])
+      .toSorted();
+    return oldest ? (
+      <p className="text-xs text-muted-foreground">
+        Banche lette {moment(oldest)}.
+      </p>
+    ) : null;
+  }
+  const failed = automation.connections.filter(
+    (item) => item.lastError || stalledFor(item),
+  );
+  if (
+    automation.connections.some((item) => item.lastError) &&
+    failed.length < automation.connections.length
+  )
     problems.push('Le altre banche sono aggiornate.');
   return (
     <div
@@ -119,6 +174,40 @@ export function AutomationAlert() {
   );
 }
 
+/**
+ * I giroconti che Cash non ha unito da solo: non è un guasto, è una domanda.
+ * Finché nessuno risponde, i due movimenti contano come un'entrata e un'uscita.
+ */
+export function TransferHintsAlert() {
+  const { count, latest } = useStore().transferHints;
+  if (!count || !latest) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+    >
+      <ArrowLeftRight aria-hidden="true" className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        {count === 1
+          ? '1 giroconto da confermare'
+          : `${count} giroconti da confermare`}
+        : finché non decidi, contano come entrate e uscite.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          navigate(
+            `/movimenti?tipo=da-confermare&periodo=${latest.slice(0, 4)}`,
+          )
+        }
+      >
+        Controlla
+      </Button>
+    </div>
+  );
+}
+
 /** Se il saldo di Cash è diverso da quello della banca, lo fa combaciare. */
 function AlignBalance({ row }: { row: BankAccount }) {
   const { accounts, act } = useStore();
@@ -126,12 +215,12 @@ function AlignBalance({ row }: { row: BankAccount }) {
   if (!account || account.balance === row.balance) return null;
   const difference = row.balance! - account.balance;
   const align = () => {
-    const input: AccountInput = {
+    const input: AccountUpdate = {
       name: account.name,
       kind: account.kind,
       bank: account.bank,
       ownerId: account.ownerId,
-      openingBalance: account.openingBalance + difference,
+      balance: row.balance!,
       archived: account.archived,
       isin: account.isin,
       nominal: account.nominal,
@@ -161,9 +250,10 @@ function problemOf(connection: BankConnection) {
   if (connection.lastError) return connection.lastError;
   const left = daysLeft(connection);
   if (left < 0) return 'L’autorizzazione è scaduta: va rinnovata.';
-  return left < RENEW_DAYS
-    ? `L’autorizzazione scade il ${dateIt(connection.validUntil.slice(0, 10))}: va rinnovata.`
-    : undefined;
+  if (left < RENEW_DAYS)
+    return `L’autorizzazione scade il ${dateIt(connection.validUntil.slice(0, 10))}: va rinnovata.`;
+  const still = stalledFor(connection);
+  return still ? `Non si aggiorna da ${still} giorni.` : undefined;
 }
 
 /** Sulla carta di un conto: da dove arrivano i movimenti e quando. */
@@ -293,6 +383,12 @@ function BankRow({ row, onPick }: { row: BankAccount; onPick?: () => void }) {
             Non compreso nell’ultima autorizzazione.
           </span>
         )}
+        {account && skippedText(row.skipped) ? (
+          <span className="block text-xs text-destructive">
+            Nell’ultima lettura {skippedText(row.skipped)} Controlla il saldo
+            con quello della banca.
+          </span>
+        ) : null}
       </span>
       {onPick ? (
         <span className="flex shrink-0 items-center self-center text-muted-foreground">
@@ -584,6 +680,15 @@ export function BankConnections() {
                     ? `Ultima ricevuta letta il ${moment(automation.lastReceiptAt)}.`
                     : 'Nessuna ricevuta ancora. In Gmail crea un filtro per le email di PayPal che le inoltri a questo indirizzo:'}
                 </p>
+                {automation.receiptUnreadAt &&
+                automation.receiptUnreadAt >
+                  (automation.lastReceiptAt ?? '') ? (
+                  <p className="text-xs text-destructive">
+                    Una ricevuta arrivata {moment(automation.receiptUnreadAt)}{' '}
+                    non si legge: PayPal può aver cambiato formato. Dai nome e
+                    categoria a mano a quell’addebito.
+                  </p>
+                ) : null}
                 <code className="text-xs break-all select-all">
                   {automation.receiptsAddress}
                 </code>

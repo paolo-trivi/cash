@@ -17,6 +17,45 @@ const open = (row: string) => `${row}.transfer_id IS NULL AND ${row}.apart = 0
   AND (${row}.bank_ref IS NOT NULL OR ${row}.import_key IS NOT NULL)`;
 
 /**
+ * Due movimenti già presenti diventano i due lati di un trasferimento: tutti e
+ * due insieme, o nessuno. Devono essere liberi, opposti e su conti diversi;
+ * chi chiama lo sa da `meta.changes === 2`.
+ */
+export const linkPair = (
+  db: D1Database,
+  firstId: string,
+  secondId: string,
+  transferId: string = crypto.randomUUID(),
+) =>
+  db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?1, apart = 0,
+          transfer_hint = NULL, updated_at = datetime('now')
+        WHERE id IN (?2, ?3) AND EXISTS (
+          SELECT 1 FROM transactions a JOIN transactions b
+          WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
+            AND a.account_id <> b.account_id
+            AND a.transfer_id IS NULL AND b.transfer_id IS NULL)`,
+    )
+    .bind(transferId, firstId, secondId);
+
+/**
+ * Un movimento già presente diventa un lato del trasferimento, se è ancora
+ * libero e il suo conto non ha già quel lato. L'altro lato si scrive nello
+ * stesso batch, a condizione che questo sia riuscito.
+ */
+export const claimSide = (db: D1Database, transferId: string, id: string) =>
+  db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?1, apart = 0,
+          transfer_hint = NULL, updated_at = datetime('now')
+        WHERE id = ?2 AND transfer_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM transactions o WHERE o.transfer_id = ?1
+            AND o.account_id = transactions.account_id)`,
+    )
+    .bind(transferId, id);
+
+/**
  * Le carte o i mutui addebitati su un conto. Se non è stato indicato, vale
  * l'unico conto corrente dello stesso accesso alla banca o, se manca, l'unico
  * collegato dello stesso intestatario, o di tutta la famiglia.
@@ -62,7 +101,6 @@ interface Settlement {
   amount: number;
   excluded: number;
   ref: string;
-  createdBy: string;
 }
 
 /**
@@ -91,7 +129,7 @@ async function settleCards(db: D1Database): Promise<void> {
       db
         .prepare(
           `SELECT t.id, t.date, t.description, t.notes, t.amount, t.excluded,
-              ifnull(t.bank_ref, t.id) AS ref, t.created_by AS createdBy
+              ifnull(t.bank_ref, t.id) AS ref
             FROM transactions t WHERE t.account_id = ? AND t.amount < 0
               AND ${open('t')}
               AND t.description || ' ' || t.notes LIKE '%cart_ di credito%'
@@ -185,6 +223,16 @@ async function settleCards(db: D1Database): Promise<void> {
       balance.set(card, balance.get(card)! - row.amount);
       const transferId = crypto.randomUUID();
       await db.batch([
+        // Prima si prende l'addebito, e solo se è ancora libero: tutto il
+        // resto dipende da questo, così due elaborazioni insieme non scrivono
+        // due accrediti.
+        db
+          .prepare(
+            `UPDATE transactions SET transfer_id = ?1, excluded = 0,
+                updated_at = datetime('now')
+              WHERE id = ?2 AND transfer_id IS NULL AND apart = 0`,
+          )
+          .bind(transferId, row.id),
         // La carta può avere già il suo accredito, letto dalla banca.
         db
           .prepare(
@@ -192,7 +240,8 @@ async function settleCards(db: D1Database): Promise<void> {
                 SELECT id FROM transactions WHERE account_id = ?2
                   AND transfer_id IS NULL AND apart = 0 AND amount = ?3
                   AND date BETWEEN ?4 AND ?5
-                ORDER BY abs(julianday(date) - julianday(?6)) LIMIT 1)`,
+                ORDER BY abs(julianday(date) - julianday(?6)) LIMIT 1)
+              AND EXISTS (SELECT 1 FROM transactions WHERE transfer_id = ?1)`,
           )
           .bind(
             transferId,
@@ -206,36 +255,37 @@ async function settleCards(db: D1Database): Promise<void> {
           .prepare(
             `INSERT INTO transactions (id, date, description, amount,
                 account_id, transfer_id, bank_ref, created_by)
-              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (
-                SELECT 1 FROM transactions WHERE transfer_id = ?6)`,
+              SELECT ?1, date, description, -amount, ?2, transfer_id, ?3,
+                created_by
+              FROM transactions WHERE id = ?4 AND transfer_id = ?5
+                AND NOT EXISTS (SELECT 1 FROM transactions
+                  WHERE transfer_id = ?5 AND id <> ?4)`,
           )
           .bind(
             crypto.randomUUID(),
-            row.date,
-            row.description,
-            -row.amount,
             card,
-            transferId,
             `carta:${row.ref}`,
-            row.createdBy,
+            row.id,
+            transferId,
           ),
-        db
-          .prepare(
-            `UPDATE transactions SET transfer_id = ?1, excluded = 0,
-                updated_at = datetime('now') WHERE id = ?2`,
-          )
-          .bind(transferId, row.id),
       ]);
     }
   }
 }
 
-/** Unisce i due lati dei trasferimenti fra conti della famiglia. */
+/**
+ * Unisce i due lati dei trasferimenti fra conti della famiglia. Le coppie solo
+ * plausibili non si uniscono: le due righe prendono la stessa proposta, che una
+ * persona conferma o rifiuta in Movimenti.
+ */
 async function linkTransfers(db: D1Database): Promise<void> {
-  const { results } = await db
-    .prepare(
+  const [rows, names] = (await db.batch([
+    db.prepare(
+      // Le note della banca contengono già la descrizione: ripeterla farebbe
+      // leggere «da A Bonifico da A» come il nome di qualcuno.
       `SELECT t.id, t.account_id AS accountId, t.date, t.amount,
-          t.description || ' ' || t.notes AS text, b.holder, b.iban
+          iif(instr(t.notes, t.description), t.notes,
+            t.description || ' ' || t.notes) AS text, b.holder, b.iban
         FROM transactions t JOIN accounts a ON a.id = t.account_id
           LEFT JOIN bank_login_accounts b ON b.account_id = a.id
         WHERE ${open('t')} AND t.excluded = 0
@@ -245,21 +295,39 @@ async function linkTransfers(db: D1Database): Promise<void> {
                 AND date(t.date, '+7 days')
               AND o.account_id <> t.account_id
               AND ${open('o')} AND o.excluded = 0)`,
-    )
-    .all<Movable>();
-  const pairs = pairTransfers(results);
-  if (pairs.length)
-    await db.batch(
-      pairs.map(([out, into]) =>
-        db
-          .prepare(
-            `UPDATE transactions SET transfer_id = ?1,
-                updated_at = datetime('now')
-              WHERE id IN (?2, ?3) AND transfer_id IS NULL`,
-          )
-          .bind(crypto.randomUUID(), out, into),
-      ),
-    );
+    ),
+    // Chi è di famiglia: le persone, e gli intestatari come li scrive la banca.
+    db.prepare(
+      `SELECT name FROM members UNION
+        SELECT holder FROM bank_login_accounts WHERE holder IS NOT NULL`,
+    ),
+  ])) as unknown as [D1Result<Movable>, D1Result<{ name: string }>];
+  const { linked, proposed } = pairTransfers(
+    rows.results,
+    names.results.map((item) => item.name),
+  );
+  // La proposta è l'id dell'uscita: non cambia da una lettura all'altra, così
+  // chi non ha novità non viene riscritto. Le proposte non più valide spariscono.
+  const hints = JSON.stringify(
+    proposed.flatMap(([out, into]) => [
+      [out, out],
+      [into, out],
+    ]),
+  );
+  await db.batch([
+    ...linked.map(([out, into]) => linkPair(db, out, into)),
+    db
+      .prepare(
+        `UPDATE transactions SET transfer_hint = n.hint
+          FROM (SELECT t.id, (SELECT h.value ->> 1 FROM json_each(?1) h
+              WHERE h.value ->> 0 = t.id) AS hint
+            FROM transactions t WHERE t.transfer_hint IS NOT NULL
+              OR t.id IN (SELECT value ->> 0 FROM json_each(?1))) n
+          WHERE transactions.id = n.id
+            AND transactions.transfer_hint IS NOT n.hint`,
+      )
+      .bind(hints),
+  ]);
 }
 
 /** Giorni dopo i quali la banca ha di sicuro registrato una spesa. */
@@ -373,12 +441,7 @@ export const otherSide = (
 ) => {
   const transferId = crypto.randomUUID();
   return [
-    db
-      .prepare(
-        `UPDATE transactions SET transfer_id = ?1, apart = 0,
-            updated_at = datetime('now') WHERE id = ?2 AND transfer_id IS NULL`,
-      )
-      .bind(transferId, id),
+    claimSide(db, transferId, id),
     db
       .prepare(
         `INSERT INTO transactions (id, date, description, amount, account_id,
@@ -413,6 +476,7 @@ export async function completeTransfers(
       `SELECT t.id, t.account_id AS accountId, t.amount,
           t.description || ' ' || t.notes AS text
         FROM transactions t WHERE ${open('t')} AND t.excluded = 0
+          AND t.transfer_hint IS NULL
           AND t.bank_ref IS NOT NULL AND t.created_at >= ?`,
     )
     .bind(since)

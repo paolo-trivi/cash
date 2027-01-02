@@ -318,7 +318,7 @@ function HolderDialog({
 }
 
 export function Family() {
-  const { accounts, counted, me, members, year } = useStore();
+  const { accounts, categories, counted, me, members, year } = useStore();
   const [access, setAccess] = useState<AccessState>();
   const [accessError, setAccessError] = useState<string>();
   const [change, setChange] = useState<AccessChange>();
@@ -497,6 +497,7 @@ export function Family() {
                               counted.filter(
                                 (item) => item.paidBy === member.id,
                               ),
+                              categories,
                             ).expense
                           }
                         />

@@ -8,12 +8,19 @@ import {
   type SankeyLinkProps,
   type SankeyNodeProps,
 } from 'recharts';
-import { eur } from '@domain/money';
+import { Amount, useEuroText } from '@/components/Amount';
 import type { expenseFlow } from '@domain/summary';
 
 type Flow = ReturnType<typeof expenseFlow>;
 
-function FlowNode({ x, y, width, height, payload }: SankeyNodeProps) {
+function FlowNode({
+  x,
+  y,
+  width,
+  height,
+  payload,
+  euro,
+}: SankeyNodeProps & { euro: (cents: number) => string }) {
   const last = !payload.targetNodes.length;
   const { amount } = payload as unknown as { amount: number };
   return (
@@ -33,7 +40,7 @@ function FlowNode({ x, y, width, height, payload }: SankeyNodeProps) {
         fill="var(--foreground)"
         fontSize={12}
       >
-        {`${payload.name} · ${eur(amount)}`}
+        {`${payload.name} · ${euro(amount)}`}
       </Text>
     </Layer>
   );
@@ -55,39 +62,58 @@ function FlowLink(link: SankeyLinkProps) {
 
 /** Dal totale alle categorie alle sottocategorie, con spessori proporzionali. */
 export function MoneyFlowChart({ flow, label }: { flow: Flow; label: string }) {
+  const euro = useEuroText();
   const leaves = flow.nodes.filter(
     (_, index) => !flow.links.some((link) => link.source === index),
   ).length;
   return (
-    <div role="img" aria-label={label} className="overflow-x-auto">
-      <div style={{ height: Math.max(280, leaves * 34), minWidth: 860 }}>
-        <ResponsiveContainer initialDimension={{ width: 860, height: 280 }}>
-          <Sankey
-            data={flow}
-            node={FlowNode}
-            link={FlowLink}
-            nodeWidth={10}
-            nodePadding={18}
-            sort={false}
-            align="left"
-            margin={{ top: 12, bottom: 12, left: 4, right: 4 }}
-          >
-            <Tooltip
-              isAnimationActive={false}
-              content={({ active, payload }) =>
-                active && payload[0] ? (
-                  <div className="rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-                    <p>{String(payload[0].name).replace(' - ', ' › ')}</p>
-                    <p className="font-semibold">
-                      {eur(Number(payload[0].value))}
-                    </p>
-                  </div>
-                ) : null
-              }
-            />
-          </Sankey>
-        </ResponsiveContainer>
+    <>
+      <div role="img" aria-label={label} className="overflow-x-auto">
+        <div style={{ height: Math.max(280, leaves * 34), minWidth: 860 }}>
+          <ResponsiveContainer initialDimension={{ width: 860, height: 280 }}>
+            <Sankey
+              data={flow}
+              // Recharts chiama questa funzione da sé: un hook qui dentro non
+              // funzionerebbe, quindi il testo dell'importo arriva da fuori.
+              node={(props: SankeyNodeProps) => (
+                <FlowNode {...props} euro={euro} />
+              )}
+              link={FlowLink}
+              nodeWidth={10}
+              nodePadding={18}
+              sort={false}
+              align="left"
+              margin={{ top: 12, bottom: 12, left: 4, right: 4 }}
+            >
+              <Tooltip
+                isAnimationActive={false}
+                content={({ active, payload }) =>
+                  active && payload[0] ? (
+                    <div className="rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+                      <p>{String(payload[0].name).replace(' - ', ' › ')}</p>
+                      <p className="font-semibold">
+                        {euro(Number(payload[0].value))}
+                      </p>
+                    </div>
+                  ) : null
+                }
+              />
+            </Sankey>
+          </ResponsiveContainer>
+        </div>
       </div>
-    </div>
+      {flow.below.length ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Rimborsi più alti delle spese, già tolti dal totale:{' '}
+          {flow.below.map((item, index) => (
+            <span key={item.name}>
+              {index ? ', ' : ''}
+              {item.name} <Amount cents={item.amount} />
+            </span>
+          ))}
+          .
+        </p>
+      ) : null}
+    </>
   );
 }

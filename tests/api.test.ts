@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { childDebts, undecidedUses } from '../src/domain/children';
 import type { Bootstrap, Transaction } from '../src/domain/model';
+import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
-import { ORIGIN, testEnv } from './helpers';
+import { invite, meanwhile, ORIGIN, testEnv } from './helpers';
 
 let env: Env;
 let dispose: () => Promise<void>;
@@ -92,6 +93,7 @@ beforeEach(async () => {
 describe('conti e movimenti', () => {
   it('calcola il saldo e registra chi inserisce e chi paga', async () => {
     const family = await account('Conto Famiglia', { openingBalance: 100_00 });
+    await invite(env.DB, 'bruno@example.com');
     const bruno = (await bootstrap('bruno@example.com')).me;
     const id = await create(
       '/transactions',
@@ -275,7 +277,6 @@ describe('conti e movimenti', () => {
       kind: 'bank',
       bank: null,
       ownerId: lia,
-      openingBalance: 1000_00,
       archived: false,
     };
     await call('PUT', `/accounts/${hers}`, body);
@@ -332,6 +333,7 @@ describe('conti e movimenti', () => {
     )
       .bind(holder)
       .run();
+    await invite(env.DB, 'elsa@example.com');
     const elsa = (await bootstrap('elsa@example.com')).me;
     const merge = { ...body, email: 'elsa@example.com' };
     expect((await call('PUT', `/members/${holder}`, merge)).status).toBe(409);
@@ -353,6 +355,7 @@ describe('conti e movimenti', () => {
   it('salva il profilo di chi lo scrive e non tocca ciò che manca', async () => {
     const gina = 'gina@example.com';
     const put = (body: object) => call('PUT', '/me', body, gina);
+    await invite(env.DB, gina);
     const { me } = await bootstrap(gina);
     const home = `di:${me.id}`;
     const body = { name: 'Gina', birthDate: '1990-05-20', home };
@@ -396,6 +399,7 @@ describe('conti e movimenti', () => {
       birthDate,
     });
     const email = 'ivo@example.com';
+    await invite(env.DB, email);
     const ivo = (await bootstrap(email)).me;
     await call('PUT', '/me', { name: 'Anna', home: `di:${holder}` });
     await call('PUT', `/members/${holder}`, {
@@ -408,6 +412,18 @@ describe('conti e movimenti', () => {
     expect((await bootstrap(email)).me.birthDate).toBe(birthDate);
     expect((await bootstrap()).me.home).toBe(`di:${ivo.id}`);
     await call('PUT', '/me', { name: 'Anna', home: '' });
+  });
+
+  it('non lascia prendere nel profilo il nome di un’altra persona', async () => {
+    await create('/members', { name: 'Luca B.', accountIds: [] });
+    const put = (body: object) => call('PUT', '/me', body);
+    expect(await put({ name: 'luca b.' })).toMatchObject({
+      status: 409,
+      body: { error: 'Esiste già una persona con questo nome.' },
+    });
+    // Il proprio nome si può sempre salvare di nuovo, con il resto.
+    expect((await put({ name: 'Anna', home: '' })).status).toBe(204);
+    expect((await bootstrap()).me.name).toBe('Anna');
   });
 
   it('mette i conti nell’ordine scelto e i nuovi in fondo', async () => {
@@ -503,6 +519,235 @@ describe('conti e movimenti', () => {
   });
 });
 
+describe('saldo di un conto', () => {
+  const edit = (id: string, extra: object = {}) =>
+    call('PUT', `/accounts/${id}`, {
+      name: 'Banca nuova',
+      kind: 'bank',
+      bank: null,
+      ownerId: null,
+      archived: false,
+      ...extra,
+    });
+  const saved = async () => (await bootstrap()).accounts[0]!;
+
+  // Il browser mostra dati vecchi: nel frattempo è arrivato un movimento.
+  it('cambiare il nome non tocca il saldo', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    await create('/transactions', movement(bank, -40_00));
+    expect((await edit(bank)).status).toBe(204);
+    expect(await saved()).toMatchObject({
+      name: 'Banca nuova',
+      openingBalance: 100_00,
+      balance: 60_00,
+    });
+  });
+
+  it('il saldo scritto è quello che resta, con i movimenti di adesso', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    await create('/transactions', movement(bank, -40_00));
+    expect((await edit(bank, { balance: 200_00 })).status).toBe(204);
+    expect(await saved()).toMatchObject({
+      openingBalance: 240_00,
+      balance: 200_00,
+    });
+    // Il saldo di partenza non si manda più: lo calcola il server.
+    expect((await edit(bank, { openingBalance: 1 })).status).toBe(400);
+  });
+});
+
+describe('mutui e investimenti', () => {
+  it('un movimento scritto a mano cambia il saldo, non entrate e uscite', async () => {
+    const loan = await account('Mutuo', {
+      kind: 'loan',
+      openingBalance: -1000_00,
+    });
+    const fund = await account('Fondo', { kind: 'investment' });
+    const paid = await create('/transactions', movement(loan, 100_00));
+    await create('/transactions', movement(fund, 20_00));
+    const rows = await all();
+    expect(rows.map((item) => item.excluded)).toEqual([true, true]);
+    expect(totals(countedTransactions(rows, []), [])).toMatchObject({
+      income: 0,
+      expense: 0,
+    });
+    const { accounts } = await bootstrap();
+    expect(
+      [loan, fund].map(
+        (id) => accounts.find((item) => item.id === id)!.balance,
+      ),
+    ).toEqual([-900_00, 20_00]);
+    // Chi vuole contarlo lo riapre e toglie l'esclusione.
+    await call('PUT', `/transactions/${paid}`, movement(loan, 100_00));
+    expect((await all()).find((item) => item.id === paid)!.excluded).toBe(
+      false,
+    );
+  });
+
+  it('confermare la scadenza di un mutuo non la conta fra le uscite', async () => {
+    const loan = await account('Mutuo', {
+      kind: 'loan',
+      openingBalance: -1000_00,
+    });
+    const id = await create('/recurring', {
+      description: 'Rata',
+      amount: 100_00,
+      accountId: loan,
+      categoryId: null,
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: '2026-01-31',
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+    });
+    const reply = await call('POST', `/recurring/${id}/confirm`, {
+      dueDate: '2026-01-31',
+      date: '2026-01-31',
+      amount: 100_00,
+    });
+    expect(reply.status).toBe(204);
+    expect((await all()).map((item) => item.excluded)).toEqual([true]);
+  });
+});
+
+describe('ricalcoli dopo un salvataggio', () => {
+  it('se uno non riesce, il salvataggio resta riuscito', async () => {
+    const accountId = await account('Conto');
+    // Il primo lavoro in blocco dopo il salvataggio è il ricalcolo delle scadenze.
+    const restore = meanwhile(env, () => Promise.reject(new Error('guasto')));
+    try {
+      const reply = await call('POST', '/recurring', {
+        description: 'Affitto demo',
+        amount: -600_00,
+        accountId,
+        categoryId: null,
+        paidBy: null,
+        frequency: 'monthly',
+        nextDate: '2999-01-31',
+        active: true,
+        notes: '',
+        matchText: null,
+        variable: false,
+        lastDate: null,
+      });
+      expect(reply.status).toBe(201);
+    } finally {
+      restore();
+    }
+    expect((await bootstrap()).recurring).toHaveLength(1);
+  });
+});
+
+describe('salvataggi ripetuti', () => {
+  // La risposta si perde, la finestra resta aperta e la persona riprova.
+  it('ripetere lo stesso salvataggio non crea un doppione', async () => {
+    const bank = await account('Banca', { openingBalance: 100_00 });
+    const id = crypto.randomUUID();
+    const body = { ...movement(bank, -40_00), id };
+    expect(await create('/transactions', body)).toBe(id);
+    expect(await create('/transactions', body)).toBe(id);
+    // Anche due richieste arrivate insieme.
+    const other = { ...movement(bank, -1_00), id: crypto.randomUUID() };
+    const both = await Promise.all([
+      call('POST', '/transactions', other),
+      call('POST', '/transactions', other),
+    ]);
+    expect(both.map((item) => item.status)).toEqual([201, 201]);
+    expect(await all()).toHaveLength(2);
+    expect((await bootstrap()).accounts[0]!.balance).toBe(59_00);
+  });
+
+  it('dopo un salvataggio riuscito, dati diversi non si perdono in silenzio', async () => {
+    const bank = await account('Banca');
+    const id = crypto.randomUUID();
+    await create('/transactions', { ...movement(bank, -40_00), id });
+    const changed = await call<{ error: string }>('POST', '/transactions', {
+      ...movement(bank, -45_00),
+      id,
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error).toMatch(/già stato salvato/);
+    // Nemmeno un'altra persona può riusare lo stesso id.
+    await invite(env.DB, 'bruno@example.com');
+    expect(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          { ...movement(bank, -40_00), id },
+          'bruno@example.com',
+        )
+      ).status,
+    ).toBe(409);
+    expect((await all()).map((item) => item.amount)).toEqual([-40_00]);
+    expect(
+      (await call('PUT', `/transactions/${id}`, { ...movement(bank, -1), id }))
+        .status,
+    ).toBe(400);
+  });
+
+  it('ripetere un trasferimento non lo raddoppia', async () => {
+    const bank = await account('Banca', { openingBalance: 500_00 });
+    const cash = await account('Contanti', { kind: 'cash' });
+    const transfer = (amount: number, id: string) => ({
+      date: '2026-03-01',
+      description: 'Prelievo',
+      amount,
+      fromAccountId: bank,
+      toAccountId: cash,
+      notes: '',
+      id,
+    });
+    const id = crypto.randomUUID();
+    expect(await create('/transfers', transfer(50_00, id))).toBe(id);
+    expect(await create('/transfers', transfer(50_00, id))).toBe(id);
+    expect((await call('POST', '/transfers', transfer(60_00, id))).status).toBe(
+      409,
+    );
+    const other = crypto.randomUUID();
+    const both = await Promise.all([
+      call('POST', '/transfers', transfer(10_00, other)),
+      call('POST', '/transfers', transfer(10_00, other)),
+    ]);
+    expect(both.map((item) => item.status)).toEqual([201, 201]);
+    expect(await all()).toHaveLength(4);
+    expect((await bootstrap()).accounts.map((item) => item.balance)).toEqual([
+      440_00, 60_00,
+    ]);
+  });
+});
+
+describe('scadenze ripetute', () => {
+  it('riprovare a salvare una scadenza nuova non ne crea due', async () => {
+    const accountId = await account('Conto');
+    const due = (description: string, id: string) => ({
+      description,
+      amount: -600_00,
+      accountId,
+      categoryId: 'casa-mutuo',
+      paidBy: null,
+      frequency: 'monthly',
+      nextDate: '2999-01-31',
+      active: true,
+      notes: '',
+      matchText: null,
+      variable: false,
+      lastDate: null,
+      id,
+    });
+    const id = crypto.randomUUID();
+    expect(await create('/recurring', due('Affitto demo', id))).toBe(id);
+    // Il secondo passo era fallito: la persona corregge e salva di nuovo.
+    expect(await create('/recurring', due('Affitto casa', id))).toBe(id);
+    expect(
+      (await bootstrap()).recurring.map((item) => item.description),
+    ).toEqual(['Affitto casa']);
+  });
+});
+
 describe('trasferimenti', () => {
   it('sposta denaro senza cambiare il totale e resta coerente', async () => {
     const bank = await account('Banca', { openingBalance: 500_00 });
@@ -588,6 +833,40 @@ describe('categorie, regole e budget', () => {
     expect((await call('DELETE', `/categories/${id}`)).status).toBe(204);
   });
 
+  it('una categoria principale è di spesa o di entrate, e lo resta', async () => {
+    const category = (name: string, extra: object = {}) => ({
+      name,
+      parentId: null as string | null,
+      icon: null,
+      excluded: false,
+      ...extra,
+    });
+    const income = async (id: string) =>
+      (await bootstrap()).categories.find((item) => item.id === id)!.income;
+    expect(await income('entrate')).toBe(true);
+    expect(await income('casa')).toBe(false);
+    const id = await create(
+      '/categories',
+      category('Affitti', { income: true }),
+    );
+    expect(await income(id)).toBe(true);
+    // Una scheda rimasta aperta non manda il campo: il tipo non cambia.
+    await call('PUT', `/categories/${id}`, category('Affitti incassati'));
+    expect(await income(id)).toBe(true);
+    await call(
+      'PUT',
+      `/categories/${id}`,
+      category('Affitti', { income: false }),
+    );
+    expect(await income(id)).toBe(false);
+    // Una sottocategoria segue la principale: il suo tipo non si salva.
+    const child = await create(
+      '/categories',
+      category('Figlia', { parentId: 'casa', income: true }),
+    );
+    expect(await income(child)).toBe(false);
+  });
+
   it('applica la regola nuova solo ai movimenti senza categoria', async () => {
     const id = await account('Conto');
     await create(
@@ -665,6 +944,42 @@ describe('importazione', () => {
     ...movement(accountId, -10_00),
     transferId: null,
     ...extra,
+  });
+
+  it('dice che il movimento c’è già, non che esiste un nome uguale', async () => {
+    const first = await account('Conto');
+    const second = await account('Altro conto');
+    for (const accountId of [first, second])
+      await call('POST', '/imports', {
+        fileName: 'demo.csv',
+        rows: [row(accountId)],
+        coverage: { accountId, from: '2026-03-01', to: '2026-03-31' },
+      });
+    const moved = (await all()).find((item) => item.accountId === first)!;
+    // Spostato nell'altro conto sarebbe lo stesso movimento due volte.
+    expect(
+      await call('PUT', `/transactions/${moved.id}`, {
+        ...movement(second, -10_00),
+        date: moved.date,
+        description: moved.description,
+      }),
+    ).toMatchObject({
+      status: 409,
+      body: { error: 'Questo movimento c’è già nel conto.' },
+    });
+    expect(
+      await call('POST', '/accounts', {
+        name: 'conto',
+        kind: 'bank',
+        bank: null,
+        ownerId: null,
+        openingBalance: 0,
+        archived: false,
+      }),
+    ).toMatchObject({
+      status: 409,
+      body: { error: 'Esiste già una voce con questo nome.' },
+    });
   });
 
   it('conserva i doppioni legittimi e non ripete quelli già presenti', async () => {

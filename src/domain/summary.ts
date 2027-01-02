@@ -54,6 +54,38 @@ function countable(
   );
 }
 
+export type Flow = 'income' | 'expense';
+/**
+ * Da che parte conta un movimento. Lo decide la categoria principale: in una
+ * di spesa un accredito è un rimborso e riduce la spesa; in una di entrate un
+ * addebito è uno storno e riduce le entrate. Senza categoria decide il segno.
+ * Chi somma fa sempre `entrate += importo` oppure `uscite -= importo`, così
+ * entrate meno uscite resta la somma dei movimenti.
+ */
+export function flowOf(
+  categories: Category[],
+): (item: Pick<Transaction, 'amount' | 'categoryId'>) => Flow {
+  const byId = new Map(categories.map((item) => [item.id, item]));
+  return ({ amount, categoryId }) => {
+    const category = categoryId ? byId.get(categoryId) : undefined;
+    const root =
+      (category?.parentId ? byId.get(category.parentId) : undefined) ??
+      category;
+    if (!root) return amount > 0 ? 'income' : 'expense';
+    return root.income ? 'income' : 'expense';
+  };
+}
+
+/** Il nome di un movimento che va contro il verso della sua categoria. */
+export function reversalOf(
+  categories: Category[],
+  item: Pick<Transaction, 'amount' | 'categoryId'>,
+): 'Rimborso' | 'Storno' | null {
+  const flow = flowOf(categories)(item);
+  if (flow === 'expense' && item.amount > 0) return 'Rimborso';
+  return flow === 'income' && item.amount < 0 ? 'Storno' : null;
+}
+
 /** La parte eccezionale, con il segno del movimento. */
 const exceptionalPart = ({
   amount,
@@ -108,13 +140,18 @@ export interface Totals {
   expense: number;
   net: number;
 }
-/** `expense` è positivo: quanto si è speso. */
-export function totals(transactions: Pick<Transaction, 'amount'>[]): Totals {
+type Counted = Pick<Transaction, 'amount' | 'categoryId'>;
+/** `expense` è positivo: quanto si è speso, al netto dei rimborsi. */
+export function totals(
+  transactions: Counted[],
+  categories: Category[],
+): Totals {
+  const flow = flowOf(categories);
   let income = 0;
   let expense = 0;
-  for (const { amount } of transactions)
-    if (amount > 0) income += amount;
-    else expense -= amount;
+  for (const item of transactions)
+    if (flow(item) === 'income') income += item.amount;
+    else expense -= item.amount;
   return { income, expense, net: income - expense };
 }
 
@@ -126,15 +163,17 @@ export const inRange = <T extends Pick<Transaction, 'date'>>(
 
 /** Entrate e uscite accumulate giorno per giorno. */
 export function dailyProgress(
-  transactions: Pick<Transaction, 'amount' | 'date'>[],
+  transactions: (Counted & Pick<Transaction, 'date'>)[],
   { from, to }: DateRange,
+  categories: Category[],
 ): { income: number[]; expense: number[] } {
+  const flow = flowOf(categories);
   const income = Array<number>(daysBetween(from, to) + 1).fill(0);
   const expense = [...income];
-  for (const { amount, date } of inRange(transactions, { from, to })) {
-    const day = daysBetween(from, date);
-    if (amount > 0) income[day]! += amount;
-    else expense[day]! -= amount;
+  for (const item of inRange(transactions, { from, to })) {
+    const day = daysBetween(from, item.date);
+    if (flow(item) === 'income') income[day]! += item.amount;
+    else expense[day]! -= item.amount;
   }
   for (const series of [income, expense])
     for (let day = 1; day < series.length; day++)
@@ -143,12 +182,16 @@ export function dailyProgress(
 }
 
 export const monthlyTotals = (
-  transactions: Pick<Transaction, 'amount' | 'date'>[],
+  transactions: (Counted & Pick<Transaction, 'date'>)[],
   months: string[],
+  categories: Category[],
 ): (Totals & { month: string })[] =>
   months.map((month) => ({
     month,
-    ...totals(transactions.filter((item) => item.date.startsWith(month))),
+    ...totals(
+      transactions.filter((item) => item.date.startsWith(month)),
+      categories,
+    ),
   }));
 
 export interface Slice {
@@ -159,11 +202,16 @@ export interface Slice {
   children: Slice[];
 }
 
-/** Uscite per categoria principale, con le sottocategorie, dalla più alta. */
+/**
+ * Uscite per categoria principale, con le sottocategorie, dalla più alta. I
+ * rimborsi le riducono: se in un periodo superano le spese, la voce è negativa
+ * e resta in fondo, perché la somma delle voci sia il totale delle uscite.
+ */
 export function expensesByCategory(
   transactions: Transaction[],
   categories: Category[],
 ): Slice[] {
+  const flow = flowOf(categories);
   const byId = new Map(categories.map((item) => [item.id, item]));
   const groups = new Map<string, Slice>();
   const slice = (into: Map<string, Slice>, id: string, name: string) => {
@@ -174,7 +222,7 @@ export function expensesByCategory(
   };
   const children = new Map<string, Map<string, Slice>>();
   for (const item of transactions) {
-    if (item.amount >= 0) continue;
+    if (flow(item) !== 'expense' || !item.amount) continue;
     const category = item.categoryId ? byId.get(item.categoryId) : undefined;
     const parent = category?.parentId ? byId.get(category.parentId) : undefined;
     const root = parent ?? category;
@@ -208,6 +256,14 @@ export function expensesByCategory(
     };
   });
 }
+
+/**
+ * La base delle percentuali: la somma delle sole voci positive. Con una voce
+ * negativa (più rimborsi che spese) il totale è più basso delle altre voci
+ * messe insieme, e le quote supererebbero il 100%.
+ */
+export const shareBase = (slices: Slice[]): number =>
+  slices.reduce((sum, item) => sum + Math.max(0, item.amount), 0);
 
 /** Il budget in vigore nel mese per ogni categoria; zero vuol dire nessuno. */
 function budgetsFor(budgets: Budget[], month: string): Map<string, number> {
@@ -243,6 +299,7 @@ export function budgetProgress(
   period: Period,
 ): BudgetProgress[] {
   const range = periodRange(period);
+  const flow = flowOf(categories);
   const sums = new Map<string, { budget: number; net: number }>();
   for (const month of periodMonths(period)) {
     const whole = periodRange(month);
@@ -265,7 +322,11 @@ export function budgetProgress(
       sums.set(categoryId, sum);
       sum.budget += budget * share;
       for (const item of inMonth)
-        if (item.categoryId && included.has(item.categoryId))
+        if (
+          item.categoryId &&
+          included.has(item.categoryId) &&
+          flow(item) === 'expense'
+        )
           sum.net -= item.amount;
     }
   }
@@ -274,7 +335,8 @@ export function budgetProgress(
       categoryId,
       name: categoryLabel(categories, categoryId),
       budget: Math.max(1, Math.round(budget)),
-      spent: Math.max(0, net),
+      // Lo stesso «speso» di totali e categorie, anche quando è negativo.
+      spent: net,
     }))
     .sort((a, b) => b.spent / b.budget - a.spent / a.budget);
 }
@@ -287,7 +349,8 @@ export interface TransactionFilter {
   accountId: string;
   categoryId: string;
   memberId: string;
-  direction: '' | 'expense' | 'income' | 'transfer' | 'exceptional';
+  /** `hint`: i giroconti proposti, ancora da confermare. */
+  direction: '' | 'expense' | 'income' | 'transfer' | 'exceptional' | 'hint';
 }
 export const EMPTY_FILTER: TransactionFilter = {
   query: '',
@@ -318,19 +381,22 @@ export function filterTransactions(
   const chosen = new Set(
     inScope(accounts, filter.accountId).map((item) => item.id),
   );
+  const flow = flowOf(categories);
   return transactions.filter((item) => {
     if (range && (item.date < range.from || item.date > range.to)) return false;
     if (!chosen.has(item.accountId)) return false;
     if (filter.memberId && item.paidBy !== filter.memberId) return false;
     if (filter.direction === 'transfer' && !item.transferId) return false;
+    if (filter.direction === 'hint' && !item.hintId) return false;
     if (
       filter.direction === 'exceptional' &&
       (item.transferId || item.excluded || !item.exceptional)
     )
       return false;
+    // «Uscite» comprende i rimborsi: la somma delle righe è il totale sopra.
     if (
       (filter.direction === 'expense' || filter.direction === 'income') &&
-      (item.transferId || item.amount > 0 !== (filter.direction === 'income'))
+      (item.transferId || flow(item) !== filter.direction)
     )
       return false;
     if (filter.categoryId === UNCATEGORIZED) {
@@ -349,7 +415,11 @@ export function filterTransactions(
   });
 }
 
-/** Totale → categorie → sottocategorie, per il grafico dei flussi. */
+/**
+ * Totale → categorie → sottocategorie, per il grafico dei flussi. Un nastro non
+ * può avere spessore zero o negativo: le voci in cui i rimborsi superano le
+ * spese stanno in `below`, da elencare sotto. Il totale resta quello vero.
+ */
 export function expenseFlow(slices: Slice[]) {
   const nodes = [
     {
@@ -358,15 +428,26 @@ export function expenseFlow(slices: Slice[]) {
     },
   ];
   const links: { source: number; target: number; value: number }[] = [];
+  const below: { name: string; amount: number }[] = [];
   for (const group of slices) {
+    if (group.amount <= 0) {
+      below.push({ name: group.name, amount: group.amount });
+      continue;
+    }
     const index = nodes.push({ name: group.name, amount: group.amount }) - 1;
     links.push({ source: 0, target: index, value: group.amount });
     for (const child of group.children)
-      links.push({
-        source: index,
-        target: nodes.push({ name: child.name, amount: child.amount }) - 1,
-        value: child.amount,
-      });
+      if (child.amount > 0)
+        links.push({
+          source: index,
+          target: nodes.push({ name: child.name, amount: child.amount }) - 1,
+          value: child.amount,
+        });
+      else
+        below.push({
+          name: `${group.name} › ${child.name}`,
+          amount: child.amount,
+        });
   }
-  return { nodes, links };
+  return { nodes, links, below };
 }

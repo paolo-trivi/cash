@@ -6,10 +6,11 @@ Cash contiene i conti di una famiglia. Questa pagina spiega chi può leggerli e 
 
 ## Chi può entrare
 
-Gli accessi sono due, uno dietro l'altro:
+I controlli sono tre, uno dietro l'altro:
 
 1. **Cloudflare Access** chiede di identificarsi e lascia passare solo gli indirizzi in elenco.
 2. **Il Worker** controlla di nuovo ogni richiesta, file statici compresi: verifica firma, emittente, destinatario e scadenza del token di Access. Se qualcosa non torna, o se manca la configurazione, risponde `401`.
+3. **Cash fa entrare solo chi è atteso:** la prima persona, chi è stato aggiunto in **Famiglia** con quell'email e gli indirizzi in `ACCESS_ADMINS`. Gli altri ricevono `403` e non leggono nessun dato, anche se Access li ha lasciati passare. Serve quando la regola di Access è più larga della famiglia, per esempio un intero dominio.
 
 L'unica eccezione è `/api/health`: accetta anche un token di servizio di Access, serve alla [pubblicazione automatica](pubblicazione.md) e risponde solo con il numero della versione.
 

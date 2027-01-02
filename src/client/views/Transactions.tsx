@@ -77,7 +77,12 @@ function initialFilter(): TransactionFilter {
     categoryId: query.get('categoria') ?? '',
     accountId: query.get('conto') ?? '',
     memberId: query.get('persona') ?? '',
-    direction: query.get('tipo') === 'eccezionali' ? 'exceptional' : '',
+    direction:
+      query.get('tipo') === 'eccezionali'
+        ? 'exceptional'
+        : query.get('tipo') === 'da-confermare'
+          ? 'hint'
+          : '',
   };
 }
 
@@ -123,10 +128,10 @@ export function Transactions() {
   const { sum, apart } = useMemo(() => {
     const exceptional = exceptionalTransactions(rows, categories);
     return onlyExceptional
-      ? { sum: totals(exceptional), apart: 0 }
+      ? { sum: totals(exceptional, categories), apart: 0 }
       : {
-          sum: totals(countedTransactions(rows, categories)),
-          apart: totals(exceptional).net,
+          sum: totals(countedTransactions(rows, categories), categories),
+          apart: totals(exceptional, categories).net,
         };
   }, [rows, categories, onlyExceptional]);
   const set = (change: Partial<TransactionFilter>) => {
@@ -156,6 +161,16 @@ export function Transactions() {
   const bulk = async (input: BulkInput, done: string) => {
     if (await act(() => api('POST', '/transactions/bulk', input), done))
       stopSelecting();
+  };
+  // Un giroconto proposto: una persona lo conferma o dice che non lo è.
+  const [deciding, setDeciding] = useState(false);
+  const decide = async (item: Transaction, path: string, done: string) => {
+    setDeciding(true);
+    await act(
+      () => api('POST', path, { firstId: item.id, secondId: item.hintId }),
+      done,
+    );
+    setDeciding(false);
   };
   const [first, second] = chosen;
   const linkable =
@@ -203,6 +218,7 @@ export function Transactions() {
       { value: 'income', label: 'Entrate' },
       { value: 'transfer', label: 'Trasferimenti' },
       { value: 'exceptional', label: 'Eccezionali' },
+      { value: 'hint', label: 'Giroconti da confermare' },
     ],
     accountId: [
       {
@@ -309,7 +325,8 @@ export function Transactions() {
           {
             label: 'Esporta CSV',
             icon: Download,
-            disabled: !rows.length,
+            // A metà lettura il file avrebbe solo una parte dei movimenti.
+            disabled: !rows.length || store.loading,
             onClick: () =>
               download(
                 `cash-${filter.period || year}.csv`,
@@ -579,7 +596,12 @@ export function Transactions() {
                 {items.length > 1 ? (
                   <span className="tabular-nums">
                     <Amount
-                      cents={totals(countedTransactions(items, categories)).net}
+                      cents={
+                        totals(
+                          countedTransactions(items, categories),
+                          categories,
+                        ).net
+                      }
                       plus
                     />
                   </span>
@@ -602,6 +624,48 @@ export function Transactions() {
                             setSelected(next);
                           }}
                         />
+                      ) : undefined
+                    }
+                    footer={
+                      // Mentre si scelgono più movimenti, niente altre domande.
+                      item.hintId && !selected.size && !selecting ? (
+                        <div className="flex basis-full flex-wrap items-center gap-2 pb-2.5 text-xs text-muted-foreground md:pl-11">
+                          <span className="min-w-0 flex-1">
+                            Sembra un giroconto con «
+                            {accounts.find(
+                              (account) => account.id === item.hintAccountId,
+                            )?.name ?? 'un altro conto'}
+                            ».
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={deciding}
+                            onClick={() =>
+                              void decide(
+                                item,
+                                '/transfers/link',
+                                'Uniti come trasferimento',
+                              )
+                            }
+                          >
+                            Unisci
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={deciding}
+                            onClick={() =>
+                              void decide(
+                                item,
+                                '/transfers/dismiss',
+                                'Restano separati',
+                              )
+                            }
+                          >
+                            Non lo è
+                          </Button>
+                        </div>
                       ) : undefined
                     }
                     onOpen={() => {
@@ -629,11 +693,13 @@ export function Transactions() {
       ) : (
         <EmptyState
           icon={ReceiptText}
-          title="Nessun movimento"
+          title={store.loading ? 'Leggo i movimenti…' : 'Nessun movimento'}
           description={
-            active
-              ? 'Nessun movimento corrisponde ai filtri scelti.'
-              : `Non ci sono movimenti nel ${year}.`
+            store.loading
+              ? 'Un momento: il periodo scelto non era ancora stato letto.'
+              : active
+                ? 'Nessun movimento corrisponde ai filtri scelti.'
+                : `Non ci sono movimenti nel ${year}.`
           }
         />
       )}

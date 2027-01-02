@@ -2,7 +2,7 @@ import { readTransactions, matchRows, romeDate, SOURCE } from './automation';
 import { bankRows, claimStatements, insertStatements } from './automation';
 import { matchReceipts } from './automation';
 import { BankError, enableBanking, type Presence } from './enable-banking';
-import type { BankTransaction } from './enable-banking';
+import { bankTransaction, type BankTransaction } from './enable-banking';
 import { recordFields } from './bank-fields';
 import { keysFor } from './bank-keys';
 import type { Env } from './env';
@@ -57,24 +57,14 @@ interface Target {
   ownApp: number;
 }
 
-/** Solo ciò che serve: una pagina della banca può essere molto più grande. */
-const slim = (item: BankTransaction): BankTransaction => ({
-  entry_reference: item.entry_reference,
-  transaction_amount: item.transaction_amount,
-  credit_debit_indicator: item.credit_debit_indicator,
-  status: item.status,
-  booking_date: item.booking_date,
-  value_date: item.value_date,
-  transaction_date: item.transaction_date,
-  creditor: { name: item.creditor?.name },
-  debtor: { name: item.debtor?.name },
-  creditor_account: { iban: item.creditor_account?.iban },
-  debtor_account: { iban: item.debtor_account?.iban },
-  bank_transaction_code: {
-    description: item.bank_transaction_code?.description,
-  },
-  remittance_information: item.remittance_information,
-});
+/**
+ * Solo ciò che serve: una pagina della banca può essere molto più grande. Lo
+ * schema toglie il resto; una riga che non si sa leggere non si conserva.
+ */
+const slim = (item: unknown): BankTransaction[] => {
+  const parsed = bankTransaction.safeParse(item);
+  return parsed.success && parsed.data.status === 'BOOK' ? [parsed.data] : [];
+};
 
 /**
  * Un passo del recupero dello storico di chi è davanti allo schermo. Ogni passo
@@ -109,9 +99,7 @@ export async function historyStep(
       if (page >= MAX_PAGES)
         throw new BankError('Lo storico della banca non finisce mai.', 'PAGES');
       const data = await bank.history(target.uid, key);
-      const rows = data.transactions
-        .filter((item) => item.status === 'BOOK')
-        .map(slim);
+      const rows = data.transactions.flatMap(slim);
       const next = data.continuation_key || null;
       const parts = Array.from(
         { length: Math.ceil(rows.length / PART) },
@@ -188,8 +176,9 @@ async function merge(
     D1Result<{ rows: string }>,
     D1Result<{ start: string; end: string; source: string }>,
   ];
-  const fetched = readTransactions(
-    pages.results.flatMap(({ rows }) => JSON.parse(rows) as BankTransaction[]),
+  // Le righe scartate qui non si contano: lo fa la lettura di ogni giorno.
+  const { rows: fetched } = readTransactions(
+    pages.results.flatMap(({ rows }) => JSON.parse(rows) as unknown[]),
   );
   // Da qui in poi i movimenti arrivano con la lettura di ogni giorno.
   const recent =

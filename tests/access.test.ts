@@ -7,7 +7,7 @@ import dev from '../worker/dev';
 import type { Env } from '../worker/env';
 import { verifiedEmail } from '../worker/access';
 import { createApp } from '../worker/app';
-import { AUD, ORIGIN, signer, testEnv } from './helpers';
+import { AUD, invite, ORIGIN, signer, testEnv } from './helpers';
 
 const app = createApp(verifiedEmail);
 const TEAM = 'famiglia-prova.cloudflareaccess.com';
@@ -196,6 +196,7 @@ describe('bypass locale', () => {
 
   it('vale solo nell’ingresso di sviluppo e solo su localhost', async () => {
     const url = 'http://localhost:8787/api/bootstrap';
+    await invite(env.DB, 'dev@example.com');
     expect((await dev.request(url, {}, bypass())).status).toBe(200);
     expect((await dev.request(url, {}, env)).status).toBe(401);
     expect(

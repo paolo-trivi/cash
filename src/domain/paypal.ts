@@ -99,3 +99,16 @@ export function parsePaypalReceipt(html: string): PaypalReceipt | undefined {
     ? { id, date, merchant, amount, notes: '' }
     : undefined;
 }
+
+/**
+ * Vero se il messaggio ha l'aria di una ricevuta che tocca il conto in banca.
+ * Serve quando `parsePaypalReceipt` non la legge: PayPal può aver cambiato
+ * formato. Gli acquisti pagati con il saldo PayPal restano fuori, come sempre.
+ */
+export function looksLikeReceipt(html: string): boolean {
+  const text = htmlText(html);
+  return (
+    /Codice transazione|Paga in 3 rate/.test(text) &&
+    /Conto (?:corrente|bancario)/.test(text)
+  );
+}

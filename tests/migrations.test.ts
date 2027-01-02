@@ -61,6 +61,11 @@ it('le migrazioni nuove conservano i dati già presenti', async () => {
     };
     await apply(files.filter((name) => name.slice(0, 4) <= SEED_AT));
     await run(SEED);
+    // Una categoria con soli accrediti: la 0024 la riconosce come di entrate.
+    await run([
+      "INSERT INTO categories (id, name) VALUES ('affitti', 'Affitti incassati')",
+      "INSERT INTO transactions (id, date, description, amount, account_id, category_id, created_by) VALUES ('t8', '2026-12-30', 'Affitto incassato', 10000, 'a', 'affitti', 'm'), ('t9', '2026-12-30', 'Spesa', -10000, 'a', 'prova-figlia', 'm')",
+    ]);
     const before = await snapshot();
     // Ogni tabella ha almeno una riga: nessuna modifica passa inosservata.
     expect(Object.values(before).every((count) => count > 0)).toBe(true);
@@ -78,6 +83,11 @@ it('le migrazioni nuove conservano i dati già presenti', async () => {
         )
         .first(),
     ).toEqual({ member_id: 'm', own_app: 0, account_id: 'a', debit: 'a' });
+    // Di entrate: «Entrate» e chi ha avuto solo accrediti. Le altre di spesa.
+    const income = await db
+      .prepare(`SELECT id FROM categories WHERE income = 1 ORDER BY id`)
+      .all<{ id: string }>();
+    expect(income.results.map((row) => row.id)).toEqual(['affitti', 'entrate']);
     const broken = await db.prepare('PRAGMA foreign_key_check').all();
     expect(broken.results).toEqual([]);
   } finally {
@@ -115,5 +125,11 @@ it('riconosce segreti e dati personali', () => {
   expect(found(['IT60X0542811101', '000000123456'].join(''))).toBe(1);
   expect(found('', 'movimenti.xlsx')).toBe(1);
   expect(found('', '.dev.vars')).toBe(1);
+  // Una copia del database, comunque si chiami e dovunque stia.
+  expect(found('', 'backup.sql')).toBe(1);
+  expect(found('', 'docs/copia-di-oggi.SQL')).toBe(1);
+  expect(found('', 'migrations/vecchie/0001_a.sql')).toBe(1);
+  expect(found('', 'cash.sqlite')).toBe(1);
+  expect(found('', 'migrations/0001_schema.sql')).toBe(0);
   expect(found('anna@example.com', '.dev.vars.example')).toBe(0);
 });

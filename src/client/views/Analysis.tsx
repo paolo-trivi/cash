@@ -16,6 +16,7 @@ import {
   exceptionalTransactions,
   expenseFlow,
   expensesByCategory,
+  shareBase,
   monthlyTotals,
   totals,
   UNCATEGORIZED,
@@ -48,7 +49,7 @@ import {
 } from '@/components/ui/table';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CategoryTile } from '@/lib/icons';
-import { monthShort } from '@/lib/format';
+import { monthShort, percent } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { FLOW_SERIES } from './Dashboard';
 
@@ -68,7 +69,7 @@ function SliceList({ slices, total }: { slices: Slice[]; total: number }) {
               <CategoryTile categories={categories} id={slice.id} />
               <span className="min-w-0 flex-1 truncate">{slice.name}</span>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {Math.round((slice.amount / total) * 100)}%
+                {percent(slice.amount, total)}
               </span>
               <span className="font-medium tabular-nums">
                 <Amount cents={slice.amount} />
@@ -128,7 +129,11 @@ export function Analysis() {
   }, [accounts, categories, everything, scope, store.transactions]);
   const exceptional = exceptionalTransactions(own, categories).length > 0;
   const data = useMemo(() => {
-    const months = monthlyTotals(counted, periodMonths(String(year)));
+    const months = monthlyTotals(
+      counted,
+      periodMonths(String(year)),
+      categories,
+    );
     const slices = expensesByCategory(counted, categories);
     const byMonth = months.map(
       ({ month }) =>
@@ -142,9 +147,12 @@ export function Analysis() {
     return { months, slices, byMonth };
   }, [counted, categories, year]);
   const { months, slices, byMonth } = data;
-  const sum = totals(counted);
-  const activeMonths = months.filter(
-    (item) => item.income || item.expense,
+  const sum = totals(counted, categories);
+  // Senza nastri da disegnare (solo rimborsi) resta l'elenco.
+  const flow = expenseFlow(slices);
+  // Un mese con una spesa e il suo rimborso è attivo, anche se fa zero.
+  const activeMonths = months.filter(({ month }) =>
+    counted.some((item) => item.date.startsWith(month)),
   ).length;
 
   const header = (
@@ -176,8 +184,10 @@ export function Analysis() {
   ]
     .map((person) => ({
       ...person,
-      amount: totals(counted.filter((item) => item.paidBy === person.id))
-        .expense,
+      amount: totals(
+        counted.filter((item) => item.paidBy === person.id),
+        categories,
+      ).expense,
     }))
     .filter((person) => person.amount)
     .sort((a, b) => b.amount - a.amount);
@@ -292,11 +302,11 @@ export function Analysis() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {isMobile ? (
-                <SliceList slices={slices} total={sum.expense} />
+              {isMobile || !flow.links.length ? (
+                <SliceList slices={slices} total={shareBase(slices)} />
               ) : (
                 <MoneyFlowChart
-                  flow={expenseFlow(slices)}
+                  flow={flow}
                   label={`Uscite del ${year} divise per categoria e sottocategoria; i valori per categoria sono nella tabella che segue`}
                 />
               )}

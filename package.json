@@ -16,6 +16,7 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke.ts",
     "check:repo": "node scripts/check-repo.ts",
+    "backup:check": "node --disable-warning=ExperimentalWarning scripts/backup-check.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run check:repo && npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
@@ -63,6 +64,6 @@
     "ws": "8.23.4"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   }
 }

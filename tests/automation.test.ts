@@ -35,7 +35,7 @@ import {
 import type { Env } from '../worker/env';
 import { receive } from '../worker/inbox';
 import { shiftDays } from '../src/domain/dates';
-import { ORIGIN, testEnv } from './helpers';
+import { invite, ORIGIN, testEnv } from './helpers';
 
 const today = romeDate();
 const ago = (days: number) => shiftDays(today, -days);
@@ -87,20 +87,111 @@ describe('trasferimenti in famiglia', () => {
     text: 'Bonifico',
     ...extra,
   });
-  it('unisce una coppia unica, o quella con lo stesso codice', () => {
-    expect(pairTransfers([row('1', -5), row('2', 5)])).toEqual([['1', '2']]);
+  const NONE = { linked: [], proposed: [] };
+  const FAMILY = ['Anna Rossi', 'Bruno Bianchi'];
+  const pair = (out: string, into: string, family = FAMILY) =>
+    pairTransfers(
+      [row('1', -5, { text: out }), row('2', 5, { text: into })],
+      family,
+    );
+  it('unisce la coppia con lo stesso codice', () => {
     const code = { text: 'Bonifico 0123456789012345' };
     expect(
       pairTransfers([row('1', -5, code), row('2', 5), row('3', 5, code)]),
-    ).toEqual([['1', '3']]);
+    ).toEqual({ linked: [['1', '3']], proposed: [] });
+  });
+  it('senza una prova propone soltanto', () => {
+    expect(pairTransfers([row('1', -5), row('2', 5)])).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    expect(
+      pair(
+        'BONIFICO SEPA MARIO ROSSI IDRAULICA FATTURA 12',
+        'BONIFICO SEPA MARIA BIANCHI REGALO',
+      ),
+    ).toEqual({ linked: [], proposed: [['1', '2']] });
+  });
+  it.each([
+    ['la parola giroconto', 'Giroconto', 'Bonifico'],
+    [
+      'il nome di un familiare',
+      'Bonifico a favore di Bruno Bianchi',
+      'Bonifico',
+    ],
+    [
+      'i due nomi',
+      'Bonifico a favore di Bianchi Bruno',
+      'Bonifico ricevuto da Anna Rossi',
+    ],
+    ['un conto, non una persona', 'Giroconto verso conto deposito', 'Bonifico'],
+  ])('unisce da sola con %s', (_name, out, into) => {
+    expect(pair(out, into)).toEqual({ linked: [['1', '2']], proposed: [] });
+  });
+  it('chi nomina un estraneo non è un giroconto, anche senza intestatario', () => {
+    expect(
+      pair(
+        'Bonifico a favore di Mario Rossi Idraulica fattura 12',
+        'Bonifico ricevuto da Maria Bianchi regalo',
+        ['Anna Verdi'],
+      ),
+    ).toEqual(NONE);
+    expect(pair('Giroconto', 'Bonifico ricevuto da Maria Neri')).toEqual(NONE);
+  });
+  it('un nome a metà resta una proposta', () => {
+    // Un soprannome in Famiglia, o un parente con lo stesso cognome.
+    expect(pair('Bonifico a favore di Bruno', 'Bonifico')).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    expect(pair('Bonifico a favore di Carla Rossi', 'Bonifico')).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+  });
+  it('il proprio nome nel testo libero non prova nulla', () => {
+    const own = { holder: 'ROSSI ANNA', text: 'BONIFICO SEPA ANNA ROSSI' };
+    expect(pairTransfers([row('1', -5, own), row('2', 5)], FAMILY)).toEqual({
+      linked: [],
+      proposed: [['1', '2']],
+    });
+    const other = { holder: 'ROSSI ANNA', text: 'BONIFICO SEPA BRUNO BIANCHI' };
+    expect(pairTransfers([row('1', -5, other), row('2', 5)], FAMILY)).toEqual({
+      linked: [['1', '2']],
+      proposed: [],
+    });
+  });
+  it('l’intestatario riconosciuto da un lato e un estraneo dall’altro si propone', () => {
+    expect(
+      pairTransfers(
+        [
+          row('1', -5, {
+            holder: 'ROSSI ANNA',
+            text: 'Bonifico a favore di Carlo Neri',
+          }),
+          row('2', 5, { text: 'Bonifico ricevuto da Anna Rossi' }),
+        ],
+        FAMILY,
+      ),
+    ).toEqual({ linked: [], proposed: [['1', '2']] });
+  });
+  it('in un gruppo, il giroconto certo non prende la riga sbagliata', () => {
+    expect(
+      pairTransfers([
+        row('1', -5),
+        row('2', -5, { text: 'Giroconto', date: '2026-03-11' }),
+        row('3', 5, { text: 'Giroconto', date: '2026-03-11' }),
+        row('4', 5),
+      ]),
+    ).toEqual({ linked: [['2', '3']], proposed: [['1', '4']] });
   });
   it.each([
     ['ambigua', [row('1', -5), row('2', 5), row('3', 5)]],
     ['stesso conto', [row('1', -5), row('2', 5, { accountId: 'a' })]],
     ['lontana', [row('1', -5), row('2', 5, { date: '2026-03-14' })]],
     ['acquisto', [row('1', -5, { text: 'POS bar' }), row('2', 5)]],
-  ])('non unisce una coppia %s', (_name, rows) => {
-    expect(pairTransfers(rows)).toEqual([]);
+  ])('non unisce né propone una coppia %s', (_name, rows) => {
+    expect(pairTransfers(rows)).toEqual(NONE);
   });
 });
 
@@ -1196,6 +1287,7 @@ describe('sincronizzazione', () => {
       const first = await account('Conto A', INTESA);
       await connect(first);
 
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       const second = await account('Conto B', {
         ...INTESA,
@@ -1310,6 +1402,7 @@ describe('sincronizzazione', () => {
       expect(JSON.stringify(body)).not.toContain(row!.private_key);
 
       // La riga di una persona non vale per un'altra.
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       await env.DB.prepare('UPDATE bank_apps SET member_id = ?')
         .bind(await meId())
@@ -1449,6 +1542,7 @@ describe('sincronizzazione', () => {
     it('un conto cointestato resta a chi l’ha collegato per primo', async () => {
       const joint = await account('Cointestato', INTESA);
       await connect(joint);
+      await invite(env.DB, BRUNO);
       who = BRUNO;
       await saveKey();
       const mine = await account('Conto B', INTESA);
@@ -1574,8 +1668,8 @@ describe('sincronizzazione', () => {
       const first = await account('Conto A', INTESA);
       const second = await account('Conto B', INTESA);
       rowsByUid = {
-        'conto-uid': [tx('a', ago(2), -50_00, 'Bonifico disposto a B')],
-        'bruno-uid': [tx('b', ago(1), 50_00, 'Bonifico ricevuto da A')],
+        'conto-uid': [tx('a', ago(2), -50_00, 'Giroconto disposto a B')],
+        'bruno-uid': [tx('b', ago(1), 50_00, 'Giroconto ricevuto da A')],
       };
       consent = [BANK_ACCOUNTS[0]!];
       await connect(first);
@@ -1715,8 +1809,11 @@ describe('sincronizzazione', () => {
       PRESENT,
       PRESENT,
     ]);
+    expect((await state()).dailyAt).toBeNull();
     await runDaily(env);
     expect(reads().map((item) => item.psu)).toEqual([{}, {}]);
+    // Il lavoro è arrivato in fondo: la Panoramica sa quando.
+    expect((await state()).dailyAt).toMatch(/^\d{4}-\d{2}-\d{2} /);
 
     // O tutti gli header o nessuno: un solo tentativo in più, poi senza.
     picky = true;
@@ -1792,8 +1889,8 @@ describe('sincronizzazione', () => {
       bank: null,
       ownerId: null,
       archived: false,
-      ...extra,
-      openingBalance: 310_00,
+      kind: 'investment',
+      balance: 310_00,
     });
     expect(await values()).toMatchObject([{ date: today, amount: 310_00 }]);
     const rows = [{ date: ago(30), value: 250.5 }];
@@ -1884,6 +1981,21 @@ describe('sincronizzazione', () => {
         description: 'NEGOZIO SPA (PayPal)',
       });
       expect((await state()).lastReceiptAt).toBeTruthy();
+    });
+
+    it('segnala una ricevuta che non sa leggere, non gli altri messaggi', async () => {
+      // Una pubblicità di PayPal non è una ricevuta.
+      await send(mail('assistenza@paypal.it', '<p>Scopri le offerte</p>'));
+      expect((await state()).receiptUnreadAt).toBeNull();
+      // Ha l'aria di una ricevuta, ma il testo è cambiato.
+      await send(
+        mail(
+          'assistenza@paypal.it',
+          '<p>Pagamento inviato a Demo</p><p>Conto corrente ••1234</p><p>Codice transazione: AAAAAAAAAAAA9</p>',
+        ),
+      );
+      expect((await state()).receiptUnreadAt).toMatch(/^\d{4}-\d{2}-\d{2} /);
+      expect(await all()).toEqual([]);
     });
 
     it('rifiuta indirizzi e mittenti non verificati', async () => {

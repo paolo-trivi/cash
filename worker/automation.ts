@@ -1,20 +1,26 @@
+import { HISTORY_DAYS } from '../src/domain/bank-health';
 import { categorizer, type Categorized } from '../src/domain/categorize';
-import { italianDate, shiftDays } from '../src/domain/dates';
+import { italianDate, romeDate, shiftDays } from '../src/domain/dates';
 import type {
   Automation,
   BankAccount,
   Member,
   Rule,
+  Skipped,
 } from '../src/domain/model';
 import { centsFromNumber } from '../src/domain/money';
 import { reconcile } from '../src/domain/reconcile';
-import { purchaseOf, readableDescription } from '../src/domain/bank-text';
+import {
+  purchaseOf,
+  readableDescription,
+  writtenCapital,
+} from '../src/domain/bank-text';
 import { normalizeDescription } from '../src/domain/rules';
 import {
   BankError,
   enableBanking,
   RATE_LIMIT,
-  type BankTransaction,
+  bankTransaction,
   type EnableBanking,
   type Presence,
 } from './enable-banking';
@@ -33,16 +39,12 @@ import { updateRecurring } from './recurring';
 import { forgetPages, HISTORY_PENDING, historyUntil } from './bank-history';
 
 export const SOURCE = 'Open banking';
-/** Oltre i 90 giorni molte banche chiedono una nuova conferma. */
-const MAX_HISTORY_DAYS = 89;
 /** Ogni lettura riprende da due settimane prima: alcune operazioni arrivano tardi. */
 const OVERLAP_DAYS = 14;
 
 const LOAN_PAYMENT = /finanziamento rateale|rata mutuo/i;
-const LOAN_CAPITAL = /quota capitale\s*:?\s*(\d+(?:,\d{2})?)/i;
 
-export const romeDate = (now = new Date()) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(now);
+export { romeDate };
 const message = (cause: unknown) =>
   cause instanceof BankError
     ? cause.message
@@ -63,27 +65,43 @@ interface BankRow {
 /** Gli stati dei pagamenti fatti ma non ancora registrati dalla banca. */
 const PENDING = ['PDNG', 'HOLD'];
 
-/** Solo movimenti contabilizzati in euro: quelli in attesa possono cambiare. */
+/**
+ * Solo movimenti contabilizzati in euro: quelli in attesa possono cambiare.
+ * Le righe che non si possono importare si contano, così chi guarda il conto
+ * sa che manca qualcosa invece di scoprirlo dal saldo.
+ */
 export function readTransactions(
-  list: BankTransaction[],
+  list: unknown[],
   statuses = ['BOOK'],
-): BankRow[] {
+  /** Chi è ancora in attesa può non avere una data. */
+  fallbackDate?: string,
+): { rows: BankRow[]; skipped: Skipped } {
   const seen = new Map<string, number>();
   const refs = new Set<string>();
-  return list.flatMap((item) => {
-    const date = item.transaction_date ?? item.booking_date ?? item.value_date;
+  const skipped: Skipped = {};
+  const skip = (reason: keyof Skipped): BankRow[] => {
+    skipped[reason] = (skipped[reason] ?? 0) + 1;
+    return [];
+  };
+  const rows = list.flatMap((raw) => {
+    const parsed = bankTransaction.safeParse(raw);
+    if (!parsed.success) return skip('shape');
+    const item = parsed.data;
+    if (!statuses.includes(item.status)) return [];
+    if (item.transaction_amount.currency !== 'EUR') return skip('currency');
+    const date =
+      item.transaction_date ??
+      item.booking_date ??
+      item.value_date ??
+      fallbackDate;
     const cents = centsFromNumber(Number(item.transaction_amount.amount));
-    if (
-      !statuses.includes(item.status) ||
-      item.transaction_amount.currency !== 'EUR' ||
-      !date ||
-      !cents
-    )
-      return [];
-    const amount =
-      item.credit_debit_indicator === 'DBIT'
-        ? -Math.abs(cents)
-        : Math.abs(cents);
+    if (!date || cents === undefined) return skip('shape');
+    // Non sposta il saldo: non manca a nessuno.
+    if (!cents) return [];
+    // Senza il verso sarebbe un'entrata inventata: meglio non importarla.
+    const sign = { CRDT: 1, DBIT: -1 }[item.credit_debit_indicator];
+    if (!sign) return skip('sign');
+    const amount = sign * Math.abs(cents);
     const details = normalizeDescription(
       (item.remittance_information ?? []).join(' '),
     );
@@ -127,6 +145,7 @@ export function readTransactions(
       },
     ];
   });
+  return { rows, skipped };
 }
 
 export async function loadCategorizer(db: D1Database) {
@@ -148,8 +167,7 @@ async function loanCapital(
   loanId: string,
   row: { notes: string; amount: number },
 ): Promise<number | undefined> {
-  const written = LOAN_CAPITAL.exec(row.notes)?.[1];
-  let capital = written ? Number(written.replace(',', '')) : 0;
+  let capital = writtenCapital(row.notes) ?? 0;
   if (!capital) {
     const { results } = await db
       .prepare(
@@ -498,23 +516,15 @@ async function syncAccount(
     )
     .bind(accountId)
     .first<{ date: string | null }>();
-  const oldest = shiftDays(today, -MAX_HISTORY_DAYS);
+  const oldest = shiftDays(today, -HISTORY_DAYS);
   const known = target.syncedTo ?? last?.date;
   const resumed = known ? shiftDays(known, -OVERLAP_DAYS) : oldest;
   const from = resumed > oldest ? resumed : oldest;
   const list = await bank.transactions(target.uid, from);
-  const fetched = readTransactions(list);
+  const { rows: fetched, skipped } = readTransactions(list);
   const refs = new Set(fetched.map((row) => row.ref));
-  const pending = readTransactions(
-    // Chi è ancora in attesa può non avere una data.
-    list.map((item) => ({
-      ...item,
-      transaction_date:
-        item.transaction_date ?? item.booking_date ?? item.value_date ?? today,
-    })),
-    PENDING,
-  )
-    .filter((row) => !refs.has(row.ref))
+  const pending = readTransactions(list, PENDING, today)
+    .rows.filter((row) => !refs.has(row.ref))
     .map(({ bankDate, amount, description }) => ({
       date: bankDate,
       amount,
@@ -561,10 +571,15 @@ async function syncAccount(
     ...inserts,
     db
       .prepare(
-        `UPDATE bank_login_accounts SET synced_to = ?, pending = ?
-          WHERE id = ?`,
+        `UPDATE bank_login_accounts SET synced_to = ?, pending = ?,
+            skipped = ? WHERE id = ?`,
       )
-      .bind(today, JSON.stringify(pending), bankAccountId),
+      .bind(
+        today,
+        JSON.stringify(pending),
+        JSON.stringify(skipped),
+        bankAccountId,
+      ),
     // Senza il saldo vero, quello di prima più i movimenti arrivati: il
     // prossimo controllo dirà se è giusto.
     ...(money
@@ -579,8 +594,9 @@ async function syncAccount(
               .bind(arrived, today, bankAccountId),
           ]
         : []),
+    // Insieme ai movimenti: se si perdesse, nessuna lettura lo rifarebbe.
+    ...(target.syncedTo ? [] : [openingFromBank(db, target.bankAccountId)]),
   ]);
-  if (!target.syncedTo) await openingFromBank(db, target.bankAccountId);
   await recordCoverage(db, target, from, today, fresh.length);
   await recordFields(db, target.bankAccountId, 'transactions', list);
   return results
@@ -594,11 +610,8 @@ async function syncAccount(
  * si mostra invece di coprirla: può indicare un movimento doppio o mancante.
  * Una carta dà il credito disponibile, che non è un saldo.
  */
-async function openingFromBank(
-  db: D1Database,
-  bankAccountId: string,
-): Promise<void> {
-  await db
+const openingFromBank = (db: D1Database, bankAccountId: string) =>
+  db
     .prepare(
       `UPDATE accounts SET opening_balance = b.balance - (
             SELECT ifnull(sum(amount), 0) FROM transactions
@@ -608,9 +621,7 @@ async function openingFromBank(
           AND b.balance IS NOT NULL
           AND accounts.kind IN ('bank', 'savings')`,
     )
-    .bind(bankAccountId)
-    .run();
-}
+    .bind(bankAccountId);
 
 /** Allunga il periodo coperto, se la lettura non ha lasciato giorni scoperti. */
 async function recordCoverage(
@@ -649,7 +660,9 @@ async function recordCoverage(
       .run();
 }
 
-/** Le letture dopo quella del mattino, che è in `runDaily`. */
+/** Il lavoro del mattino, `runDaily`. Gli orari sono UTC. */
+export const DAILY_CRON = '15 5 * * *';
+/** Le letture dopo quella del mattino. */
 export const BANKS_CRON = '15 11,16,20 * * *';
 /** Oltre, anche un limite della banca diventa un problema da mostrare. */
 const QUIET_HOURS = 36;
@@ -708,37 +721,63 @@ export async function syncBanks(
         .prepare(
           `SELECT b.id AS bankAccountId, b.uid, b.account_id AS accountId,
               b.synced_to AS syncedTo,
-              a.kind IN ('bank', 'savings') AS compares
+              a.kind IN ('bank', 'savings') AS compares, a.name
             FROM bank_login_accounts b JOIN accounts a ON a.id = b.account_id
             WHERE b.login_id = ? AND b.uid IS NOT NULL`,
         )
         .bind(login.id)
-        .all<Omit<Target, 'createdBy'>>();
+        .all<Omit<Target, 'createdBy'> & { name: string }>();
       if (accounts.length) {
         const bank = await enableBanking(
           await keysFor(env, login.memberId, Boolean(login.ownApp)),
           present?.presence,
         );
-        for (const account of accounts)
-          added += await syncAccount(
-            db,
-            bank,
-            { ...account, createdBy: login.memberId },
-            today,
-            reading,
+        // Un conto alla volta: se uno non si legge, gli altri arrivano lo stesso.
+        const failed: { name: string; cause: unknown }[] = [];
+        for (const { name, ...account } of accounts)
+          try {
+            added += await syncAccount(
+              db,
+              bank,
+              { ...account, createdBy: login.memberId },
+              today,
+              reading,
+            );
+            if (present)
+              await recordAccount(db, account.bankAccountId, () =>
+                bank.details(account.uid),
+              );
+          } catch (cause) {
+            // Con la chiave o l'autorizzazione non valide falliscono tutti.
+            if (cause instanceof BankError && cause.stops) throw cause;
+            if (!(cause instanceof BankError)) console.error(cause);
+            failed.push({ name, cause });
+          }
+        if (failed.length) {
+          const texts = failed.map((item) => message(item.cause));
+          const same = new Set(texts).size === 1;
+          error =
+            failed.length === accounts.length && same
+              ? texts[0]!
+              : failed
+                  .map((item, index) => `«${item.name}»: ${texts[index]}`)
+                  .join(' ');
+          // Il limite è per conto: tace solo se è l'unico problema.
+          limited = failed.every(
+            ({ cause }) =>
+              cause instanceof BankError && cause.code === RATE_LIMIT,
           );
-        if (present)
-          for (const { bankAccountId, uid } of accounts)
-            await recordAccount(db, bankAccountId, () => bank.details(uid));
+        }
       }
     } catch (cause) {
       if (!(cause instanceof BankError)) console.error(cause);
       error = message(cause);
       limited = cause instanceof BankError && cause.code === RATE_LIMIT;
+    }
+    if (error)
       errors.push(
         `${login.bank}${login.logins > 1 ? ` (${login.name})` : ''}: ${error}`,
       );
-    }
     await db
       .prepare(
         // Un limite raggiunto si risolve da solo alla lettura seguente: non è un
@@ -965,6 +1004,13 @@ export async function runDaily(env: Env): Promise<void> {
   ]);
   for (const result of results)
     if (result.status === 'rejected') console.error(result.reason);
+  // Una banca in errore ha già il suo avviso: qui si segna che il lavoro è
+  // arrivato in fondo. Se questa data invecchia, la Panoramica lo dice.
+  if (results.every((result) => result.status === 'fulfilled'))
+    await env.DB.prepare(
+      `INSERT INTO settings (key, value) VALUES ('daily_at', datetime('now'))
+        ON CONFLICT DO UPDATE SET value = excluded.value`,
+    ).run();
 }
 
 export const redirectUrl = (origin: string) => `${origin}/api/bank/callback`;
@@ -1244,7 +1290,7 @@ export async function automationState(
   me?: Member,
 ): Promise<Automation> {
   const db = env.DB;
-  const [connections, accounts, confirmation, receipt] = (await db.batch([
+  const [connections, accounts, settings, receipt] = (await db.batch([
     db.prepare(`SELECT l.id, l.bank, l.member_id AS memberId,
         l.valid_until AS validUntil, l.last_sync_at AS lastSyncAt,
         l.last_error AS lastError
@@ -1255,25 +1301,31 @@ export async function automationState(
         b.account_id AS accountId, b.uid IS NOT NULL AS available, b.balance,
         b.balance_date AS balanceDate, b.spendable, b.pending,
         b.history_from AS historyFrom, b.history_added AS historyAdded,
-        ${HISTORY_PENDING} AS historyPending
+        ${HISTORY_PENDING} AS historyPending, b.skipped,
+        b.synced_to AS syncedTo
       FROM bank_login_accounts b JOIN bank_logins l ON l.id = b.login_id
       ORDER BY b.name, b.id`),
     db.prepare(
-      "SELECT value FROM settings WHERE key = 'forwarding_confirmation'",
+      `SELECT key, value FROM settings
+        WHERE key IN ('forwarding_confirmation', 'daily_at',
+          'receipt_unread_at')`,
     ),
     db.prepare('SELECT max(created_at) AS at FROM paypal_receipts'),
   ])) as unknown as [
     D1Result<Automation['connections'][number]>,
     D1Result<
-      Omit<BankAccount, 'pending'> & {
+      Omit<BankAccount, 'pending' | 'skipped'> & {
         pending: string;
+        skipped: string;
         holder: string | null;
         iban: string | null;
       }
     >,
-    D1Result<{ value: string }>,
+    D1Result<{ key: string; value: string }>,
     D1Result<{ at: string | null }>,
   ];
+  const setting = (key: string) =>
+    settings.results.find((row) => row.key === key)?.value ?? null;
   return {
     bankApp: me ? await appOf(env, me.id) : null,
     bankAppDraft: me ? await draftOf(db, me.id) : null,
@@ -1285,9 +1337,12 @@ export async function automationState(
       available: Boolean(row.available),
       historyPending: Boolean(row.historyPending),
       pending: JSON.parse(row.pending) as BankAccount['pending'],
+      skipped: JSON.parse(row.skipped) as Skipped,
     })),
     receiptsAddress: env.PAYPAL_INBOX?.trim() || null,
-    forwardingConfirmation: confirmation.results[0]?.value ?? null,
+    forwardingConfirmation: setting('forwarding_confirmation'),
+    dailyAt: setting('daily_at'),
+    receiptUnreadAt: setting('receipt_unread_at'),
     lastReceiptAt: receipt.results[0]?.at ?? null,
   };
 }
