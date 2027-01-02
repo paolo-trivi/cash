@@ -110,7 +110,8 @@ export function ChildUseField({
 /** Una alla volta: che cosa erano i soldi passati fra un figlio e i grandi. */
 export function ChildUseCard() {
   const { accounts, childMoves, scope, act } = useStore();
-  const [editing, setEditing] = useState(false);
+  // La finestra ricorda il movimento su cui è stata aperta.
+  const [editing, setEditing] = useState<Transaction>();
   const items = undecidedUses(childMoves, accounts).filter(
     (item) =>
       !scope ||
@@ -122,7 +123,7 @@ export function ChildUseCard() {
         ),
       ),
   );
-  const item = items[0];
+  const item = editing ?? items[0];
   const child = useChildOf(item?.accountId ?? '');
   if (!item || !child) return null;
   const incoming = item.amount > 0;
@@ -155,7 +156,7 @@ export function ChildUseCard() {
         <TransactionRow
           transaction={item}
           showDate
-          onOpen={() => setEditing(true)}
+          onOpen={() => setEditing(item)}
         />
       </ul>
       <CardContent className="grid grid-cols-2 gap-2">
@@ -205,7 +206,7 @@ export function ChildUseCard() {
       {editing ? (
         <TransactionDialog
           transaction={item}
-          onClose={() => setEditing(false)}
+          onClose={() => setEditing(undefined)}
         />
       ) : null}
     </Card>

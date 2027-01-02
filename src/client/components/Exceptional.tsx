@@ -65,10 +65,18 @@ export function ExceptionalDialog({
 /** Una alla volta: «si ripeterà?» per le spese grandi fuori dalle scadenze. */
 export function UnusualCard({ items }: { items: Transaction[] }) {
   const { act } = useStore();
-  const [dialog, setDialog] = useState<'once' | 'again' | 'edit'>();
-  const item = items[0];
+  // La finestra ricorda la spesa su cui è stata aperta: se l'elenco cambia
+  // mentre è aperta, non si salva su un'altra.
+  const [open, setOpen] = useState<{
+    dialog: 'once' | 'again' | 'edit';
+    item: Transaction;
+  }>();
+  const item = open?.item ?? items[0];
   if (!item) return null;
-  const close = () => setDialog(undefined);
+  const dialog = open?.dialog;
+  const setDialog = (next: 'once' | 'again' | 'edit') =>
+    setOpen({ dialog: next, item });
+  const close = () => setOpen(undefined);
   const today = localDate();
   const day = Number(item.date.slice(8));
   let nextDate = item.date;
