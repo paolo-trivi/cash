@@ -312,7 +312,7 @@ export async function readState(
         count(t.id) AS count
       FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
       GROUP BY a.id ORDER BY a.archived, a.position, a.name`),
-    db.prepare(`SELECT id, name, parent_id AS parentId, icon, excluded
+    db.prepare(`SELECT id, name, parent_id AS parentId, icon, excluded, income
       FROM categories ORDER BY name`),
     db.prepare(`SELECT id, match_text AS matchText, category_id AS categoryId
       FROM category_rules ORDER BY match_text`),
@@ -371,7 +371,9 @@ export async function readState(
       ...flags(row, 'archived', 'child'),
       inChildName: row.inChildName === null ? null : Boolean(row.inChildName),
     })),
-    categories: categories.results.map((row) => flags(row, 'excluded')),
+    categories: categories.results.map((row) =>
+      flags(row, 'excluded', 'income'),
+    ),
     rules: rules.results,
     recurring: recurring.results.map((row) => flags(row, 'active', 'variable')),
     suggestions: suggestions.results.map((row) => flags(row, 'variable')),
@@ -966,10 +968,18 @@ api.post('/categories', async (c) => {
   if (value.parentId) await checkParent(c.env.DB, value.parentId);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
-    `INSERT INTO categories (id, name, parent_id, icon, excluded)
-      VALUES (?, ?, ?, ?, ?)`,
+    // Una sottocategoria segue la principale: il suo tipo non conta.
+    `INSERT INTO categories (id, name, parent_id, icon, excluded, income)
+      VALUES (?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, value.name, value.parentId, value.icon, Number(value.excluded))
+    .bind(
+      id,
+      value.name,
+      value.parentId,
+      value.icon,
+      Number(value.excluded),
+      Number(!value.parentId && (value.income ?? false)),
+    )
     .run();
   return c.json({ id }, 201);
 });
@@ -979,9 +989,17 @@ api.put('/categories/:id', async (c) => {
   if (value.parentId) await checkParent(c.env.DB, value.parentId, id);
   await run(
     c.env.DB.prepare(
-      `UPDATE categories SET name = ?, parent_id = ?, icon = ?, excluded = ?
-        WHERE id = ?`,
-    ).bind(value.name, value.parentId, value.icon, Number(value.excluded), id),
+      `UPDATE categories SET name = ?1, parent_id = ?2, icon = ?3,
+          excluded = ?4, income = iif(?2 IS NULL, ifnull(?5, income), 0)
+        WHERE id = ?6`,
+    ).bind(
+      value.name,
+      value.parentId,
+      value.icon,
+      Number(value.excluded),
+      value.income === undefined ? null : Number(value.income),
+      id,
+    ),
   );
   return c.body(null, 204);
 });

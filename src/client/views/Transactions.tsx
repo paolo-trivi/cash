@@ -128,10 +128,10 @@ export function Transactions() {
   const { sum, apart } = useMemo(() => {
     const exceptional = exceptionalTransactions(rows, categories);
     return onlyExceptional
-      ? { sum: totals(exceptional), apart: 0 }
+      ? { sum: totals(exceptional, categories), apart: 0 }
       : {
-          sum: totals(countedTransactions(rows, categories)),
-          apart: totals(exceptional).net,
+          sum: totals(countedTransactions(rows, categories), categories),
+          apart: totals(exceptional, categories).net,
         };
   }, [rows, categories, onlyExceptional]);
   const set = (change: Partial<TransactionFilter>) => {
@@ -595,7 +595,12 @@ export function Transactions() {
                 {items.length > 1 ? (
                   <span className="tabular-nums">
                     <Amount
-                      cents={totals(countedTransactions(items, categories)).net}
+                      cents={
+                        totals(
+                          countedTransactions(items, categories),
+                          categories,
+                        ).net
+                      }
                       plus
                     />
                   </span>

@@ -16,7 +16,7 @@ Apri **Altro → Promemoria** e tocca **Attiva**: arriva subito una notifica di 
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scadenze        | Tre giorni prima, o quando scegli tu                                                                                                                            |
 | Rincari         | Quando una spesa fissa aumenta di più del 3%                                                                                                                    |
-| Budget          | All'80% del limite del mese, e quando si supera                                                                                                                 |
+| Budget          | All'80% del limite del mese, e quando si supera. Lo speso è al netto dei rimborsi                                                                               |
 | Banche e prezzi | 14 e 3 giorni prima della fine dell'autorizzazione, e quando non vale più. Se una banca o il prezzo di un titolo non si aggiorna da 3 giorni, poi da 14 e da 60 |
 
 - **Una volta sola:** ogni cosa si dice una volta, e più scadenze stanno nella stessa notifica. Se non c'è nulla di nuovo, non arriva niente.

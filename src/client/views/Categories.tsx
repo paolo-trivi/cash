@@ -41,6 +41,7 @@ function CategoryDialog({
   const [parentId, setParentId] = useState(category?.parentId ?? initialParent);
   const [icon, setIcon] = useState(category?.icon ?? '');
   const [excluded, setExcluded] = useState(category?.excluded ?? false);
+  const [income, setIncome] = useState(category?.income ?? false);
   const [deleting, setDeleting] = useState(false);
   const hasChildren = categories.some((item) => item.parentId === category?.id);
 
@@ -68,6 +69,8 @@ function CategoryDialog({
           parentId: parentId || null,
           icon: icon || null,
           excluded,
+          // Una sottocategoria segue la sua categoria principale.
+          income: !parentId && income,
         };
         if (category) await api('PUT', `/categories/${category.id}`, input);
         else await api('POST', '/categories', input);
@@ -122,6 +125,13 @@ function CategoryDialog({
           onChange={setIcon}
         />
       </div>
+      {parentId ? null : (
+        <CheckField
+          label="È una categoria di entrate (stipendio, affitti incassati…)"
+          checked={income}
+          onChange={setIncome}
+        />
+      )}
       <CheckField
         label="Escludi i movimenti di questa categoria dai totali"
         checked={excluded}
@@ -200,6 +210,9 @@ export function Categories() {
               <CardTitle className="flex min-w-0 items-center gap-2 max-md:min-h-[2.75rem] max-md:text-base">
                 <CategoryTile categories={categories} id={parent.id} />
                 <span className="min-w-0 truncate">{parent.name}</span>
+                {parent.income ? (
+                  <Badge variant="secondary">Entrate</Badge>
+                ) : null}
                 {parent.excluded ? (
                   <Badge variant="secondary">Esclusa</Badge>
                 ) : null}

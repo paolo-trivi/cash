@@ -551,7 +551,7 @@ describe('mutui e investimenti', () => {
     await create('/transactions', movement(fund, 20_00));
     const rows = await all();
     expect(rows.map((item) => item.excluded)).toEqual([true, true]);
-    expect(totals(countedTransactions(rows, []))).toMatchObject({
+    expect(totals(countedTransactions(rows, []), [])).toMatchObject({
       income: 0,
       expense: 0,
     });
@@ -814,6 +814,40 @@ describe('categorie, regole e budget', () => {
     expect((await call('DELETE', '/categories/casa')).status).toBe(409);
     const id = await create('/categories', category('Giardino', 'casa'));
     expect((await call('DELETE', `/categories/${id}`)).status).toBe(204);
+  });
+
+  it('una categoria principale è di spesa o di entrate, e lo resta', async () => {
+    const category = (name: string, extra: object = {}) => ({
+      name,
+      parentId: null as string | null,
+      icon: null,
+      excluded: false,
+      ...extra,
+    });
+    const income = async (id: string) =>
+      (await bootstrap()).categories.find((item) => item.id === id)!.income;
+    expect(await income('entrate')).toBe(true);
+    expect(await income('casa')).toBe(false);
+    const id = await create(
+      '/categories',
+      category('Affitti', { income: true }),
+    );
+    expect(await income(id)).toBe(true);
+    // Una scheda rimasta aperta non manda il campo: il tipo non cambia.
+    await call('PUT', `/categories/${id}`, category('Affitti incassati'));
+    expect(await income(id)).toBe(true);
+    await call(
+      'PUT',
+      `/categories/${id}`,
+      category('Affitti', { income: false }),
+    );
+    expect(await income(id)).toBe(false);
+    // Una sottocategoria segue la principale: il suo tipo non si salva.
+    const child = await create(
+      '/categories',
+      category('Figlia', { parentId: 'casa', income: true }),
+    );
+    expect(await income(child)).toBe(false);
   });
 
   it('applica la regola nuova solo ai movimenti senza categoria', async () => {

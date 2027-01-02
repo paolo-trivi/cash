@@ -109,3 +109,7 @@ export const reminderValue = (remindDays: number | null, active: boolean) =>
     : String(remindDays);
 export const remindDaysOf = (value: string) =>
   value === '' ? null : Number(value);
+
+/** La quota di un totale, «12%». Vuota se uno dei due non è positivo. */
+export const percent = (part: number, total: number): string =>
+  part > 0 && total > 0 ? `${Math.round((part / total) * 100)}%` : '';

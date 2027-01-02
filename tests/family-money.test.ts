@@ -95,8 +95,10 @@ describe('soldi che girano in famiglia', () => {
     ).body;
   /** Entrate e uscite della famiglia, come le mostra la panoramica. */
   const family = async () => {
+    const { categories } = await boot();
     const { income, expense } = totals(
-      countedTransactions(await all(), (await boot()).categories),
+      countedTransactions(await all(), categories),
+      categories,
     );
     return { income, expense };
   };

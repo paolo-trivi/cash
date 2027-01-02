@@ -46,6 +46,18 @@ Mentre importi, Cash assegna le categorie con le **regole automatiche**: se ne v
 
 Per i movimenti che arrivano dalle banche collegate, Cash guarda anche le scelte già fatte per le stesse descrizioni.
 
+## Rimborsi e storni
+
+Ogni categoria principale è **di spesa** o **di entrate**, e le sottocategorie la seguono. Si sceglie in **Categorie**: all'inizio è di entrate solo «Entrate», più quelle che avevano avuto soltanto accrediti.
+
+- In una categoria di spesa le uscite aumentano lo speso e gli accrediti lo riducono. Una spesa di 100 € con un reso di 40 € vale 60 € in Panoramica, Analisi e Budget, e le entrate non salgono. La riga del reso dice «Rimborso».
+- In una categoria di entrate vale l'opposto: un addebito è uno «Storno» e riduce le entrate.
+- Senza categoria decide il segno: positivo è un'entrata, negativo un'uscita.
+- Il rimborso conta nel giorno in cui arriva. Se in un periodo i rimborsi superano le spese, la categoria mostra un numero negativo: niente viene nascosto.
+- Entrate meno uscite è sempre la somma dei movimenti, quindi risparmio e saldi non dipendono da questa scelta.
+
+Un rimborso lasciato in «Entrate › Rimborsi» resta un'entrata. Per fargli ridurre una spesa, mettilo nella categoria di quella spesa.
+
 ## Esportare
 
 In **Movimenti**, **Esporta CSV** salva l'elenco che stai vedendo, filtri compresi.

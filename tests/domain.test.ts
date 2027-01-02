@@ -51,18 +51,22 @@ const category = (
   id: string,
   parentId: string | null = null,
   excluded = false,
+  income = false,
 ): Category => ({
   id,
   name: id,
   parentId,
   icon: null,
   excluded,
+  income,
 });
 const categories = [
   category('Casa'),
   category('Luce', 'Casa'),
   category('Spesa'),
   category('Giroconti', null, true),
+  category('Entrate', null, false, true),
+  category('Stipendio', 'Entrate'),
 ];
 let next = 0;
 const movement = (
@@ -320,12 +324,15 @@ describe('riepiloghi', () => {
   const counted = countedTransactions(list, categories);
 
   it('non conta trasferimenti ed esclusioni', () => {
-    expect(totals(counted)).toEqual({
-      income: 1020_00,
-      expense: 185_00,
+    // I 20,00 accreditati in «Casa» sono un rimborso: riducono la spesa.
+    expect(totals(counted, categories)).toEqual({
+      income: 1000_00,
+      expense: 165_00,
       net: 835_00,
     });
-    expect(monthlyTotals(counted, periodMonths('2026'))[3]).toMatchObject({
+    expect(
+      monthlyTotals(counted, periodMonths('2026'), categories)[3],
+    ).toMatchObject({
       month: '2026-04',
       expense: 30_00,
     });
@@ -347,23 +354,33 @@ describe('riepiloghi', () => {
       -800_00, 1000_00, -90_00,
     ]);
     // Insieme tornano con il totale vero.
-    expect(totals(countedTransactions(items, categories, true)).net).toBe(
-      totals(usual).net + totals(apart).net,
-    );
+    expect(
+      totals(countedTransactions(items, categories, true), categories).net,
+    ).toBe(totals(usual, categories).net + totals(apart, categories).net);
   });
   it('accumula entrate e uscite giorno per giorno', () => {
     const items = [
-      { amount: -10_00, date: '2026-05-01' },
-      { amount: 50_00, date: '2026-05-03' },
-      { amount: -5_00, date: '2026-05-03' },
-      { amount: -99_00, date: '2026-05-04' },
+      { amount: -10_00, date: '2026-05-01', categoryId: null },
+      { amount: 50_00, date: '2026-05-03', categoryId: null },
+      { amount: -5_00, date: '2026-05-03', categoryId: null },
+      { amount: -99_00, date: '2026-05-04', categoryId: null },
     ];
-    expect(
-      dailyProgress(items, { from: '2026-05-01', to: '2026-05-03' }),
-    ).toEqual({
+    const range = { from: '2026-05-01', to: '2026-05-03' };
+    expect(dailyProgress(items, range, categories)).toEqual({
       income: [0, 0, 50_00],
       expense: [10_00, 10_00, 15_00],
     });
+    // Un rimborso fa scendere la linea delle uscite nel giorno in cui arriva.
+    expect(
+      dailyProgress(
+        [
+          { amount: -10_00, date: '2026-05-01', categoryId: 'Spesa' },
+          { amount: 4_00, date: '2026-05-02', categoryId: 'Spesa' },
+        ],
+        range,
+        categories,
+      ),
+    ).toEqual({ income: [0, 0, 0], expense: [10_00, 6_00, 6_00] });
   });
   it('tiene investimenti e debiti fuori dal saldo disponibile', () => {
     expect(
@@ -378,7 +395,7 @@ describe('riepiloghi', () => {
   it('raggruppa le uscite e il flusso conserva il totale', () => {
     const slices = expensesByCategory(counted, categories);
     expect(slices.map((item) => [item.name, item.amount])).toEqual([
-      ['Casa', 150_00],
+      ['Casa', 130_00],
       ['Spesa', 30_00],
       ['Senza categoria', 5_00],
     ]);
@@ -388,12 +405,12 @@ describe('riepiloghi', () => {
     ]);
     expect(slices[1]!.children).toEqual([]);
     const flow = expenseFlow(slices);
-    expect(flow.nodes[0]!.amount).toBe(185_00);
+    expect(flow.nodes[0]!.amount).toBe(165_00);
     expect(
       flow.links
         .filter((link) => link.source === 0)
         .reduce((sum, link) => sum + link.value, 0),
-    ).toBe(185_00);
+    ).toBe(165_00);
   });
   it('confronta il budget in vigore con lo speso netto, sottocategorie comprese', () => {
     const budgets = [
@@ -420,6 +437,160 @@ describe('riepiloghi', () => {
     expect(progress('2026-01-01_2026-03-31')).toEqual([[310_00, 0]]);
     expect(progress('2026-03-22_2026-04-15')).toEqual([[250_00, 30_00]]);
   });
+  describe('rimborsi e storni', () => {
+    const budget = (amount: number) => [
+      { categoryId: 'Spesa', month: '2026-01', amount },
+    ];
+    const spent = (items: Transaction[], period = '2026-03') =>
+      budgetProgress(budget(200_00), items, categories, period)[0]!.spent;
+    const named = (items: Transaction[]) =>
+      expensesByCategory(items, categories).map((item) => [
+        item.name,
+        item.amount,
+      ]);
+
+    it('un rimborso riduce la spesa nello stesso modo in totali, categorie e budget', () => {
+      const items = [
+        movement(-100_00, { categoryId: 'Spesa' }),
+        movement(40_00, { categoryId: 'Spesa' }),
+      ];
+      expect(totals(items, categories)).toEqual({
+        income: 0,
+        expense: 60_00,
+        net: -60_00,
+      });
+      expect(named(items)).toEqual([['Spesa', 60_00]]);
+      expect(spent(items)).toBe(60_00);
+      expect(
+        expenseFlow(expensesByCategory(items, categories)).nodes[0]!.amount,
+      ).toBe(60_00);
+    });
+    it('uno storno in una categoria di entrate riduce le entrate, non è una spesa', () => {
+      const items = [
+        movement(1000_00, { categoryId: 'Stipendio' }),
+        movement(-100_00, { categoryId: 'Stipendio' }),
+      ];
+      expect(totals(items, categories)).toMatchObject({
+        income: 900_00,
+        expense: 0,
+      });
+      expect(named(items)).toEqual([]);
+    });
+    it('senza categoria, o con una categoria che non c’è più, decide il segno', () => {
+      expect(
+        totals(
+          [movement(30_00), movement(-5_00, { categoryId: 'Sparita' })],
+          categories,
+        ),
+      ).toMatchObject({ income: 30_00, expense: 5_00 });
+    });
+    it('se i rimborsi superano le spese il netto resta visibile', () => {
+      const items = [
+        movement(-10_00, { categoryId: 'Spesa' }),
+        movement(30_00, { categoryId: 'Spesa' }),
+        movement(-50_00, { categoryId: 'Casa' }),
+      ];
+      expect(totals(items, categories).expense).toBe(30_00);
+      expect(named(items)).toEqual([
+        ['Casa', 50_00],
+        ['Spesa', -20_00],
+      ]);
+      expect(spent(items)).toBe(-20_00);
+      const flow = expenseFlow(expensesByCategory(items, categories));
+      expect(flow.nodes.map((node) => node.name)).toEqual([
+        'Totale uscite',
+        'Casa',
+      ]);
+      expect(flow.nodes[0]!.amount).toBe(30_00);
+      expect(flow.below).toEqual([{ name: 'Spesa', amount: -20_00 }]);
+      expect(flow.links.every((link) => link.value > 0)).toBe(true);
+    });
+    it('un rimborso il mese dopo riduce quel mese', () => {
+      const items = [
+        movement(-100_00, { categoryId: 'Spesa' }),
+        movement(40_00, { categoryId: 'Spesa', date: '2026-04-02' }),
+      ];
+      expect(
+        monthlyTotals(items, ['2026-03', '2026-04'], categories).map(
+          (item) => item.expense,
+        ),
+      ).toEqual([100_00, -40_00]);
+      expect(spent(items, '2026-04')).toBe(-40_00);
+    });
+    it('la parte eccezionale segue la stessa regola', () => {
+      const items = [
+        movement(-800_00, { categoryId: 'Casa', exceptional: 800_00 }),
+        movement(100_00, { categoryId: 'Casa', exceptional: 100_00 }),
+      ];
+      expect(
+        totals(exceptionalTransactions(items, categories), categories),
+      ).toEqual({ income: 0, expense: 700_00, net: -700_00 });
+    });
+    it('entrate meno uscite è la somma dei movimenti contati, in ogni vista', () => {
+      const items = [
+        movement(-100_00, { categoryId: 'Luce' }),
+        movement(25_00, { categoryId: 'Luce', date: '2026-04-03' }),
+        movement(-60_00, { categoryId: 'Spesa' }),
+        movement(90_00, { categoryId: 'Spesa', date: '2026-05-01' }),
+        movement(2000_00, { categoryId: 'Stipendio' }),
+        movement(-150_00, { categoryId: 'Entrate', date: '2026-04-20' }),
+        movement(12_00),
+        movement(-7_00),
+        movement(-300_00, { categoryId: 'Casa', exceptional: 100_00 }),
+        movement(-70_00, { transferId: 't' }),
+        movement(-90_00, { categoryId: 'Giroconti' }),
+      ];
+      const counted = countedTransactions(items, categories);
+      const sum = totals(counted, categories);
+      const net = counted.reduce((total, item) => total + item.amount, 0);
+      expect(sum.net).toBe(net);
+      // Uscite: Luce 75, Spesa −30, senza categoria 7, Casa 200.
+      expect(sum).toMatchObject({ income: 1862_00, expense: 252_00 });
+      const slices = expensesByCategory(counted, categories);
+      expect(slices.reduce((total, item) => total + item.amount, 0)).toBe(
+        sum.expense,
+      );
+      for (const slice of slices.filter((item) => item.children.length))
+        expect(
+          slice.children.reduce((total, item) => total + item.amount, 0),
+        ).toBe(slice.amount);
+      const months = monthlyTotals(counted, periodMonths('2026'), categories);
+      for (const key of ['income', 'expense'] as const)
+        expect(months.reduce((total, item) => total + item[key], 0)).toBe(
+          sum[key],
+        );
+      const days = dailyProgress(
+        counted,
+        { from: '2026-01-01', to: '2026-12-31' },
+        categories,
+      );
+      expect([days.income.at(-1), days.expense.at(-1)]).toEqual([
+        sum.income,
+        sum.expense,
+      ]);
+      // Le righe di «Entrate» e «Uscite» sono quelle dei due totali.
+      const shown = (direction: 'income' | 'expense') =>
+        totals(
+          countedTransactions(
+            filterTransactions(
+              items,
+              categories,
+              [{ id: 'a1', ownerId: null }],
+              {
+                ...EMPTY_FILTER,
+                direction,
+              },
+            ),
+            categories,
+          ),
+          categories,
+        )[direction];
+      expect([shown('income'), shown('expense')]).toEqual([
+        sum.income,
+        sum.expense,
+      ]);
+    });
+  });
   it('filtra per testo, tipo e categoria principale', () => {
     const accounts = [
       { id: 'a1', ownerId: 'p1' },
@@ -433,7 +604,9 @@ describe('riepiloghi', () => {
     expect(filter({ categoryId: 'Casa' })).toBe(3);
     expect(filter({ categoryId: 'none' })).toBe(3);
     expect(filter({ direction: 'transfer' })).toBe(1);
-    expect(filter({ direction: 'income' })).toBe(2);
+    // Il rimborso in «Casa» sta fra le uscite, con la spesa che riduce.
+    expect(filter({ direction: 'income' })).toBe(1);
+    expect(filter({ direction: 'expense' })).toBe(7);
     expect(filter({ query: 'demo 100,00' })).toBe(1);
     expect(filter({ period: '2026-04' })).toBe(1);
     expect(filter({ period: '2026-03-11_2026-04-15' })).toBe(1);

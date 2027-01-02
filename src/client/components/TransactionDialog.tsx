@@ -17,6 +17,7 @@ import {
   type Receipt,
 } from '@domain/receipts';
 import { matchRule } from '@domain/rules';
+import { categoryLabel, reversalOf } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { ChildUseField, useChildOf } from '@/components/ChildUse';
 import { EventField } from '@/components/EventField';
@@ -196,7 +197,8 @@ export function TransactionDialog({
   transaction?: Transaction;
   onClose: () => void;
 }) {
-  const { me, rules, accounts, act, canScan, automation, loaded } = useStore();
+  const { me, rules, accounts, act, canScan, automation, categories, loaded } =
+    useStore();
   const memberOptions = useMemberOptions('Non indicato');
   const accountOptions = useAccountOptions(transaction?.accountId);
   const spendable = accounts.filter(
@@ -259,6 +261,13 @@ export function TransactionDialog({
     matchRule(description, rules) ??
     (receipt ? usualCategory(description, loaded) : null) ??
     '';
+  // Un'entrata in una categoria di spesa è un rimborso: meglio dirlo prima.
+  const reversal = transaction?.transferId
+    ? null
+    : reversalOf(categories, {
+        amount: direction === 'expense' ? -1 : 1,
+        categoryId: categoryId || null,
+      });
 
   // Uno scontrino può arrivare dopo il movimento della banca.
   const scanned = receipt !== undefined;
@@ -530,6 +539,13 @@ export function TransactionDialog({
         </div>
         <div className="grid min-w-0 content-start gap-2 max-md:col-span-2 md:order-last">
           <CategoryField value={categoryId} onChange={setChosenCategory} />
+          {reversal ? (
+            <p className="text-xs text-muted-foreground">
+              {reversal === 'Rimborso'
+                ? `È un rimborso: riduce la spesa di «${categoryLabel(categories, categoryId)}» invece di contare fra le entrate.`
+                : `È uno storno: riduce le entrate di «${categoryLabel(categories, categoryId)}» invece di contare fra le uscite.`}
+            </p>
+          ) : null}
           {transaction || categoryId ? null : (
             <FrequentCategories
               direction={direction}

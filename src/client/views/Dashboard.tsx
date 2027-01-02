@@ -23,6 +23,7 @@ import {
   countedTransactions,
   dailyProgress,
   expensesByCategory,
+  shareBase,
   inRange,
   monthlyTotals,
   totals,
@@ -58,7 +59,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { dueIt, monthIt, periodIt } from '@/lib/format';
+import { dueIt, monthIt, percent, periodIt } from '@/lib/format';
 import { CategoryTile } from '@/lib/icons';
 import { navigate } from '@/lib/router';
 import { useStore } from '@/lib/store';
@@ -176,12 +177,12 @@ export function Dashboard() {
   // i conti, ognuno contato una volta.
   const childAccounts = accounts.filter((item) => item.child);
   const ofChildren = !scope && childAccounts.length ? childAccounts : undefined;
-  const current = totals(inPeriod);
+  const current = totals(inPeriod, categories);
   const before = previousPeriod(period, today);
   // Senza movimenti prima, per esempio con un conto appena aggiunto, il
   // confronto direbbe solo che prima non c'erano dati.
   const earlier = inRange(counted, periodRange(before));
-  const previous = earlier.length ? totals(earlier) : undefined;
+  const previous = earlier.length ? totals(earlier, categories) : undefined;
   const compare = (now: number, then: number | undefined) =>
     then === undefined ? null : (
       <>
@@ -194,14 +195,18 @@ export function Dashboard() {
   const slices = expensesByCategory(inPeriod, categories);
   const progress = budgetProgress(budgets, counted, categories, period);
   // Un periodo in corso si ferma a oggi: il resto sembrerebbe una pausa.
-  const progressByDay = dailyProgress(inPeriod, {
-    from: range.from,
-    to: today >= range.from && today < range.to ? today : range.to,
-  });
+  const progressByDay = dailyProgress(
+    inPeriod,
+    {
+      from: range.from,
+      to: today >= range.from && today < range.to ? today : range.to,
+    },
+    categories,
+  );
   // Un solo mese si guarda dentro il suo anno.
   const year = range.to.slice(0, 4);
   const inYear = periodMonths(period).length === 1;
-  const yearly = totals(inRange(counted, periodRange(year)));
+  const yearly = totals(inRange(counted, periodRange(year)), categories);
   const chartLabel = inYear ? year : periodIt(period);
   const chartMonths = periodMonths(inYear ? year : period);
   const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
@@ -374,7 +379,7 @@ export function Dashboard() {
                           {slice.name}
                         </span>
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          {Math.round((slice.amount / current.expense) * 100)}%
+                          {percent(slice.amount, shareBase(slices))}
                         </span>
                         <span className="font-medium tabular-nums">
                           <Amount cents={slice.amount} />
@@ -399,13 +404,15 @@ export function Dashboard() {
           <CardContent>
             <MonthlyBars
               label={`Entrate e uscite per mese, ${chartLabel}`}
-              data={monthlyTotals(inYear ? counted : inPeriod, chartMonths).map(
-                ({ month: key, income, expense }) => ({
-                  month: key,
-                  income,
-                  expense,
-                }),
-              )}
+              data={monthlyTotals(
+                inYear ? counted : inPeriod,
+                chartMonths,
+                categories,
+              ).map(({ month: key, income, expense }) => ({
+                month: key,
+                income,
+                expense,
+              }))}
               series={FLOW_SERIES}
             />
           </CardContent>

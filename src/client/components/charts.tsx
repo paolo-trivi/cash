@@ -43,6 +43,9 @@ export function MonthlyBars({
   const isMobile = useIsMobile();
   // Su più di un anno lo stesso mese torna: serve l'anno, e non c'è posto per tutti.
   const long = data.length > 12;
+  const below = data.some((row) =>
+    series.some((item) => Number(row[item.key]) < 0),
+  );
   return (
     <figure aria-label={label} className="min-w-0">
       {series.length > 1 ? (
@@ -67,6 +70,10 @@ export function MonthlyBars({
             margin={{ top: 8, right: 0, left: 0, bottom: 0 }}
           >
             <CartesianGrid vertical={false} stroke="var(--border)" />
+            {/* Un mese con più rimborsi che spese scende sotto lo zero. */}
+            {below ? (
+              <ReferenceLine y={0} stroke="var(--color-muted-foreground)" />
+            ) : null}
             <XAxis
               dataKey="month"
               tickFormatter={
@@ -290,7 +297,8 @@ export function ShareBar({
       <span
         className={cn('block h-full rounded-full bg-expense', className)}
         style={{
-          width: `${max > 0 ? Math.min(100, (value / max) * 100) : 0}%`,
+          // Un rimborso più alto della spesa dà un valore negativo: barra vuota.
+          width: `${max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0}%`,
         }}
       />
     </span>

@@ -197,6 +197,11 @@ export const categoryInput = z.strictObject({
   parentId: id.nullable(),
   icon: z.string().max(40).nullable(),
   excluded: z.boolean(),
+  /**
+   * Di entrate (stipendio, affitti incassati) invece che di spesa. Vale per le
+   * categorie principali; se manca, non cambia.
+   */
+  income: z.boolean().optional(),
 });
 
 export const ruleInput = z.strictObject({
@@ -526,6 +531,7 @@ export interface Wealth {
 }
 export interface Category extends CategoryInput {
   id: string;
+  income: boolean;
 }
 export interface Rule extends RuleInput {
   id: string;

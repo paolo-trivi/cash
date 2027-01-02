@@ -61,7 +61,8 @@ flowchart LR
 
 ## Regole da conoscere
 
-- **Importi:** sono centesimi interi con segno. Le entrate sono positive, le uscite negative.
+- **Importi:** sono centesimi interi con segno. Gli accrediti sono positivi, gli addebiti negativi.
+- **Entrata o uscita:** lo decide `flowOf` in `src/domain/summary.ts`, mai il solo segno. In una categoria di spesa un accredito è un rimborso e riduce le uscite; in una di entrate (`categories.income`) un addebito riduce le entrate. Chi somma fa sempre `entrate += importo` o `uscite -= importo`, così la differenza resta la somma dei movimenti.
 - **Trasferimenti:** sono due movimenti con lo stesso `transfer_id` e non contano nei totali. Si uniscono solo con `linkPair` o `claimSide`, mai una riga per volta. Due movimenti con lo stesso `transfer_hint` sono una proposta: contano finché una persona non li unisce.
 - **Salvataggi ripetuti:** chi crea un movimento, un trasferimento o una scadenza manda un `id` scelto dal browser all'apertura della finestra. Se la risposta si perde e la persona riprova, il server ritrova il primo salvataggio; con dati diversi risponde 409 invece di scrivere.
 - **Eccezionali:** `exceptional` è la parte di un movimento che non si ripete, senza segno: `NULL` non ancora deciso, 0 normale. Conta nel saldo, ma `countedTransactions` la toglie dai totali e `usualAmount` dalle scadenze.
