@@ -32,9 +32,10 @@ function CardHeader({ className, ...props }: React.ComponentProps<'div'>) {
   );
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<'div'>) {
+/** Un'intestazione vera: con VoiceOver si salta da un riquadro all'altro. */
+function CardTitle({ className, ...props }: React.ComponentProps<'h2'>) {
   return (
-    <div
+    <h2
       data-slot="card-title"
       className={cn(
         'text-base leading-snug font-medium group-data-[size=sm]/card:text-sm',
