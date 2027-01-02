@@ -1654,10 +1654,10 @@ async function usable(origin: string) {
       // Gruppo G6.
       analysisStart,
       spokenCharts,
+      ...FINISHING_FLOWS,
       ...VIEW_FLOWS,
       // N1: in fondo, perché lascia scadenze di un altro anno.
       newNumbers,
-      ...FINISHING_FLOWS,
     ]) {
       await flow(page, origin, errors);
       check(!errors.length, `Errori nel browser:\n${errors.join('\n')}`);
