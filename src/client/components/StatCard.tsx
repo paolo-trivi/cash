@@ -55,12 +55,21 @@ export function StatCard({
         hero && 'bg-primary/5',
       )}
     >
-      <div className="flex min-h-5 items-center gap-2 text-sm font-medium text-muted-foreground">
-        <Icon
-          className={cn('size-4 shrink-0', hero && 'dark:text-primary')}
-          aria-hidden="true"
-        />
-        <span className="min-w-0">{title}</span>
+      <div
+        className={cn(
+          'flex min-h-5 items-center gap-2 text-sm font-medium text-muted-foreground',
+          row || 'max-md:flex-wrap',
+          action && 'flex-wrap',
+        )}
+      >
+        {/* Se non ci sta, va a capo `action`, non il nome. */}
+        <span className={action ? 'flex items-center gap-2' : 'contents'}>
+          <Icon
+            className={cn('size-4 shrink-0', hero && 'dark:text-primary')}
+            aria-hidden="true"
+          />
+          <span className="min-w-0">{title}</span>
+        </span>
         {action ? (
           <span className="ml-auto shrink-0 font-normal">{action}</span>
         ) : null}

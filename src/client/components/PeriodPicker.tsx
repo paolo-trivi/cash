@@ -94,7 +94,7 @@ export function PeriodPicker({
   const [choosing, setChoosing] = useState(false);
   const label = name(period);
   return (
-    <div className="flex items-center gap-1 max-md:w-full max-md:justify-between max-md:gap-0 max-md:rounded-lg max-md:border max-md:bg-card">
+    <div className="flex items-center gap-1 max-md:@container max-md:w-full max-md:justify-between max-md:gap-0 max-md:rounded-lg max-md:border max-md:bg-card">
       <Button
         variant="ghost"
         size="icon"
@@ -118,12 +118,14 @@ export function PeriodPicker({
             label.length > 16 && 'max-md:text-xs',
           )}
         >
-          {label.replaceAll(' ', '\u00a0').replace('–\u00a0', '– ')}
+          {label.includes('–')
+            ? label.replaceAll(' ', '\u00a0').replace('–\u00a0', '– ')
+            : label}
         </span>
-        {/* Sui telefoni stretti il posto è del mese, scritto intero. */}
+        {/* Dove è stretto, o con il testo grande, il posto è del mese. */}
         <CalendarDays
           aria-hidden="true"
-          className="text-muted-foreground max-[389px]:hidden"
+          className="text-muted-foreground max-md:@max-[14rem]:hidden"
         />
       </Button>
       <Button

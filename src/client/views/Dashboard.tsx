@@ -404,11 +404,12 @@ export function Dashboard() {
         ]}
       >
         {/* Sul telefono di chi e quando stanno su una riga sola. */}
-        <div className="flex items-center gap-2 max-md:w-full">
-          <div className="max-md:w-[7.25rem] max-md:shrink-0 empty:hidden">
+        <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap">
+          <div className="max-md:min-w-0 max-md:shrink-0 max-md:grow max-md:basis-[7.25rem] empty:hidden">
             <PersonPicker compact />
           </div>
-          <div className="min-w-0 flex-1">
+          {/* Con il testo molto grande il mese va a capo, intero. */}
+          <div className="min-w-0 flex-1 max-md:grow-[999] max-md:basis-40">
             <PeriodPicker />
           </div>
         </div>
