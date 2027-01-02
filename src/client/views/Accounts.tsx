@@ -17,6 +17,7 @@ import {
   TrendingUp,
   WalletCards,
 } from 'lucide-react';
+import { changedBalance } from '@domain/account-list';
 import { mergeRanges, rangeGaps } from '@domain/dates';
 import {
   ACCOUNT_KINDS,
@@ -25,7 +26,7 @@ import {
   type AccountInput,
   type AccountUpdate,
 } from '@domain/model';
-import { parseEuro, plainEuro } from '@domain/money';
+import { fieldEuro, parseEuro } from '@domain/money';
 import { FAMILY, inScope } from '@domain/owners';
 import { balances } from '@domain/summary';
 import finecoLogo from '@/assets/banks/fineco.svg';
@@ -63,7 +64,7 @@ const KIND_ICONS = {
 const BALANCE_HINTS: Partial<Record<AccountInput['kind'], string>> = {
   investment:
     'Scrivi il valore di mercato: ogni volta che lo cambi, resta nello storico. Con codice ISIN e nominale, il valore di un BTP segue ogni giorno la quotazione di Borsa Italiana.',
-  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43000,00.',
+  loan: 'Scrivi il debito residuo con il segno meno, per esempio -43.000,00.',
 };
 /** I colori delle carte originali per le banche note, toni caldi per il resto. */
 const BANK_BRANDS: Partial<
@@ -111,11 +112,11 @@ export function AccountDialog({
     account?.ownerId ?? start?.ownerId ?? '',
   );
   const [balance, setBalance] = useState(
-    account ? plainEuro(account.balance) : '0,00',
+    account ? fieldEuro(account.balance) : '0,00',
   );
   const [isin, setIsin] = useState(account?.isin ?? '');
   const [nominal, setNominal] = useState(
-    account?.nominal ? plainEuro(account.nominal) : '',
+    account?.nominal ? fieldEuro(account.nominal) : '',
   );
   const [archived, setArchived] = useState(account?.archived ?? false);
   const [inChildName, setInChildName] = useState(account?.inChildName ?? null);
@@ -168,11 +169,11 @@ export function AccountDialog({
       onSubmit={async () => {
         const cents = parseEuro(balance);
         if (cents === undefined)
-          throw new Error('Scrivi il saldo, per esempio 1250,00 oppure -30.');
+          throw new Error('Scrivi il saldo, per esempio 1.250,00 oppure -30.');
         const quoted = kind === 'investment' && isin.trim() !== '';
         const face = quoted ? parseEuro(nominal) : null;
         if (face === undefined || (face !== null && face <= 0))
-          throw new Error('Scrivi il valore nominale, per esempio 10000,00.');
+          throw new Error('Scrivi il valore nominale, per esempio 10.000,00.');
         const fields = {
           name,
           kind,
@@ -189,7 +190,7 @@ export function AccountDialog({
             ...fields,
             // Si scrive il saldo di oggi, e solo se è cambiato: quello di
             // partenza lo ricava il server dai movimenti che ha in quel momento.
-            ...(cents === account.balance ? {} : { balance: cents }),
+            ...changedBalance(cents, account.balance),
           } satisfies AccountUpdate);
         else
           await api('POST', '/accounts', {
