@@ -297,6 +297,12 @@ export const transferInput = z
     path: ['toAccountId'],
   });
 export const transferCreateInput = transferInput.safeExtend({ id: newId });
+/** Movimenti che un trasferimento nuovo aveva preso, da lasciare come erano. */
+export const transferSeparateInput = z.strictObject({
+  ids: z.array(id).min(1).max(2),
+  date,
+  description,
+});
 export const transferLinkInput = z.strictObject({ firstId: id, secondId: id });
 export const transferFromInput = z.strictObject({
   transactionId: id,
@@ -425,6 +431,14 @@ export type TransactionCreate = z.infer<typeof transactionCreateInput>;
 export type BulkInput = z.infer<typeof bulkInput>;
 export type TransferInput = z.infer<typeof transferInput>;
 export type TransferCreate = z.infer<typeof transferCreateInput>;
+/** Il trasferimento salvato e i movimenti già presenti che ha preso con sé. */
+export interface TransferResult {
+  id: string;
+  linked: Pick<
+    Transaction,
+    'id' | 'date' | 'description' | 'amount' | 'accountId'
+  >[];
+}
 export type RecurringInput = z.infer<typeof recurringInput>;
 export type RecurringCreate = z.infer<typeof recurringCreateInput>;
 export type BudgetInput = z.infer<typeof budgetInput>;

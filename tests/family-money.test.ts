@@ -570,6 +570,102 @@ describe('soldi che girano in famiglia', () => {
     });
   });
 
+  describe('un trasferimento scritto a mano', () => {
+    const transfer = (from: string, to: string, id: string) => ({
+      date: ago(1),
+      description: 'Ai risparmi',
+      amount: 100_00,
+      fromAccountId: from,
+      toAccountId: to,
+      notes: '',
+      id,
+    });
+    type Result = { id: string; linked: { id: string; amount: number }[] };
+
+    it('dice quali movimenti c’erano già', async () => {
+      const a = await account('Conto');
+      const b = await account('Risparmi', { kind: 'savings', bank: null });
+      // Una spesa vera con lo stesso importo, due giorni prima.
+      await importRows(a, [[3, -100_00, 'Idraulico Rossi']]);
+      const [spesa] = await all();
+      const id = crypto.randomUUID();
+      const first = await call<Result>(
+        'POST',
+        '/transfers',
+        transfer(a, b, id),
+      );
+      expect(first.status).toBe(201);
+      expect(first.body.linked).toMatchObject([
+        { id: spesa!.id, amount: -100_00, description: 'Idraulico Rossi' },
+      ]);
+      // Ripetuto dopo una risposta persa: la stessa risposta.
+      const again = await call<Result>(
+        'POST',
+        '/transfers',
+        transfer(a, b, id),
+      );
+      expect(again.body).toEqual(first.body);
+      expect(await all()).toHaveLength(2);
+      expect(await family()).toEqual({ income: 0, expense: 0 });
+    });
+
+    it('un movimento che era un’altra cosa torna com’era, e il trasferimento resta', async () => {
+      const a = await account('Conto');
+      const b = await account('Risparmi', { kind: 'savings', bank: null });
+      await importRows(a, [[3, -100_00, 'Idraulico Rossi']]);
+      const [spesa] = await all();
+      const id = crypto.randomUUID();
+      await call('POST', '/transfers', transfer(a, b, id));
+      const separate = () =>
+        call('POST', `/transfers/${id}/separate`, {
+          ids: [spesa!.id],
+          date: ago(1),
+          description: 'Ai risparmi',
+        });
+      expect((await separate()).status).toBe(204);
+      // Ripeterlo non aggiunge nulla.
+      expect((await separate()).status).toBe(204);
+      const rows = await all();
+      expect(rows).toHaveLength(3);
+      expect(rows.find((item) => item.id === spesa!.id)).toMatchObject({
+        transferId: null,
+        description: 'Idraulico Rossi',
+      });
+      expect(
+        rows
+          .filter((item) => item.transferId === id)
+          .map((item) => [item.amount, item.description])
+          .sort(),
+      ).toEqual([
+        [-100_00, 'Ai risparmi'],
+        [100_00, 'Ai risparmi'],
+      ]);
+      // La spesa conta di nuovo, il trasferimento no. E non si riunisce da sola.
+      expect(await family()).toEqual({ income: 0, expense: 100_00 });
+      await sync();
+      expect(await family()).toEqual({ income: 0, expense: 100_00 });
+      const { accounts } = await boot();
+      expect(accounts.map((item) => item.balance)).toEqual([-200_00, 100_00]);
+    });
+
+    it('non si separa un movimento di un altro trasferimento', async () => {
+      const a = await account('Conto');
+      const b = await account('Risparmi', { kind: 'savings', bank: null });
+      await importRows(a, [[3, -100_00, 'Idraulico Rossi']]);
+      const [spesa] = await all();
+      await call('POST', '/transfers', transfer(a, b, crypto.randomUUID()));
+      const other = crypto.randomUUID();
+      const reply = await call('POST', `/transfers/${other}/separate`, {
+        ids: [spesa!.id],
+        date: ago(1),
+        description: 'Ai risparmi',
+      });
+      expect(reply.status).toBe(204);
+      expect(await all()).toHaveLength(2);
+      expect(await family()).toEqual({ income: 0, expense: 0 });
+    });
+  });
+
   describe('carte', () => {
     const SETTLEMENT = 'Addebito Saldo E/c Carta Di Credito';
     it('la carta letta prima del conto non riceve due accrediti', async () => {

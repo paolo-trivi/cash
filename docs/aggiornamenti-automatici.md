@@ -68,6 +68,7 @@ Chi ha installato Cash prima della procedura guidata può avere la chiave nei se
 - **Chi non entra in Cash:** può avere un conto a proprio nome, da aggiornare con gli estratti o a mano.
 - **Soldi tra conti della famiglia:** i due lati diventano un trasferimento, che non conta tra entrate e uscite. Cash li unisce da solo quando ha una prova: lo stesso codice dell'operazione, l'IBAN, il nome dell'intestatario o di una persona della famiglia, oppure la parola «giroconto». Vale anche se il secondo conto arriva dopo. Se una riga nomina un estraneo, non li unisce.
 - **Giroconti da confermare:** due movimenti opposti negli stessi giorni, senza una prova, non vengono uniti. Cash li propone: in **Movimenti** sotto ognuno compare «Sembra un giroconto con…», con **Unisci** e **Non lo è**, e la **Panoramica** ricorda quanti ne restano. Finché nessuno decide, contano come un'entrata e un'uscita. Perché Cash riconosca i familiari, in **Famiglia** scrivi nome e cognome come li scrive la banca, non un soprannome.
+- **Trasferimento scritto a mano:** se su uno dei due conti c'è già un movimento vero con lo stesso importo negli stessi giorni, Cash usa quello invece di scriverne un altro, e te lo mostra subito. Se era un'altra cosa, togli la spunta da **È lo stesso movimento**: torna com'era e il trasferimento resta.
 - **Verso un conto non collegato:** la prima volta si indica a mano con **È un trasferimento verso un altro conto**. Dalla volta dopo, per la stessa persona, ci pensa Cash.
 
 ### Cosa succede ai movimenti

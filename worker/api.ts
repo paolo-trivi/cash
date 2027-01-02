@@ -40,6 +40,7 @@ import {
   transferFromInput,
   transferCreateInput,
   transferLinkInput,
+  transferSeparateInput,
   type AccessState,
   type Account,
   type AccountImport,
@@ -56,6 +57,7 @@ import {
   type Suggestion,
   type Rule,
   type Transaction,
+  type TransferResult,
   type Wealth,
 } from '../src/domain/model';
 import {
@@ -1315,21 +1317,19 @@ const insertSide = (
       side.createdBy,
     );
 
+/** Arrivato dalla banca o da un file: non l'ha scritto una persona. */
+const REAL = '(import_key IS NOT NULL OR bank_ref IS NOT NULL)';
 /** I due lati di un trasferimento, dall'uscita all'entrata. */
 const transferSides = async (db: D1Database, transferId: string) =>
   (
     await db
       .prepare(
-        `SELECT id, date, description, amount, account_id AS accountId
+        `SELECT id, date, description, amount, account_id AS accountId,
+            ${REAL} AS real
           FROM transactions WHERE transfer_id = ? ORDER BY amount`,
       )
       .bind(transferId)
-      .all<
-        Pick<
-          Transaction,
-          'id' | 'date' | 'description' | 'amount' | 'accountId'
-        >
-      >()
+      .all<TransferResult['linked'][number] & { real: number }>()
   ).results;
 
 api.post('/transfers', async (c) => {
@@ -1386,7 +1386,64 @@ api.post('/transfers', async (c) => {
         saved[index]!.amount === side.amount,
     );
   if (!same) fail(409, ALREADY_SAVED);
-  return c.json({ id: transferId }, 201);
+  // Chi ha scritto il trasferimento deve sapere che cosa ha preso con sé.
+  const result: TransferResult = {
+    id: transferId,
+    linked: saved
+      .filter((side) => side.real)
+      .map(({ id, date, description, amount, accountId }) => ({
+        id,
+        date,
+        description,
+        amount,
+        accountId,
+      })),
+  };
+  return c.json(result, 201);
+});
+/**
+ * «Non è lo stesso movimento»: quello già presente torna com'era e al suo
+ * posto il trasferimento riceve un lato scritto a mano. Ripeterlo non cambia
+ * nulla, perché il movimento non è più nel trasferimento.
+ */
+api.post('/transfers/:id/separate', async (c) => {
+  const value = await input(c, transferSeparateInput);
+  const db = c.env.DB;
+  const me = c.get('me').id;
+  const transferId = c.req.param('id');
+  await db.batch(
+    value.ids.flatMap((id) => [
+      db
+        .prepare(
+          `INSERT INTO transactions (id, date, description, amount, account_id,
+              paid_by, transfer_id, child_use, created_by)
+            SELECT ?1, ?2, ?3, amount, account_id, ?4, transfer_id, child_use, ?4
+            FROM transactions
+            WHERE id = ?5 AND transfer_id = ?6 AND ${REAL}`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          value.date,
+          value.description,
+          me,
+          id,
+          transferId,
+        ),
+      db
+        .prepare(
+          // Solo se il lato nuovo c'è: il trasferimento non resta a metà. Il
+          // modo d'uso l'aveva scritto il trasferimento, e torna da decidere.
+          `UPDATE transactions SET transfer_id = NULL, apart = 1,
+              transfer_hint = NULL, child_use = NULL,
+              updated_at = datetime('now')
+            WHERE id = ?1 AND transfer_id = ?2 AND ${REAL}
+              AND (SELECT count(*) FROM transactions
+                    WHERE transfer_id = ?2) = 3`,
+        )
+        .bind(id, transferId),
+    ]),
+  );
+  return c.body(null, 204);
 });
 /** Collega due movimenti esistenti, per esempio importati da due banche. */
 api.post('/transfers/link', async (c) => {
