@@ -13,7 +13,7 @@ import { localDate, shiftDays } from '@domain/dates';
 import type { Recurring, Suggestion } from '@domain/model';
 import { NEVER } from '@domain/reminders';
 import { isLate, yearlyAmount } from '@domain/recurring';
-import { dueGroups, dueTotals, registerNow } from '@domain/schedule';
+import { dueGroups, dueTotals, endLabel, registerNow } from '@domain/schedule';
 import { categoryLabel } from '@domain/summary';
 import { Amount } from '@/components/Amount';
 import { RecurringDialog } from '@/components/RecurringDialog';
@@ -30,6 +30,26 @@ import { useStore } from '@/lib/store';
 
 /** Un aumento resta segnalato per tre mesi. */
 const NEWS_DAYS = 90;
+
+/** «circa» in piccolo: i numeri restano allineati fra una riga e l'altra. */
+function DueAmount({
+  item,
+  plus,
+}: {
+  item: Pick<Recurring, 'amount' | 'variable'>;
+  plus?: boolean;
+}) {
+  return (
+    <span className="block font-medium whitespace-nowrap tabular-nums">
+      {item.variable ? (
+        <span className="text-xs font-normal text-muted-foreground">
+          circa{' '}
+        </span>
+      ) : null}
+      <Amount cents={item.amount} plus={plus} />
+    </span>
+  );
+}
 
 /** Le proposte di Cash: una riga sola, che si apre quando serve. */
 function Suggestions({
@@ -85,7 +105,7 @@ function Suggestions({
                 key={item.merchant}
                 className="flex flex-wrap items-center gap-3 px-4 py-3"
               >
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 wrap-anywhere">
                   <span className="block font-medium">{item.description}</span>
                   <span className="block text-xs text-muted-foreground">
                     {[
@@ -95,10 +115,7 @@ function Suggestions({
                     ].join(' · ')}
                   </span>
                 </span>
-                <span className="font-medium tabular-nums">
-                  {item.variable ? 'circa ' : ''}
-                  <Amount cents={item.amount} />
-                </span>
+                <DueAmount item={item} />
                 <span className="flex gap-2 max-md:w-full max-md:*:flex-1">
                   <Button
                     size="sm"
@@ -221,7 +238,9 @@ function RecurringRow({
   const details = [
     FREQUENCY_LABELS[item.frequency],
     accounts.find((entry) => entry.id === item.accountId)?.name,
-    item.lastDate ? `fino al ${dateIt(item.lastDate)}` : '',
+    item.lastDate
+      ? `${endLabel({ ...item, lastDate: item.lastDate })} ${dateIt(item.lastDate)}`
+      : '',
     item.remindDays !== null && item.remindDays !== NEVER
       ? `promemoria ${leadIt(item.remindDays).toLowerCase()}`
       : '',
@@ -240,7 +259,7 @@ function RecurringRow({
             className="size-9"
           />
         ) : null}
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 wrap-anywhere">
           <span className="sr-only">Modifica </span>
           <span className="block font-medium max-md:text-[0.9375rem]">
             {item.description}
@@ -268,10 +287,7 @@ function RecurringRow({
             now && 'max-md:min-h-22 max-md:min-w-26',
           )}
         >
-          <span className="block font-medium whitespace-nowrap tabular-nums">
-            {item.variable ? 'circa ' : ''}
-            <Amount cents={item.amount} plus />
-          </span>
+          <DueAmount item={item} plus />
           <span
             className={cn(
               'block text-xs text-muted-foreground',
@@ -459,7 +475,7 @@ export function RecurringView() {
                 const id = items[0]!.active ? items[0]!.categoryId : null;
                 return (
                   <Card key={label} className="gap-0 py-0">
-                    <h2 className="flex items-center justify-between gap-3 border-b px-4 py-3">
+                    <h2 className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-4 py-3">
                       <CategoryTag
                         categories={categories}
                         id={id}

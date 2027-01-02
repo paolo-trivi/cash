@@ -57,3 +57,16 @@ export function dueGroups<T extends Listed>(
     { key: 'paused', items: paused },
   ].filter((group) => group.items.length);
 }
+
+/**
+ * Cosa dice `lastDate`, l'ultima volta che la scadenza cade. Se la prossima è
+ * già oltre, o è finita o la data è da correggere.
+ */
+export const endLabel = (
+  item: Pick<Recurring, 'active' | 'nextDate'> & { lastDate: string },
+): string =>
+  item.nextDate <= item.lastDate
+    ? 'finisce il'
+    : item.active
+      ? 'doveva finire il'
+      : 'finita il';

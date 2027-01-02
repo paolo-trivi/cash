@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dueGroups,
   dueTotals,
+  endLabel,
   REGISTER_DAYS,
   registerNow,
 } from '../src/domain/schedule';
@@ -85,4 +86,15 @@ describe('gruppi per data', () => {
     expect(dueGroups([], today)).toEqual([]);
     expect(dueGroups([due('2027-01-05')], today)).toHaveLength(1);
   });
+});
+
+describe('fine di una scadenza', () => {
+  it.each([
+    ['ancora da venire', '2028-12-03', true, 'finisce il'],
+    ['la prossima è l’ultima', '2027-01-03', true, 'finisce il'],
+    ['passata e chiusa', '2026-12-03', false, 'finita il'],
+    ['passata ma ancora attiva', '2026-12-03', true, 'doveva finire il'],
+  ])('%s', (_, lastDate, active, label) =>
+    expect(endLabel({ nextDate: '2027-01-03', lastDate, active })).toBe(label),
+  );
 });
