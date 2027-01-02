@@ -31,7 +31,8 @@ export async function authorizeBank(
 function OutLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a
-      className="inline-flex items-center gap-1 font-medium underline"
+      // L'area di tocco è più alta della scritta.
+      className="relative inline-flex items-center gap-1 font-medium underline after:absolute after:-inset-x-1 after:-inset-y-3.5"
       href={href}
       target="_blank"
       rel="noreferrer"
@@ -92,7 +93,7 @@ function SecretStep({ onClose }: StepProps) {
   return (
     <FormDialog
       title="Prepara Cash"
-      description="Lo fa una volta sola chi gestisce Cash su Cloudflare. Serve a cifrare le chiavi di tutta la famiglia."
+      description="Lo fa una volta sola chi ha installato Cash. Se non sei tu, chiedi a quella persona di aprire questa pagina: poi potrai collegare la tua banca."
       submitLabel="Ho fatto, continua"
       onSubmit={async () => {
         const { automation } = await api<{
@@ -100,27 +101,31 @@ function SecretStep({ onClose }: StepProps) {
         }>('GET', '/bootstrap');
         if (!automation.canStoreKeys)
           throw new Error(
-            'Il segreto non risulta ancora. Dopo aver premuto Deploy aspetta qualche secondo e riprova.',
+            'Cash non trova ancora il valore. Dopo aver toccato «Deploy» aspetta qualche secondo e riprova.',
           );
         await reload();
         return false;
       }}
       onClose={onClose}
     >
+      <p className="text-sm">
+        Serve a proteggere le chiavi con cui ognuno collegherà le sue banche.
+      </p>
       <Steps>
         <li>
           Apri le{' '}
           <OutLink href="https://dash.cloudflare.com/?to=/:account/workers/services/view/cash/production/settings">
-            impostazioni del Worker
+            impostazioni di Cash su Cloudflare
           </OutLink>
-          .
+          , il sito su cui è installato.
         </li>
         <li>
-          In <strong>Variables and Secrets</strong> premi <strong>Add</strong> e
-          scegli il tipo <strong>Secret</strong>.
+          Nel riquadro «<strong>Variables and Secrets</strong>» tocca «
+          <strong>Add</strong>» e come tipo scegli «<strong>Secret</strong>».
         </li>
         <li>
-          Copia qui sotto nome e valore, poi premi <strong>Deploy</strong>.
+          Copia nei due campi il nome e il valore qui sotto, poi tocca «
+          <strong>Deploy</strong>».
         </li>
       </Steps>
       <div className="divide-y">
@@ -128,8 +133,8 @@ function SecretStep({ onClose }: StepProps) {
         <CopyRow label="Valore" value={secret} />
       </div>
       <p className="text-xs text-muted-foreground">
-        Il valore è casuale e Cash non lo conserva altrove. Se lo cambi in
-        futuro, ognuno dovrà ripetere la registrazione.
+        Il valore è casuale e Cash non ne tiene una copia. Se un giorno lo
+        cambi, ognuno dovrà registrarsi di nuovo.
       </p>
     </FormDialog>
   );
@@ -174,7 +179,7 @@ function RegisterStep({
   const details = bankAppDetails(window.location.origin, email.trim());
   const submit = async (): Promise<false> => {
     if (mode === 'file') {
-      if (!file) throw new Error('Scegli il file .pem.');
+      if (!file) throw new Error('Scegli il file della chiave.');
       if (file.size > 10_000)
         throw new Error('Il file è troppo grande per essere una chiave.');
       // Enable Banking dà al file il nome del codice dell'app.
@@ -199,7 +204,7 @@ function RegisterStep({
   return (
     <FormDialog
       title={title}
-      description="Enable Banking è il servizio, gratuito per uso personale, che legge i conti in sola lettura. La registrazione è a tuo nome e vale solo per i conti intestati a te."
+      description="Cash legge i conti tramite Enable Banking, un servizio gratuito per uso personale. Qui ti registri: vale solo per i conti intestati a te, e nessuno può spostare soldi."
       submitLabel={
         mode === 'file'
           ? 'Carica la chiave'
@@ -231,18 +236,23 @@ function RegisterStep({
         <>
           <Steps>
             <li>
-              Entra nel{' '}
-              <OutLink href={PANEL}>pannello di Enable Banking</OutLink>: scrivi
-              la tua email e apri il link che ricevi.
+              Apri il <OutLink href={PANEL}>sito di Enable Banking</OutLink>,
+              scrivi la tua email e tocca il link che ti arriva per posta.
             </li>
             <li>
-              In fondo alla pagina tocca <strong>command line interface</strong>
-              , senza compilare il modulo.
+              Scorri fino in fondo alla pagina e tocca la scritta «
+              <strong>command line interface</strong>». Il modulo non va
+              compilato.
             </li>
-            <li>Copia tutto il testo del riquadro che compare.</li>
+            <li>
+              Compare un riquadro con un testo lungo in inglese: copialo tutto.
+              Non serve capirlo.
+            </li>
           </Steps>
           <Field>
-            <FieldLabel htmlFor={commandId}>Incollalo qui</FieldLabel>
+            <FieldLabel htmlFor={commandId}>
+              Incolla qui il testo copiato
+            </FieldLabel>
             <Textarea
               id={commandId}
               className="max-h-28 font-mono text-xs"
@@ -254,9 +264,9 @@ function RegisterStep({
               required
             />
             <FieldDescription>
-              Per circa un’ora questo testo dà accesso al tuo profilo Enable
-              Banking. Cash lo usa una volta, per registrare l’app, e non lo
-              conserva.
+              È come una password: per circa un’ora apre il tuo profilo su
+              Enable Banking, quindi non darlo a nessuno. Cash lo usa una volta
+              per registrarsi e non lo conserva.
             </FieldDescription>
           </Field>
           <TextField
@@ -271,17 +281,17 @@ function RegisterStep({
         <>
           <Steps>
             <li>
-              Entra nel{' '}
-              <OutLink href={PANEL}>pannello di Enable Banking</OutLink> e
-              scegli <strong>Production</strong>.
+              Apri il <OutLink href={PANEL}>sito di Enable Banking</OutLink>,
+              entra con la tua email e scegli «<strong>Production</strong>».
             </li>
             <li>
-              Scegli <strong>Generate outside the browser</strong>, così la
-              chiave resta in Cash.
+              Scegli «<strong>Generate outside the browser</strong>»: la chiave
+              l’ha già creata Cash e resta qui.
             </li>
             <li>
-              Copia i valori nel modulo, premi <strong>Register</strong> e
-              riporta qui il codice dell’app.
+              Copia ogni valore nel campo con lo stesso nome, poi tocca «
+              <strong>Register</strong>». Il sito mostra un codice: riportalo in
+              fondo a questa pagina.
             </li>
           </Steps>
           <div className="divide-y">
@@ -306,7 +316,7 @@ function RegisterStep({
             />
           </div>
           <TextField
-            label="Codice dell’app (Application ID)"
+            label="Codice dell’app (sul sito: «Application ID»)"
             value={appId}
             onChange={setAppId}
             maxLength={60}
@@ -316,11 +326,12 @@ function RegisterStep({
       ) : (
         <>
           <p className="text-sm">
-            Se hai già un’app Production attiva, carica il file .pem scaricato
-            durante la registrazione.
+            Solo se ti eri già registrato su Enable Banking, con un’app
+            «Production» attiva. Carica il file con la chiave, scaricato durante
+            la registrazione: il nome finisce con «.pem».
           </p>
           <Field>
-            <FieldLabel htmlFor={fileId}>File .pem della chiave</FieldLabel>
+            <FieldLabel htmlFor={fileId}>File della chiave (.pem)</FieldLabel>
             <Input
               id={fileId}
               type="file"
@@ -371,12 +382,12 @@ function ActivateStep({
   return (
     <FormDialog
       title={title}
-      description="L’app è registrata. Ora di’ a Enable Banking quali conti può leggere."
+      description="Cash è registrato. Ora scegli, sul sito di Enable Banking, quali conti può leggere."
       submitLabel="Ho fatto, controlla"
       onSubmit={async () => {
         if (!(await check()))
           throw new Error(
-            'L’app non è ancora attiva: collega almeno un conto su Enable Banking.',
+            'Cash non è ancora attivo: collega almeno un conto sul sito di Enable Banking.',
           );
         return false;
       }}
@@ -404,19 +415,21 @@ function ActivateStep({
     >
       <Steps>
         <li>
-          Apri le <OutLink href={PANEL}>tue app</OutLink> e, se Cash non c’è,
-          ricarica la pagina.
+          Apri le <OutLink href={PANEL}>tue app su Enable Banking</OutLink>. Se
+          Cash non c’è, ricarica la pagina.
         </li>
         <li>
-          Su Cash premi <strong>Activate by linking accounts</strong>.
+          Nel riquadro di Cash tocca «
+          <strong>Activate by linking accounts</strong>», cioè attiva collegando
+          i conti.
         </li>
         <li>
-          Scegli Italia, la tua banca e l’uso personale (
-          <strong>Personal</strong>), poi autorizza sul sito della banca.
+          Scegli l’Italia, la tua banca e «<strong>Personal</strong>» (uso
+          personale). Poi dai il permesso sul sito della banca.
         </li>
         <li>
-          Ripeti per ogni altra banca. Controlla che compaiano tutti i conti e
-          le carte che vuoi in Cash: gli altri non arriveranno.
+          Ripeti per ogni altra banca. Controlla che ci siano tutti i conti e le
+          carte che vuoi in Cash: gli altri non arriveranno.
         </li>
       </Steps>
       <p className="text-xs text-muted-foreground">
@@ -453,7 +466,7 @@ function ConnectStep({ title, onClose }: StepProps & { title: string }) {
   return (
     <FormDialog
       title={title}
-      description="Ultimo passo: autorizza Cash sul sito della tua banca. Le credenziali le scrivi solo lì."
+      description="Dai a Cash il permesso di leggere il conto, sul sito della tua banca. La password della banca la scrivi solo lì."
       submitLabel="Vai alla banca"
       onSubmit={async () => {
         if (askBank && !bank) throw new Error('Scegli la banca.');
@@ -530,8 +543,8 @@ function ConnectStep({ title, onClose }: StepProps & { title: string }) {
         />
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Al ritorno Cash legge i movimenti degli ultimi 90 giorni. Se la banca
-        restituisce altri conti o carte, li abbini in Conti.
+        Al ritorno Cash legge i movimenti degli ultimi 90 giorni. Se dalla banca
+        arrivano altri conti o carte, scegli in Conti dove metterli.
       </p>
     </FormDialog>
   );
@@ -545,7 +558,7 @@ function RenewStep({ onClose }: StepProps) {
   return (
     <FormDialog
       title="Chiave cambiata"
-      description="Autorizza di nuovo le banche che avevi già collegato. I movimenti restano al loro posto."
+      description="Con la chiave nuova le banche già collegate vanno autorizzate di nuovo, una alla volta. I movimenti restano al loro posto."
       submitLabel="Vai alla banca"
       onSubmit={async () => {
         await authorizeBank({ connectionId: id });
@@ -560,8 +573,8 @@ function RenewStep({ onClose }: StepProps) {
         onChange={setId}
       />
       <p className="text-xs text-muted-foreground">
-        Le altre si rinnovano da Conti con «Rinnova». Alla fine elimina la
-        vecchia app dal pannello di Enable Banking.
+        Le altre si rinnovano da Conti, con «Rinnova». Alla fine elimina la
+        vecchia app dal sito di Enable Banking.
       </p>
     </FormDialog>
   );
@@ -600,12 +613,16 @@ export function BankWizard({
         onReady={onReady}
       />
     );
-  if (ready && automation.connections.some((item) => item.memberId === me.id))
-    return <RenewStep onClose={onClose} />;
+  const mine = automation.connections.some((item) => item.memberId === me.id);
+  if (ready && mine) return <RenewStep onClose={onClose} />;
   return (
     <ConnectStep
       title={
-        ready ? 'Passo 3 di 3: autorizza la banca' : 'Collega un’altra banca'
+        ready
+          ? 'Passo 3 di 3: autorizza la banca'
+          : mine
+            ? 'Collega un’altra banca'
+            : 'Collega la tua banca'
       }
       onClose={onClose}
     />
