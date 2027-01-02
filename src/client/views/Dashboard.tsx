@@ -48,6 +48,7 @@ import {
 import { RecurringActions } from '@/components/RecurringActions';
 import { PageHeader } from '@/components/shared';
 import { StatCard, StatGroup } from '@/components/StatCard';
+import { SpendingChanges } from '@/components/SpendingChanges';
 import { ToDoRow } from '@/components/ToDo';
 import { TransactionDialog } from '@/components/TransactionDialog';
 import { TransactionRow } from '@/components/TransactionRow';
@@ -383,6 +384,7 @@ export function Dashboard() {
     useStore();
   const [editing, setEditing] = useState<Transaction>();
   const [importing, setImporting] = useState(false);
+  const [explaining, setExplaining] = useState(false);
 
   if (!accounts.length) return <Welcome />;
 
@@ -412,11 +414,15 @@ export function Dashboard() {
       before.length !== 7 &&
       counted.some((item) => item.date < beforeRange.from));
   const previous = known ? totals(earlier, categories) : undefined;
-  const compare = (now: number, then: number | undefined) =>
+  /** `opens`: il segno che toccando si legge il perché. */
+  const compare = (now: number, then: number | undefined, opens = false) =>
     then === undefined || (!now && !then) ? null : (
       <span className="block min-w-0">
         <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
           <Amount cents={now - then} plus />
+          {opens ? (
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+          ) : null}
         </span>
         rispetto{' '}
         <span className="inline-block">{comparedTo(before, period)}</span>
@@ -437,6 +443,7 @@ export function Dashboard() {
   const movementsPath = `/movimenti?periodo=${period}${scope ? `&conto=${scope}` : ''}`;
   const { available } = balances(own);
   const left = monthLeft(available, ours(recurring), period, today);
+  const slices = expensesByCategory(inPeriod, categories);
   const due = ours(recurring).filter(
     (item) => item.active && item.nextDate <= shiftDays(today, 30),
   );
@@ -503,7 +510,17 @@ export function Dashboard() {
           value={<Amount cents={current.expense} living />}
           trend={progressByDay.expense}
         >
-          {compare(current.expense, previous?.expense)}
+          {previous && (current.expense || previous.expense) ? (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="-mx-2 -my-1.5 min-h-[2.75rem] w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring active:bg-muted"
+              onClick={() => setExplaining(true)}
+            >
+              {compare(current.expense, previous.expense, true)}
+              <span className="sr-only">: cosa è cambiato</span>
+            </button>
+          ) : null}
         </StatCard>
         <StatCard
           row
@@ -537,7 +554,7 @@ export function Dashboard() {
         <div className="grid min-w-0 grid-cols-1 gap-4 md:gap-5">
           <CategoriesBlock
             key={`${period} ${scope}`}
-            slices={expensesByCategory(inPeriod, categories)}
+            slices={slices}
             exceptional={
               exceptional.length
                 ? exceptional.reduce((sum, item) => sum + item.amount, 0)
@@ -578,6 +595,19 @@ export function Dashboard() {
         <TransactionDialog
           transaction={editing}
           onClose={() => setEditing(undefined)}
+        />
+      ) : null}
+      {explaining ? (
+        <SpendingChanges
+          than={comparedTo(before, period, true)}
+          now={slices}
+          before={expensesByCategory(earlier, categories)}
+          exceptional={
+            exceptional.length > 0 ||
+            exceptionalTransactions(inRange(all, beforeRange), categories)
+              .length > 0
+          }
+          onClose={() => setExplaining(false)}
         />
       ) : null}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}

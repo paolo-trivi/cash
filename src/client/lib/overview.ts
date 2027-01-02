@@ -124,6 +124,46 @@ export const netLabel = (net: number, isMonth: boolean): string =>
 export const yearLabel = (year: string, today: string): string =>
   year === today.slice(0, 4) ? 'Da inizio anno' : `In tutto il ${year}`;
 
+/** Quante categorie per parte in «Cosa è cambiato». */
+export const CHANGES_SHOWN = 5;
+export interface Change {
+  id: string;
+  name: string;
+  now: number;
+  before: number;
+  /** Positivo se si è speso di più. */
+  diff: number;
+}
+/**
+ * Le categorie in cui si è speso di più e di meno rispetto al periodo prima,
+ * dalla differenza più grande. Insieme fanno la differenza delle uscite; chi
+ * non è cambiato non c'è.
+ */
+export function spendingChanges(
+  now: Slice[],
+  before: Slice[],
+): { more: Change[]; less: Change[] } {
+  const byId = new Map<string, Change>();
+  for (const [key, slices] of [
+    ['now', now],
+    ['before', before],
+  ] as const)
+    for (const { id, name, amount } of slices) {
+      const change = byId.get(id) ?? { id, name, now: 0, before: 0, diff: 0 };
+      change[key] = amount;
+      change.diff = change.now - change.before;
+      byId.set(id, change);
+    }
+  const changes = [...byId.values()].sort(
+    (a, b) =>
+      Math.abs(b.diff) - Math.abs(a.diff) || a.name.localeCompare(b.name, 'it'),
+  );
+  return {
+    more: changes.filter((item) => item.diff > 0),
+    less: changes.filter((item) => item.diff < 0),
+  };
+}
+
 /**
  * «Ti restano»: il saldo di oggi meno le uscite attive che scadono entro la
  * fine del mese, comprese quelle in ritardo. Le entrate attese non si sommano.

@@ -11,6 +11,7 @@ import {
   comparedTo,
   monthLeft,
   netLabel,
+  spendingChanges,
   toDo,
   topCategories,
   yearLabel,
@@ -19,11 +20,18 @@ import type {
   Account,
   BankAccount,
   BankConnection,
+  Category,
   Transaction,
 } from '../src/domain/model';
 import { scopeOf } from '../src/domain/owners';
 import { previousPeriod } from '../src/domain/periods';
-import type { BudgetProgress, Slice } from '../src/domain/summary';
+import {
+  type BudgetProgress,
+  countedTransactions,
+  expensesByCategory,
+  type Slice,
+  totals,
+} from '../src/domain/summary';
 
 const account = (id: string, extra: Partial<Account> = {}): Account =>
   ({
@@ -321,6 +329,77 @@ describe('Ti restano', () => {
     ).toBeUndefined();
     for (const period of ['2026-12', '2027-02', '2027'])
       expect(left([bill('2027-01-20')], period)).toBeUndefined();
+  });
+});
+
+describe('Cosa è cambiato', () => {
+  const slice = (id: string, amount: number) =>
+    ({ id, name: id, amount, count: 1, children: [] }) satisfies Slice;
+  const names = (items: { id: string }[]) => items.map(({ id }) => id);
+
+  it('divide chi è salito e chi è sceso, dalla differenza più grande', () => {
+    const { more, less } = spendingChanges(
+      [slice('casa', 90), slice('auto', 80), slice('bar', 10), slice('tv', 1)],
+      [slice('casa', 70), slice('bar', 40), slice('auto', 20), slice('tv', 5)],
+    );
+    expect(more).toEqual([
+      { id: 'auto', name: 'auto', now: 80, before: 20, diff: 60 },
+      { id: 'casa', name: 'casa', now: 90, before: 70, diff: 20 },
+    ]);
+    expect(names(less)).toEqual(['bar', 'tv']);
+  });
+  it('comprende una categoria nuova e una sparita', () => {
+    const { more, less } = spendingChanges(
+      [slice('regali', 50)],
+      [slice('viaggi', 30)],
+    );
+    expect(more).toMatchObject([{ id: 'regali', before: 0, diff: 50 }]);
+    expect(less).toMatchObject([{ id: 'viaggi', now: 0, diff: -30 }]);
+  });
+  it('tace su chi non è cambiato; a parità segue il nome', () => {
+    const { more, less } = spendingChanges(
+      [slice('b', 20), slice('a', 20), slice('uguale', 5)],
+      [slice('uguale', 5)],
+    );
+    expect(names(more)).toEqual(['a', 'b']);
+    expect(less).toEqual([]);
+  });
+  it('le differenze sommano a quella delle uscite, senza eccezionali', () => {
+    const categories = [
+      { id: 'casa', name: 'Casa', parentId: null },
+      { id: 'mobili', name: 'Mobili', parentId: 'casa' },
+      { id: 'spesa', name: 'Spesa', parentId: null },
+      { id: 'giri', name: 'Giri', parentId: null, excluded: true },
+    ] as Category[];
+    const move = (categoryId: string | null, amount: number, extra = {}) =>
+      ({ categoryId, amount, date: '2027-01-02', ...extra }) as Transaction;
+    const now = countedTransactions(
+      [
+        move('mobili', -900_00, { exceptional: 800_00 }),
+        move('spesa', -60_00),
+        // Un rimborso riduce la spesa.
+        move('spesa', 20_00),
+        move('giri', -500_00),
+        move(null, -5_00),
+      ],
+      categories,
+    );
+    const before = countedTransactions(
+      [move('casa', -30_00), move('spesa', -70_00)],
+      categories,
+    );
+    const { more, less } = spendingChanges(
+      expensesByCategory(now, categories),
+      expensesByCategory(before, categories),
+    );
+    expect(more.map(({ id, diff }) => [id, diff])).toEqual([
+      ['casa', 70_00],
+      ['none', 5_00],
+    ]);
+    expect(less.map(({ id, diff }) => [id, diff])).toEqual([['spesa', -30_00]]);
+    expect([...more, ...less].reduce((sum, { diff }) => sum + diff, 0)).toBe(
+      totals(now, categories).expense - totals(before, categories).expense,
+    );
   });
 });
 
