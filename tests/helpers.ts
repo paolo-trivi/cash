@@ -58,3 +58,28 @@ export async function signer(kid: string) {
     },
   };
 }
+
+/**
+ * Fa accadere qualcosa un attimo prima della prossima scrittura in blocco, come
+ * una seconda richiesta arrivata nel frattempo. Restituisce come tornare al
+ * database vero.
+ */
+export function meanwhile(env: Env, action: () => Promise<unknown>) {
+  const real = env.DB;
+  let done = false;
+  env.DB = new Proxy(real, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key);
+      if (typeof value !== 'function') return value;
+      if (key !== 'batch' || done) return value.bind(target) as unknown;
+      return async (statements: D1PreparedStatement[]) => {
+        done = true;
+        await action();
+        return target.batch(statements);
+      };
+    },
+  });
+  return () => {
+    env.DB = real;
+  };
+}

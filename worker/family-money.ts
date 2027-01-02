@@ -17,6 +17,45 @@ const open = (row: string) => `${row}.transfer_id IS NULL AND ${row}.apart = 0
   AND (${row}.bank_ref IS NOT NULL OR ${row}.import_key IS NOT NULL)`;
 
 /**
+ * Due movimenti già presenti diventano i due lati di un trasferimento: tutti e
+ * due insieme, o nessuno. Devono essere liberi, opposti e su conti diversi;
+ * chi chiama lo sa da `meta.changes === 2`.
+ */
+export const linkPair = (
+  db: D1Database,
+  firstId: string,
+  secondId: string,
+  transferId: string = crypto.randomUUID(),
+) =>
+  db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?1, apart = 0,
+          updated_at = datetime('now')
+        WHERE id IN (?2, ?3) AND EXISTS (
+          SELECT 1 FROM transactions a JOIN transactions b
+          WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
+            AND a.account_id <> b.account_id
+            AND a.transfer_id IS NULL AND b.transfer_id IS NULL)`,
+    )
+    .bind(transferId, firstId, secondId);
+
+/**
+ * Un movimento già presente diventa un lato del trasferimento, se è ancora
+ * libero e il suo conto non ha già quel lato. L'altro lato si scrive nello
+ * stesso batch, a condizione che questo sia riuscito.
+ */
+export const claimSide = (db: D1Database, transferId: string, id: string) =>
+  db
+    .prepare(
+      `UPDATE transactions SET transfer_id = ?1, apart = 0,
+          updated_at = datetime('now')
+        WHERE id = ?2 AND transfer_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM transactions o WHERE o.transfer_id = ?1
+            AND o.account_id = transactions.account_id)`,
+    )
+    .bind(transferId, id);
+
+/**
  * Le carte o i mutui addebitati su un conto. Se non è stato indicato, vale
  * l'unico conto corrente dello stesso accesso alla banca o, se manca, l'unico
  * collegato dello stesso intestatario, o di tutta la famiglia.
@@ -249,17 +288,7 @@ async function linkTransfers(db: D1Database): Promise<void> {
     .all<Movable>();
   const pairs = pairTransfers(results);
   if (pairs.length)
-    await db.batch(
-      pairs.map(([out, into]) =>
-        db
-          .prepare(
-            `UPDATE transactions SET transfer_id = ?1,
-                updated_at = datetime('now')
-              WHERE id IN (?2, ?3) AND transfer_id IS NULL`,
-          )
-          .bind(crypto.randomUUID(), out, into),
-      ),
-    );
+    await db.batch(pairs.map(([out, into]) => linkPair(db, out, into)));
 }
 
 /** Giorni dopo i quali la banca ha di sicuro registrato una spesa. */
@@ -373,12 +402,7 @@ export const otherSide = (
 ) => {
   const transferId = crypto.randomUUID();
   return [
-    db
-      .prepare(
-        `UPDATE transactions SET transfer_id = ?1, apart = 0,
-            updated_at = datetime('now') WHERE id = ?2 AND transfer_id IS NULL`,
-      )
-      .bind(transferId, id),
+    claimSide(db, transferId, id),
     db
       .prepare(
         `INSERT INTO transactions (id, date, description, amount, account_id,

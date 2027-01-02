@@ -82,7 +82,13 @@ import { checkDraft, registerDraft, saveApp, startDraft } from './bank-keys';
 import { BankError, presenceOf } from './enable-banking';
 import { panelToken } from './enable-banking-panel';
 import type { Env } from './env';
-import { mergeMisplaced, otherSide, settleFamily } from './family-money';
+import {
+  claimSide,
+  linkPair,
+  mergeMisplaced,
+  otherSide,
+  settleFamily,
+} from './family-money';
 import { pushState, removeDevice, saveDevice, sendTest } from './notifications';
 import { scanReceipt } from './receipts';
 import {
@@ -1190,6 +1196,10 @@ api.post('/transactions/bulk', async (c) => {
   return c.body(null, 204);
 });
 
+/**
+ * Scrive un lato del trasferimento, se il suo conto non lo ha già: così un
+ * movimento preso da altri un attimo prima non lascia il trasferimento a metà.
+ */
 const insertSide = (
   db: D1Database,
   side: {
@@ -1207,7 +1217,9 @@ const insertSide = (
     .prepare(
       `INSERT INTO transactions (id, date, description, amount, account_id,
           notes, paid_by, transfer_id, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE NOT EXISTS (
+          SELECT 1 FROM transactions
+            WHERE transfer_id = ?8 AND account_id = ?5)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -1221,14 +1233,6 @@ const insertSide = (
       side.createdBy,
     );
 
-const joinTransfer = (db: D1Database, transferId: string, id: string) =>
-  db
-    .prepare(
-      `UPDATE transactions SET transfer_id = ?, apart = 0,
-          updated_at = datetime('now') WHERE id = ? AND transfer_id IS NULL`,
-    )
-    .bind(transferId, id);
-
 api.post('/transfers', async (c) => {
   const value = await input(c, transferInput);
   const db = c.env.DB;
@@ -1239,12 +1243,13 @@ api.post('/transfers', async (c) => {
     { accountId: value.toAccountId, amount: value.amount },
   ];
   // Un lato già arrivato dalla banca o da un estratto si collega, non si ripete.
-  const statements = await Promise.all(
-    sides.map(async (side) => {
-      const real = await realTwin(db, { ...side, date: value.date }, 5);
-      return real
-        ? joinTransfer(db, transferId, real.id)
-        : insertSide(db, {
+  const statements = (
+    await Promise.all(
+      sides.map(async (side) => {
+        const real = await realTwin(db, { ...side, date: value.date }, 5);
+        return [
+          ...(real ? [claimSide(db, transferId, real.id)] : []),
+          insertSide(db, {
             ...side,
             date: value.date,
             description: value.description,
@@ -1252,9 +1257,11 @@ api.post('/transfers', async (c) => {
             paidBy: me,
             createdBy: me,
             transferId,
-          });
-    }),
-  );
+          }),
+        ];
+      }),
+    )
+  ).flat();
   if (value.childUse)
     statements.push(
       db
@@ -1272,18 +1279,7 @@ api.post('/transfers/link', async (c) => {
   const { firstId, secondId } = await input(c, transferLinkInput);
   const db = c.env.DB;
   const id = crypto.randomUUID();
-  const { meta } = await db
-    .prepare(
-      `UPDATE transactions SET transfer_id = ?1, apart = 0,
-          updated_at = datetime('now')
-        WHERE id IN (?2, ?3) AND EXISTS (
-          SELECT 1 FROM transactions a JOIN transactions b
-          WHERE a.id = ?2 AND b.id = ?3 AND a.amount = -b.amount
-            AND a.account_id <> b.account_id
-            AND a.transfer_id IS NULL AND b.transfer_id IS NULL)`,
-    )
-    .bind(id, firstId, secondId)
-    .run();
+  const { meta } = await linkPair(db, firstId, secondId, id).run();
   if (meta.changes !== 2)
     fail(
       409,
@@ -1303,16 +1299,13 @@ api.post('/transfers/from-transaction', async (c) => {
     { accountId, amount: -source.amount, date: source.date },
     7,
   );
-  const transferId = crypto.randomUUID();
   await db.batch(
     real
-      ? [
-          joinTransfer(db, transferId, source.id),
-          joinTransfer(db, transferId, real.id),
-        ]
+      ? [linkPair(db, source.id, real.id)]
       : otherSide(db, source.id, accountId, c.get('me').id),
   );
   const { transferId: id } = await transaction(db, source.id);
+  if (!id) fail(409, 'Nel frattempo il movimento è cambiato. Riprova.');
   return c.json({ id }, 201);
 });
 /** Separati a mano: Cash non li unisce di nuovo. */

@@ -14,7 +14,7 @@ import { countedTransactions, totals } from '../src/domain/summary';
 import { createApp } from '../worker/app';
 import { matchReceipts, romeDate } from '../worker/automation';
 import type { Env } from '../worker/env';
-import { ORIGIN, testEnv } from './helpers';
+import { meanwhile, ORIGIN, testEnv } from './helpers';
 
 /**
  * Il denaro che gira in famiglia non deve mai contare due volte né sparire,
@@ -318,6 +318,53 @@ describe('soldi che girano in famiglia', () => {
       });
       expect(await all()).toHaveLength(2);
       expect(await family()).toEqual(NOTHING);
+    });
+    it('un lato preso da altri nel frattempo non lascia il trasferimento a metà', async () => {
+      const { a, b } = await couple();
+      rows = {
+        [a]: [tx('1', 2, -50_00, 'Causale strana')],
+        [b]: [tx('1', 1, 50_00, 'Altra causale')],
+      };
+      await sync();
+      const out = (await all()).find((item) => item.amount < 0)!;
+      const taken = () =>
+        env.DB.prepare(
+          "UPDATE transactions SET transfer_id = 'altro' WHERE amount > 0",
+        ).run();
+      const free = () =>
+        env.DB.prepare(
+          `UPDATE transactions SET transfer_id = NULL
+            WHERE transfer_id = 'altro'`,
+        ).run();
+      const sides = async (id: string) =>
+        (await all())
+          .filter((item) => item.transferId === id)
+          .map((item) => item.amount)
+          .sort((x, y) => x - y);
+
+      let restore = meanwhile(env, taken);
+      const linked = await call<{ id: string }>(
+        'POST',
+        '/transfers/from-transaction',
+        { transactionId: out.id, accountId: b },
+      ).finally(() => restore());
+      expect(linked.status).toBe(409);
+      expect((await all()).find((item) => item.id === out.id)!.transferId).toBe(
+        null,
+      );
+
+      await free();
+      restore = meanwhile(env, taken);
+      const written = await call<{ id: string }>('POST', '/transfers', {
+        date: ago(2),
+        description: 'Ad B',
+        amount: 50_00,
+        fromAccountId: a,
+        toAccountId: b,
+        notes: '',
+      }).finally(() => restore());
+      expect(written.status).toBe(201);
+      expect(await sides(written.body.id)).toEqual([-50_00, 50_00]);
     });
     it('verso un conto non collegato, impara dal primo', async () => {
       const a = await account('Conto A');
